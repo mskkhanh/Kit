@@ -36,13 +36,13 @@ struct NativeMessagingDirectory: Equatable, Sendable {
             base.appending(path: path, directoryHint: .isDirectory).appending(path: "NativeMessagingHosts", directoryHint: .isDirectory)
         }
         return [
-            NativeMessagingDirectory(label: "Kylmora", url: hosts(userSupport, "Kylmora"), isOwn: true),
+            NativeMessagingDirectory(label: "Kit", url: hosts(userSupport, "Kylmora"), isOwn: true),
             // Kylmora's own support folder is named after the bundle, as every
             // other folder the app writes is. An app that finds that one first
             // should work too, so both are read.
-            NativeMessagingDirectory(label: "Kylmora", url: hosts(userSupport, "com.kylmora.Kylmora"), isOwn: true),
-            NativeMessagingDirectory(label: "Kylmora (all users)", url: hosts(systemSupport, "Kylmora"), isOwn: true),
-            NativeMessagingDirectory(label: "Kylmora (all users)", url: hosts(systemSupport, "com.kylmora.Kylmora"), isOwn: true),
+            NativeMessagingDirectory(label: "Kit", url: hosts(userSupport, "com.kylmora.Kylmora"), isOwn: true),
+            NativeMessagingDirectory(label: "Kit (all users)", url: hosts(systemSupport, "Kylmora"), isOwn: true),
+            NativeMessagingDirectory(label: "Kit (all users)", url: hosts(systemSupport, "com.kylmora.Kylmora"), isOwn: true),
             NativeMessagingDirectory(label: "Google Chrome", url: hosts(userSupport, "Google/Chrome")),
             NativeMessagingDirectory(label: "Google Chrome (all users)", url: root.appending(path: "Library/Google/Chrome/NativeMessagingHosts", directoryHint: .isDirectory)),
             NativeMessagingDirectory(label: "Chromium", url: hosts(userSupport, "Chromium")),

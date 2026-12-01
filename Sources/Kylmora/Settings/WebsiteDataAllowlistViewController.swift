@@ -26,7 +26,7 @@ final class WebsiteDataAllowlistViewController: NSViewController, NSTableViewDat
         view = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 380))
         let title = NSTextField(labelWithString: "Quit Data Allow-List")
         title.font = .systemFont(ofSize: 17, weight: .bold)
-        let blurb = NSTextField(wrappingLabelWithString: "Websites on this list keep their cookies, cache, and local storage when Kylmora quits with data clearing enabled.")
+        let blurb = NSTextField(wrappingLabelWithString: "Websites on this list keep their cookies, cache, and local storage when Kit quits with data clearing enabled.")
         blurb.font = .systemFont(ofSize: 12)
         blurb.textColor = .secondaryLabelColor
 

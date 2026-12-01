@@ -17,12 +17,18 @@ import CoreGraphics
 /// corner and the window's pinched together. The right and bottom edges, which
 /// keep their own gutter, looked right -- which is exactly how it was reported.
 enum CardGutter {
+    /// Converts one physical pixel to window points.
+    static func windowInset(backingScaleFactor: CGFloat) -> CGFloat {
+        1 / max(1, backingScaleFactor)
+    }
+
     static func leadingInset(
         mode: SidebarMode,
         isTrailing: Bool,
         isZenMode: Bool,
         isSidebarCollapsed: Bool,
-        isCompact: Bool
+        isCompact: Bool,
+        outerInset: CGFloat
     ) -> CGFloat {
         // Zen mode is the one place the card is meant to reach the window edge.
         if isZenMode { return 0 }
@@ -34,8 +40,8 @@ enum CardGutter {
         // Nothing in the layout on that side: the card supplies its own margin,
         // the same one it keeps on the other three edges.
         if isSidebarCollapsed || isCompact {
-            return Style.Metrics.elementSeparation
+            return outerInset
         }
-        return isTrailing ? Style.Metrics.elementSeparation : 0
+        return isTrailing ? outerInset : 0
     }
 }

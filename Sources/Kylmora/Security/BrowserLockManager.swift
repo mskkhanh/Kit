@@ -143,7 +143,7 @@ public final class BrowserLockManager: NSObject {
         }
 
         return await withCheckedContinuation { continuation in
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Kylmora") { success, _ in
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Kit") { success, _ in
                 Task { @MainActor in
                     if success {
                         self.unlock()

@@ -312,7 +312,7 @@ final class ExtensionPanelViewController: NSViewController, WKScriptMessageHandl
               let method = body["method"] as? String
         else { return (nil, "That is not a side panel call.") }
         let arguments = (body["args"] as? [String: Any]) ?? [:]
-        switch handles?(extensionID, method, arguments) ?? .failure("Kylmora is not answering side panel calls.") {
+        switch handles?(extensionID, method, arguments) ?? .failure("Kit is not answering side panel calls.") {
         case .done:
             return (nil, nil)
         case .value(let values):

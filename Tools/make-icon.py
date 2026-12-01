@@ -2,7 +2,7 @@
 """Builds Resources/Kylmora.icns from the K mark.
 
 The mark (Resources/Icon/kylmora-mark.png, transparent background) is set on a
-white rounded square laid out on Apple's 1024-point icon grid: an 824-point
+charcoal rounded square laid out on Apple's 1024-point icon grid: an 824-point
 tile centred on the canvas, the standard ~22.4% corner radius, and a soft
 shadow beneath, which is how macOS expects an app icon to sit in the Dock next
 to the system's own. The composite is rendered once at 1024 and downsampled to
@@ -32,7 +32,7 @@ CANVAS = 1024          # Apple's grid
 TILE = 824             # the rounded square
 RADIUS = 0.2237 * TILE # Apple's corner radius, as a share of the tile
 SS = 4                 # supersampling for clean edges
-GLYPH_HEIGHT = 0.68    # the K's height as a share of the tile
+GLYPH_HEIGHT = 0.49    # the K's height as a share of the tile
 
 
 def rounded_tile(size, radius, scale):
@@ -40,17 +40,6 @@ def rounded_tile(size, radius, scale):
     ImageDraw.Draw(mask).rounded_rectangle(
         (0, 0, size * scale - 1, size * scale - 1), radius=radius * scale, fill=255)
     return mask.resize((size, size), Image.LANCZOS)
-
-
-def vertical_gradient(size, top, bottom):
-    tile = Image.new("RGBA", (size, size))
-    px = tile.load()
-    for y in range(size):
-        t = y / (size - 1)
-        colour = tuple(round(top[i] + (bottom[i] - top[i]) * t) for i in range(3)) + (255,)
-        for x in range(size):
-            px[x, y] = colour
-    return tile
 
 
 def build_composite():
@@ -64,9 +53,8 @@ def build_composite():
     shadow = shadow.filter(ImageFilter.GaussianBlur(20))
     canvas.alpha_composite(shadow)
 
-    # Tile: white fading to a cool off-white, so it reads as a surface, not a hole.
-    tile = vertical_gradient(TILE, (255, 255, 255), (241, 244, 250))
-    canvas.paste(tile, (inset, inset), mask)
+    # A flat charcoal tile leaves the mark as the only bright element.
+    canvas.paste((36, 39, 43, 255), (inset, inset, inset + TILE, inset + TILE), mask)
 
     # Mark: trimmed to its own bounds, scaled to the tile, centred.
     mark = Image.open(MARK).convert("RGBA")

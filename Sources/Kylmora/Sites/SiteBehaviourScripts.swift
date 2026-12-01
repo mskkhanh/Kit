@@ -954,7 +954,7 @@ enum SiteBehaviourScripts {
             if (currentSetting !== "off") {
               var hasUserActivation = !!(navigator.userActivation && navigator.userActivation.isActive);
               if (!hasUserActivation) {
-                return Promise.reject(new DOMException("Clipboard access blocked by Kylmora hostile behaviour protection.", "NotAllowedError"));
+                return Promise.reject(new DOMException("Clipboard access blocked by Kit hostile behaviour protection.", "NotAllowedError"));
               }
             }
             return origReadText.apply(this, arguments);
@@ -968,7 +968,7 @@ enum SiteBehaviourScripts {
             if (currentSetting !== "off") {
               var hasUserActivation = !!(navigator.userActivation && navigator.userActivation.isActive);
               if (!hasUserActivation) {
-                return Promise.reject(new DOMException("Clipboard access blocked by Kylmora hostile behaviour protection.", "NotAllowedError"));
+                return Promise.reject(new DOMException("Clipboard access blocked by Kit hostile behaviour protection.", "NotAllowedError"));
               }
             }
             return origRead.apply(this, arguments);
@@ -982,7 +982,7 @@ enum SiteBehaviourScripts {
             if (currentSetting !== "off") {
               var hasUserActivation = !!(navigator.userActivation && (navigator.userActivation.isActive || navigator.userActivation.hasBeenActive));
               if (!hasUserActivation) {
-                return Promise.reject(new DOMException("Unsolicited clipboard write blocked by Kylmora hostile behaviour protection.", "NotAllowedError"));
+                return Promise.reject(new DOMException("Unsolicited clipboard write blocked by Kit hostile behaviour protection.", "NotAllowedError"));
               }
             }
             return origWriteText.apply(this, arguments);

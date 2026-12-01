@@ -417,7 +417,7 @@ final class DownloadManager {
         let existing = (try? url.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties ?? [:]
         var properties = existing
         properties[kLSQuarantineTypeKey as String] = kLSQuarantineTypeWebDownload
-        properties[kLSQuarantineAgentNameKey as String] = "Kylmora"
+        properties[kLSQuarantineAgentNameKey as String] = "Kit"
         properties[kLSQuarantineAgentBundleIdentifierKey as String] = AppPaths.bundleIdentifier
         properties[kLSQuarantineDataURLKey as String] = source.absoluteString
 

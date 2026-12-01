@@ -38,7 +38,7 @@ struct NavigationFailure: Equatable {
 
         case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet):
             title = "You're offline"
-            message = "Kylmora can't reach the network. Check your connection and try again."
+            message = "Kit can't reach the network. Check your connection and try again."
             isRetryable = true
 
         case (NSURLErrorDomain, NSURLErrorTimedOut):
@@ -58,7 +58,7 @@ struct NavigationFailure: Equatable {
              (NSURLErrorDomain, NSURLErrorServerCertificateHasUnknownRoot):
             title = "This connection isn't private"
             message = """
-                Kylmora could not verify that it is really talking to \(host). \
+                Kit could not verify that it is really talking to \(host). \
                 Someone may be interfering with the connection.
                 """
             // Retrying cannot fix a certificate, and offering the button would
@@ -66,7 +66,7 @@ struct NavigationFailure: Equatable {
             isRetryable = false
 
         case (NSURLErrorDomain, NSURLErrorUnsupportedURL):
-            title = "Kylmora can't open this address"
+            title = "Kit can't open this address"
             message = "Nothing on this Mac handles that kind of link."
             isRetryable = false
 

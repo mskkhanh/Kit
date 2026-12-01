@@ -225,7 +225,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
             ]
         case .pdfDocuments:
             return [
-                Option(id: "viewer", title: "Kylmora's Viewer"),
+                Option(id: "viewer", title: "Kit's Viewer"),
                 Option(id: "webkit", title: "WebKit's Viewer"),
                 Option(id: "download", title: "Download"),
                 Option(id: "preview", title: "Open in Preview")

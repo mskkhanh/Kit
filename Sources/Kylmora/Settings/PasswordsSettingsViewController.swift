@@ -82,7 +82,7 @@ final class PasswordsSettingsViewController: NSViewController {
         let manageAutofill = NSButton(title: "Manage Identities & Cards\u{2026}", target: self, action: #selector(manageAutofill))
         manageAutofill.bezelStyle = .rounded
         form.addContinuation(manageAutofill)
-        form.addNote("Click into a form and Kylmora fills the fields it recognises from your first identity. Cards are filled only on secure pages, after Touch ID when that is on above, and never submitted; the security code is never stored.")
+        form.addNote("Click into a form and Kit fills the fields it recognises from your first identity. Cards are filled only on secure pages, after Touch ID when that is on above, and never submitted; the security code is never stored.")
 
         reload()
     }
@@ -108,8 +108,8 @@ final class PasswordsSettingsViewController: NSViewController {
     private func syncProvider() {
         let usesKeychain = settings.passwordProvider == .keychain
         providerNote.stringValue = usesKeychain
-            ? "Passwords are saved in your macOS login Keychain and synced with iCloud Keychain \u{2014} the same store Safari uses. Kylmora keeps no separate password database."
-            : "Kylmora can\u{2019}t read another manager\u{2019}s vault directly \u{2014} you need its browser extension. Click one below to open its page in Kylmora, download the extension, then load it from the Extensions pane."
+            ? "Passwords are saved in your macOS login Keychain and synced with iCloud Keychain \u{2014} the same store Safari uses. Kit keeps no separate password database."
+            : "Kit can\u{2019}t read another manager\u{2019}s vault directly \u{2014} you need its browser extension. Click one below to open its page in Kit, download the extension, then load it from the Extensions pane."
         for row in autofillRows { row.isHidden = !usesKeychain }
         for row in linkRows { row.isHidden = usesKeychain }
     }

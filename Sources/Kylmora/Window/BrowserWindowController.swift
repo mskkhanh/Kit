@@ -119,7 +119,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             backing: .buffered,
             defer: false
         )
-        window.title = "Kylmora"
+        window.title = AppInfo.name
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.minSize = NSSize(width: 720, height: 460)
@@ -135,6 +135,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         wireCommandBar()
         root.host(splitViewController)
         window.contentViewController = root
+        updateCardInsets()
         // While the command bar or tab overview is open the page may not take the keyboard:
         // a page that autofocuses a field would otherwise swallow the address or filter
         // being typed (see `BrowserWindow`).
@@ -412,6 +413,10 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             if let extensionPanelItem { splitViewController.addSplitViewItem(extensionPanelItem) }
         }
         splitViewController.splitView.autosaveName = "KylmoraSidebar"
+        let mode = Settings.shared.sidebarMode
+        if mode == .hidden || mode == .topBarTabs {
+            sidebarItem.isCollapsed = true
+        }
 
         // Hiding the sidebar leaves the traffic lights on the page's top bar,
         // because the sidebar is what normally hosts them. The bar has to
@@ -1250,7 +1255,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     private func updateTitle() {
-        window?.title = session.activeTab?.displayTitle ?? "Kylmora"
+        window?.title = session.activeTab?.displayTitle ?? AppInfo.name
         updateBookmarkButton()
     }
 
@@ -1279,6 +1284,10 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     /// Ours rather than `NSSplitViewController.toggleSidebar`, which only acts
     /// on an item created with sidebar behaviour.
     @objc func toggleKylmoraSidebar(_ sender: Any?) {
+        if Settings.shared.sidebarMode == .topBarTabs {
+            setSidebarMode(.expanded)
+            return
+        }
         // In compact mode there is no split view item to collapse: the sidebar
         // has been taken out of the layout and floats over the page. The
         // button then does the floating equivalent -- pin it open, or let it
@@ -1490,7 +1499,11 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             config.hidesSidebar = true
             compact.setConfiguration(config)
             compact.setEnabled(true, animated: true)
-        case .hidden:
+        case .hidden, .topBarTabs:
+            if isZenMode {
+                zenModeSavedState = (mode, false)
+                setZenMode(false)
+            }
             if compact.controller.state.isEnabled {
                 compact.setEnabled(false, animated: false)
             }
@@ -1591,15 +1604,18 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     private func updateCardInsets() {
-        content.cardLeadingInset = CardGutter.leadingInset(
+        let outer = CardGutter.windowInset(backingScaleFactor: window?.backingScaleFactor ?? 1)
+        let leading = CardGutter.leadingInset(
             mode: Settings.shared.sidebarMode,
             isTrailing: Settings.shared.sidebarPosition == .trailing,
             isZenMode: isZenMode,
             isSidebarCollapsed: isSidebarCollapsed,
             // Optional: the split view is built before compact mode is, and
             // its collapse observation fires `.initial` on the way past.
-            isCompact: compact?.controller.state.isEnabled ?? false
+            isCompact: compact?.controller.state.isEnabled ?? false,
+            outerInset: outer
         )
+        content.setCardInsets(leading: leading, outer: outer)
     }
 
     /// Hides the window controls while the sidebar is hidden, and brings them
@@ -2255,7 +2271,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         case "export-iphone-shortcut":
             let panel = NSSavePanel()
             panel.title = "Export Apple Shortcut for iPhone / iPad"
-            panel.nameFieldStringValue = "Send to Kylmora.shortcut"
+            panel.nameFieldStringValue = "Send to Kit.shortcut"
             if let window {
                 panel.beginSheetModal(for: window) { response in
                     guard response == .OK, let url = panel.url else { return }
@@ -2676,6 +2692,9 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             return session.activeSplit != nil
         case #selector(undoSplit(_:)): return session.canUndoSplit
         case #selector(equalizeSplitPanes(_:)): return session.activeSplit != nil
+        case #selector(toggleTabStrip(_:)):
+            menuItem.title = Settings.shared.showsTabStrip ? "Hide Tab Bar" : "Show Tab Bar"
+            return Settings.shared.sidebarMode != .topBarTabs
         case #selector(toggleKylmoraSidebar(_:)):
             let collapsed = splitViewController.splitViewItem(for: sidebar)?.isCollapsed ?? false
             menuItem.title = collapsed ? "Show Sidebar" : "Hide Sidebar"
@@ -2963,6 +2982,10 @@ extension BrowserWindowController: SidebarSwipeDelegate {
 }
 
 extension BrowserWindowController: NSWindowDelegate {
+    func windowDidChangeBackingProperties(_ notification: Notification) {
+        updateCardInsets()
+    }
+
     func windowWillClose(_ notification: Notification) {
         let activeTabs = session.activeSpace.tabs.filter { !$0.isLocked }
         if activeTabs.count > 1 && !session.activeSpace.isPrivate {

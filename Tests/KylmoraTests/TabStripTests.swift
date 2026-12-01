@@ -23,7 +23,7 @@ struct TabStripTests {
         var closed: Tab?
         strip.onSelect = { selected = $0 }
         strip.onClose = { closed = $0 }
-        strip.cells[2].onSelect?()
+        #expect(strip.cells[2].accessibilityPerformPress())
         strip.cells[0].onClose?()
         #expect(selected === tabs[2])
         #expect(closed === tabs[0])
@@ -40,13 +40,53 @@ struct TabStripTests {
         container.layoutSubtreeIfNeeded()
         #expect(container.tabStrip.isHidden)
         #expect(container.tabStrip.frame.height == 0)
-        container.showsTabStrip = true
+        container.tabStripPlacement = .belowToolbar
         container.layoutSubtreeIfNeeded()
         #expect(!container.tabStrip.isHidden)
         #expect(container.tabStrip.frame.height == TabStripView.height)
-        container.showsTabStrip = false
+        container.tabStripPlacement = .hidden
         container.layoutSubtreeIfNeeded()
         #expect(container.tabStrip.frame.height == 0)
+    }
+
+    @Test("The address field moves to the selected compact tab",
+          arguments: [720.0, 1318.0])
+    func inlineLayout(width: CGFloat) {
+        let container = ContentContainerView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
+        let bar = container.topBar
+        bar.leadingInset = Style.Metrics.trafficLightWidth
+        bar.setActions((1...7).map { TopBarAction(symbolName: "gear", label: "Action \($0)") {} })
+        let page = NSView()
+        container.setPage(page)
+        container.tabStripPlacement = .inToolbar
+        container.layoutSubtreeIfNeeded()
+        #expect(bar.addressField.isDescendant(of: bar.inlineTabArea))
+
+        let tabs = [
+            Tab(url: URL(string: "https://a.example/")!, identity: .standard),
+            Tab(url: URL(string: "https://b.example/")!, identity: .standard)
+        ]
+        container.tabStrip.show(tabs, activeID: tabs[0].id, isPrivate: false)
+        container.layoutSubtreeIfNeeded()
+
+        #expect(container.tabStrip.superview === bar.inlineTabArea)
+        #expect(bar.sidebarToggle.isHidden)
+        #expect(bar.addressField.superview === container.tabStrip.cells[0])
+        #expect(bar.addressField.frame.width > 70)
+        #expect(abs(page.frame.maxY - bar.frame.minY) < 1)
+        let firstX = bar.convert(bar.addressField.bounds, from: bar.addressField).minX
+
+        container.tabStrip.refresh(activeID: tabs[1].id)
+        container.layoutSubtreeIfNeeded()
+        #expect(bar.addressField.superview === container.tabStrip.cells[1])
+        #expect(bar.convert(bar.addressField.bounds, from: bar.addressField).minX > firstX)
+
+        container.tabStripPlacement = .belowToolbar
+        container.layoutSubtreeIfNeeded()
+        #expect(bar.addressField.superview === bar)
+        #expect(container.tabStrip.superview !== bar.inlineTabArea)
+        #expect(!bar.sidebarToggle.isHidden)
+        #expect(abs(bar.frame.minY - page.frame.maxY - TabStripView.height) < 1)
     }
 
     @Test("The setting announces itself and is reachable from the menu, shortcuts and palette")

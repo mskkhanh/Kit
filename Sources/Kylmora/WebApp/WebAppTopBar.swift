@@ -21,7 +21,7 @@ final class WebAppTopBar: NSView {
     let securityIcon = NSImageView()
     let hostLabel = NSTextField(labelWithString: "")
     let darkModeButton = IconButton(symbolName: "moon", label: "Toggle Dark Mode")
-    let openInBrowserButton = IconButton(symbolName: "arrow.up.forward.app", label: "Open in Kylmora")
+    let openInBrowserButton = IconButton(symbolName: "arrow.up.forward.app", label: "Open in Kit")
     let moreButton = NSPopUpButton(frame: .zero, pullsDown: true)
 
     private var isSecure = false

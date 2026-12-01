@@ -19,13 +19,13 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Kylmora</string>
+	<string>Kit</string>
 	<key>CFBundleDisplayName</key>
-	<string>Kylmora</string>
+	<string>Kit</string>
 	<key>CFBundleIconFile</key>
 	<string>Kylmora</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Kylmora · kylmora.com</string>
+	<string>© 2026 Kit contributors and upstream authors</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -53,7 +53,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>Kylmora Web App</string>
+			<string>Kit Web App</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLSchemes</key>

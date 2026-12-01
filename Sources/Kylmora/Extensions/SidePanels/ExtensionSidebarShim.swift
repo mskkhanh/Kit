@@ -51,7 +51,7 @@ enum ExtensionSidebarShim {
               port.onDisconnect.addListener(function () {
                 port = null;
                 for (const pending of waiting.values()) {
-                  pending.reject(new Error('Kylmora closed the side panel connection.'));
+                  pending.reject(new Error('Kit closed the side panel connection.'));
                 }
                 waiting.clear();
               });

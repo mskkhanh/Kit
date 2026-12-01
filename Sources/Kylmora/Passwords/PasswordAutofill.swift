@@ -52,7 +52,7 @@ final class PasswordAutofill: NSObject {
         let updating = existing.contains { $0.username == username }
         let alert = NSAlert()
         alert.messageText = updating ? "Update the password for \(host)?" : "Save this password for \(host)?"
-        alert.informativeText = username.isEmpty ? "Kylmora can fill it in for you next time." : "Username: \(username)"
+        alert.informativeText = username.isEmpty ? "Kit can fill it in for you next time." : "Username: \(username)"
         alert.addButton(withTitle: updating ? "Update" : "Save Password")
         alert.addButton(withTitle: "Not Now")
         if alert.runModal() == .alertFirstButtonReturn {

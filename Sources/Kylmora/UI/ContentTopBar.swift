@@ -35,8 +35,27 @@ final class ContentTopBar: NSView {
     let reloadButton = IconButton(symbolName: "arrow.clockwise", label: "Reload")
     let addressField = AddressField()
 
+    let inlineTabArea = NSView()
     private let actionStack = NSStackView()
     private var navigationLeadingConstraint: NSLayoutConstraint!
+    private var regularAddressConstraints: [NSLayoutConstraint] = []
+    private var inlineAddressConstraints: [NSLayoutConstraint] = []
+
+    var showsInlineTabs = false {
+        didSet {
+            guard showsInlineTabs != oldValue else { return }
+            NSLayoutConstraint.deactivate(showsInlineTabs ? regularAddressConstraints : inlineAddressConstraints)
+            if showsInlineTabs {
+                addressField.removeFromSuperview()
+            } else {
+                addSubview(addressField)
+            }
+            sidebarToggle.isHidden = showsInlineTabs
+            inlineTabArea.isHidden = !showsInlineTabs
+            updateActionVisibility()
+            NSLayoutConstraint.activate(showsInlineTabs ? inlineAddressConstraints : regularAddressConstraints)
+        }
+    }
     private var trackingArea: NSTrackingArea?
 
     /// Reports whether the pointer is over the bar. The window controller uses
@@ -84,8 +103,11 @@ final class ContentTopBar: NSView {
 
         navigation.translatesAutoresizingMaskIntoConstraints = false
         actionStack.translatesAutoresizingMaskIntoConstraints = false
+        inlineTabArea.translatesAutoresizingMaskIntoConstraints = false
+        inlineTabArea.isHidden = true
         addSubview(navigation)
         addSubview(addressField)
+        addSubview(inlineTabArea)
         addSubview(actionStack)
 
         // Three separately anchored pieces rather than one stack, because a
@@ -106,7 +128,19 @@ final class ContentTopBar: NSView {
 
             navigationLeading,
             navigation.centerYAnchor.constraint(equalTo: centerYAnchor),
+            inlineTabArea.centerYAnchor.constraint(equalTo: centerYAnchor),
+            inlineTabArea.heightAnchor.constraint(equalToConstant: TabStripView.height),
+            inlineTabArea.trailingAnchor.constraint(equalTo: actionStack.leadingAnchor, constant: -8),
 
+            actionStack.trailingAnchor.constraint(
+                equalTo: trailingAnchor,
+                constant: -Style.Metrics.topBarTrailingInset
+            ),
+            actionStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+
+        regularAddressConstraints = [
+            addressField.centerYAnchor.constraint(equalTo: centerYAnchor),
             // The address is centred in the bar and capped in width rather
             // than stretched between the two clusters. Stretched, it ran the
             // full width of the window with its text pinned to the left end,
@@ -124,21 +158,15 @@ final class ContentTopBar: NSView {
             addressField.widthAnchor.constraint(
                 lessThanOrEqualToConstant: Style.Metrics.addressFieldMaxWidth
             ),
-            addressField.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            actionStack.trailingAnchor.constraint(
-                equalTo: trailingAnchor,
-                constant: -Style.Metrics.topBarTrailingInset
-            ),
-            actionStack.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
+            inlineTabArea.widthAnchor.constraint(equalToConstant: 0)
+        ]
 
         // Centred, but yielding: in a window too narrow for a centred field to
         // clear both clusters, the hard bounds above win and the field slides
         // off centre rather than overlapping a button.
         let centred = addressField.centerXAnchor.constraint(equalTo: centerXAnchor)
         centred.priority = .defaultHigh
-        centred.isActive = true
+        regularAddressConstraints.append(centred)
 
         // Grow to the cap, and no further. At the lowest priority so every
         // other constraint here settles the width first.
@@ -146,7 +174,15 @@ final class ContentTopBar: NSView {
             equalToConstant: Style.Metrics.addressFieldMaxWidth
         )
         grow.priority = .defaultLow
-        grow.isActive = true
+        regularAddressConstraints.append(grow)
+        NSLayoutConstraint.activate(regularAddressConstraints)
+
+        // The selected tab holds the address field. The whole row gets the
+        // space between navigation and the trailing actions.
+        inlineAddressConstraints = [
+            inlineTabArea.leadingAnchor.constraint(equalTo: navigation.trailingAnchor, constant: 10),
+            inlineTabArea.widthAnchor.constraint(greaterThanOrEqualToConstant: 158)
+        ]
     }
 
     required init?(coder: NSCoder) {
@@ -167,6 +203,18 @@ final class ContentTopBar: NSView {
             )
         }
         actionStack.isHidden = actions.isEmpty
+        updateActionVisibility()
+    }
+
+    /// Drop buttons from the end first if a side panel leaves too little room
+    /// for the address, tabs and every toolbar action.
+    private func updateActionVisibility() {
+        for (index, button) in actionStack.arrangedSubviews.enumerated() {
+            let priority: NSStackView.VisibilityPriority = showsInlineTabs
+                ? .init(rawValue: 999 - Float(index))
+                : .mustHold
+            actionStack.setVisibilityPriority(priority, for: button)
+        }
     }
 
     /// The button for one of the actions, to anchor a popover on.

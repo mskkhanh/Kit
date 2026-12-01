@@ -10,6 +10,8 @@ public enum SidebarMode: String, Codable, CaseIterable, Sendable {
     case compact = "compact"
     /// Hidden until explicitly toggled.
     case hidden = "hidden"
+    /// Tabs share the toolbar with the address field and the sidebar is closed.
+    case topBarTabs = "topBarTabs"
 
     public var title: String {
         switch self {
@@ -17,6 +19,7 @@ public enum SidebarMode: String, Codable, CaseIterable, Sendable {
         case .iconsOnly: return "Icons Only (Expand on Hover)"
         case .compact: return "Compact (Slide in on Hover)"
         case .hidden: return "Hidden"
+        case .topBarTabs: return "Compact Tabs (No Sidebar)"
         }
     }
 }

@@ -231,7 +231,7 @@ final class SettingsBrandHeader: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         let tile = SettingsAppIconTile(side: 42)
-        let name = NSTextField(labelWithString: "Kylmora")
+        let name = NSTextField(labelWithString: "Kit")
         name.font = .systemFont(ofSize: 17, weight: .bold)
         name.textColor = Style.Colors.primaryText
         let tagline = NSTextField(labelWithString: Self.tagline)
@@ -258,7 +258,7 @@ final class SettingsBrandHeader: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
-        setAccessibilityLabel("Kylmora, \(Self.tagline)")
+        setAccessibilityLabel("Kit, \(Self.tagline)")
     }
 
     required init?(coder: NSCoder) {

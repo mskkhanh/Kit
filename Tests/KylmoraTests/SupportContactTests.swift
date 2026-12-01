@@ -15,13 +15,13 @@ struct SupportContactTests {
             #expect(url.scheme == "mailto")
             #expect(url.path == "support@kylmora.com")
         }
-        #expect(SupportContact.Template.bug.subject(environment) == "Bug in Kylmora 0.1.54")
+        #expect(SupportContact.Template.bug.subject(environment) == "Bug in Kit 0.1.54")
     }
 
     @Test("The footer says what Kylmora and the Mac are, and nothing about who")
     func environmentLines() {
         let report = environment.report
-        #expect(report == "Kylmora 0.1.54 (154)\nmacOS 26.6.0\nMac Mac15,3")
+        #expect(report == "Kit 0.1.54 (154)\nmacOS 26.6.0\nMac Mac15,3")
         // No identifier of any kind ever goes in a draft.
         #expect(!report.lowercased().contains(ProcessInfo.processInfo.hostName.lowercased()))
         #expect(!report.contains(NSUserName()))
@@ -33,7 +33,7 @@ struct SupportContactTests {
             #expect(template.body(environment).hasSuffix(environment.report + "\n"))
         }
         #expect(SupportContact.Template.bug.body(environment).contains("Steps to reproduce"))
-        #expect(SupportContact.Template.feature.body(environment).contains("What you would like Kylmora to do"))
+        #expect(SupportContact.Template.feature.body(environment).contains("What you would like Kit to do"))
         #expect(SupportContact.Template.crash("SIGSEGV").body(environment).contains("SIGSEGV"))
     }
 

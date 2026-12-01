@@ -581,7 +581,7 @@ final class TaskManagerViewController: NSViewController {
                 UsageFormat.count(session.spaces.count, "space"),
                 UsageFormat.count(snapshot.tabs.count, "tab"),
                 "\(UsageFormat.memory(snapshot.totalMemoryBytes)) in total",
-                "Kylmora \(UsageFormat.memory(snapshot.browserMemoryBytes))"
+                "Kit \(UsageFormat.memory(snapshot.browserMemoryBytes))"
             ].joined(separator: " • ")
         case .space(let id):
             let space = session.spaces.first { $0.id == id }
@@ -627,7 +627,7 @@ final class TaskManagerViewController: NSViewController {
         case .everything:
             cpuCard.show(
                 value: UsageFormat.percentage(snapshot.totalCpuPercentage),
-                detail: "Kylmora \(UsageFormat.percentage(snapshot.browserCpuPercentage))"
+                detail: "Kit \(UsageFormat.percentage(snapshot.browserCpuPercentage))"
                     + " • pages \(UsageFormat.percentage(snapshot.webContentCpuPercentage))",
                 history: monitor.totalCpuHistory,
                 ceilingSuffix: "%"
@@ -708,7 +708,7 @@ final class TaskManagerViewController: NSViewController {
     private func shareOfBrowser(_ bytes: UInt64) -> String {
         let total = Double(snapshot.totalMemoryBytes)
         guard total > 0 else { return UsageFormat.memory(bytes) }
-        return String(format: "%.0f%% of everything Kylmora is using", Double(bytes) / total * 100)
+        return String(format: "%.0f%% of everything Kit is using", Double(bytes) / total * 100)
     }
 
     private func updateComposition() {

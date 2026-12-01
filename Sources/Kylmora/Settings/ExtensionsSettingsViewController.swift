@@ -64,7 +64,7 @@ final class ExtensionsSettingsViewController: NSViewController {
         listStack.alignment = .leading
         listStack.spacing = 8
         form.addRow("Installed", SettingsForm.fill(listStack))
-        form.addNote("Kylmora runs extensions on WebKit's own extension engine, the one Safari uses. It reads the "
+        form.addNote("Kit runs extensions on WebKit's own extension engine, the one Safari uses. It reads the "
             + "manifest format Chrome extensions are written in, so most Chrome extensions load as they are. "
             + "One that depends on an API Safari does not have will say so here.")
 
@@ -106,14 +106,14 @@ final class ExtensionsSettingsViewController: NSViewController {
         nativeMessagingBox.action = #selector(nativeMessagingFlipped)
         form.addRow("Native messaging", nativeMessagingBox)
         form.addNote("A password manager's extension is a front end; the vault is in the app. Native messaging is "
-            + "how the two talk, and an extension cannot start a program itself, so Kylmora does it -- but only for "
+            + "how the two talk, and an extension cannot start a program itself, so Kit does it -- but only for "
             + "an app that installed a manifest naming that extension, and only if the extension asked for the "
             + "permission.")
 
         borrowedHostsBox.target = self
         borrowedHostsBox.action = #selector(borrowedHostsFlipped)
         form.addContinuation(borrowedHostsBox)
-        form.addNote("Almost no app ships a manifest for Kylmora; they ship Chrome's and Firefox's. Reading those "
+        form.addNote("Almost no app ships a manifest for Kit; they ship Chrome's and Firefox's. Reading those "
             + "folders is what makes 1Password, Bitwarden and iCloud Passwords work the day they are installed. "
             + "The app's own manifest still decides which extensions may reach it.")
 

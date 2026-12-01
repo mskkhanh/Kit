@@ -9,13 +9,13 @@ public final class LockOverlayView: NSVisualEffectView {
 
     private let cardView = NSView()
     private let iconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "Kylmora is Locked")
+    private let titleLabel = NSTextField(labelWithString: "Kit is Locked")
     private let subtitleLabel = NSTextField(labelWithString: "Authentication is required to view tabs and browsing data.")
     private let touchIDButton = NSButton(title: "Unlock with Touch ID", target: nil, action: nil)
     private let passwordField = NSSecureTextField()
     private let unlockButton = NSButton(title: "Unlock", target: nil, action: nil)
     private let errorLabel = NSTextField(labelWithString: "")
-    private let quitButton = NSButton(title: "Quit Kylmora", target: nil, action: nil)
+    private let quitButton = NSButton(title: "Quit Kit", target: nil, action: nil)
 
     public init() {
         super.init(frame: .zero)

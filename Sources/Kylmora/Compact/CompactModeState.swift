@@ -313,20 +313,14 @@ struct CompactModeState: Sendable, Equatable {
             : max(measuredSidebarWidth, config.expandedWidthFloor)
     }
 
-    /// How far offscreen a hidden sidebar sits.
-    ///
-    /// Not the full width: `float / 2 + 1` points are left on screen and that
-    /// sliver is the hover target. It has to stay inside the window, because a
-    /// tracking area on a view that is entirely outside its window's bounds
-    /// receives nothing, and an invisible strip pinned to the window edge as a
-    /// second, separate hover target would then have to be kept in sync with
-    /// the sidebar's own -- two things to get wrong instead of one.
+    /// How far offscreen a hidden sidebar sits. In compact mode the plate
+    /// and its shadow clear the edge. The independent hover strip stays put.
     var hiddenPushOut: CGFloat {
         if effectiveConfiguration.iconsOnlyCollapsed {
             let visible = effectiveConfiguration.iconsOnlyVisibleWidth
             return max(0, floatingSidebarWidth - visible - revealedPushOut)
         }
-        return floatingSidebarWidth - revealedPushOut - 1
+        return floatingSidebarWidth + CompactMetrics.plateShadowClearance
     }
 
     /// A revealed sidebar sits half the float *outside* the window edge, so the

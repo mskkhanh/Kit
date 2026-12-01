@@ -61,7 +61,7 @@ final class FeedbackWindowController: NSWindowController {
         heading.font = .systemFont(ofSize: 17, weight: .semibold)
 
         let blurb = NSTextField(wrappingLabelWithString: """
-            Kylmora collects nothing on its own, so this is how we find out. \
+            Kit collects nothing on its own, so this is how we find out. \
             Nothing is sent until you press Send.
             """)
         blurb.font = .systemFont(ofSize: 12)

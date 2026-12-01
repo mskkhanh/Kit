@@ -30,7 +30,7 @@ enum PageSource {
 
     /// Writes the listing to a file WebKit can open, and returns it.
     static func write(source: String, of url: URL?) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "Kylmora Page Source", directoryHint: .isDirectory)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "Kit Page Source", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let stem = url?.host() ?? "page"
         let file = directory.appending(path: "\(stem)-\(UUID().uuidString.prefix(8)).html")

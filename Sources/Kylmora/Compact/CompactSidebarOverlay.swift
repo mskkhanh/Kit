@@ -7,6 +7,8 @@ import AppKit
 enum CompactMetrics {
     /// The plate's lift off the page.
     static let plateShadowRadius: CGFloat = 18
+    /// Extra travel to put the blurred shadow beyond the window edge.
+    static let plateShadowClearance = plateShadowRadius * 2
     static let plateShadowOffset = CGSize(width: 0, height: -6)
     static let plateShadowOpacity: Float = 0.28
     /// `native-inner-radius` minus the no-padding fix: the plate is rounder
@@ -15,14 +17,7 @@ enum CompactMetrics {
     /// The 1-point inset highlight that separates the plate from a dark page.
     static let plateBorderWidth: CGFloat = 1
     static let plateBorderOpacity: CGFloat = 0.15
-    /// How wide a strip along the docked edge wakes the sidebar.
-    ///
-    /// The plate itself leaves one point of itself inside the window, and for
-    /// a while that point was the whole hover target: the sidebar came back
-    /// only if the pointer landed on the window's outermost column of pixels,
-    /// so in practice it came back by accident. Eight points is the same
-    /// gutter the rest of the chrome uses and is a target you can hit without
-    /// aiming.
+    /// The invisible strip along the docked edge that wakes the sidebar.
     static let hoverEdgeWidth: CGFloat = 8
 }
 
@@ -33,8 +28,8 @@ enum CompactMetrics {
 /// area -- which does not need a hit test -- reports the pointer arriving.
 @MainActor
 final class CompactHoverEdge: NSView {
-    var onEnter: (() -> Void)?
-    var onExit: (() -> Void)?
+    var onHoverBegan: ((_ isDrag: Bool) -> Void)?
+    var onHoverEnded: ((_ isDrag: Bool) -> Void)?
 
     private var trackingArea: NSTrackingArea?
 
@@ -52,8 +47,21 @@ final class CompactHoverEdge: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { onEnter?() }
-    override func mouseExited(with event: NSEvent) { onExit?() }
+    override func mouseEntered(with event: NSEvent) { onHoverBegan?(false) }
+    override func mouseExited(with event: NSEvent) { onHoverEnded?(false) }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        onHoverBegan?(true)
+        return []
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        onHoverEnded?(true)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        onHoverEnded?(true)
+    }
 }
 
 /// The floating sidebar: a plate laid over the page that slides off the window
@@ -82,6 +90,7 @@ final class CompactSidebarOverlay: NSView {
     private let plate = NSVisualEffectView()
     private var edge: CompactSidebarEdge
     private var edgeConstraint: NSLayoutConstraint?
+    private var hoverEdgeConstraint: NSLayoutConstraint?
     private var widthConstraint: NSLayoutConstraint?
     private var trackingArea: NSTrackingArea?
     private var pushOut: CGFloat = 0
@@ -145,31 +154,34 @@ final class CompactSidebarOverlay: NSView {
             newConstraint.constant = newEdge == .leading ? -pushOut : pushOut
             newConstraint.isActive = true
             edgeConstraint = newConstraint
+            pinHoverEdge(in: container)
             container.layoutSubtreeIfNeeded()
         }
     }
 
-    /// Lays the plate over `container`, inset by the float on three edges.
-    ///
-    /// The float is applied here rather than by the caller because it is also
-    /// what the hidden and revealed offsets are measured against; splitting the
-    /// two would let them drift apart by a few points and leave a sliver of
-    /// plate visible when it is meant to be gone.
+    private func pinHoverEdge(in container: NSView) {
+        hoverEdgeConstraint?.isActive = false
+        let pin: NSLayoutConstraint = switch edge {
+        case .leading: hoverEdge.leadingAnchor.constraint(equalTo: container.leadingAnchor)
+        case .trailing: hoverEdge.trailingAnchor.constraint(equalTo: container.trailingAnchor)
+        }
+        pin.isActive = true
+        hoverEdgeConstraint = pin
+    }
+
+    /// Lays the plate over `container`, inset vertically by the float.
     func install(in container: NSView, float: CGFloat) {
         container.addSubview(self, positioned: .above, relativeTo: nil)
 
         // Under the plate, so a revealed sidebar is the thing the pointer is
         // over; over the page, so the strip is reached before the page is.
         hoverEdge.translatesAutoresizingMaskIntoConstraints = false
-        hoverEdge.onEnter = { [weak self] in self?.onHoverBegan?(false) }
-        hoverEdge.onExit = { [weak self] in self?.onHoverEnded?(false) }
+        hoverEdge.onHoverBegan = { [weak self] in self?.onHoverBegan?($0) }
+        hoverEdge.onHoverEnded = { [weak self] in self?.onHoverEnded?($0) }
+        hoverEdge.registerForDraggedTypes([.string, .URL, .fileURL])
         container.addSubview(hoverEdge, positioned: .below, relativeTo: self)
-        let edgePin: NSLayoutConstraint = switch edge {
-        case .leading: hoverEdge.leadingAnchor.constraint(equalTo: container.leadingAnchor)
-        case .trailing: hoverEdge.trailingAnchor.constraint(equalTo: container.trailingAnchor)
-        }
+        pinHoverEdge(in: container)
         NSLayoutConstraint.activate([
-            edgePin,
             hoverEdge.widthAnchor.constraint(equalToConstant: CompactMetrics.hoverEdgeWidth),
             hoverEdge.topAnchor.constraint(equalTo: container.topAnchor),
             hoverEdge.bottomAnchor.constraint(equalTo: container.bottomAnchor)

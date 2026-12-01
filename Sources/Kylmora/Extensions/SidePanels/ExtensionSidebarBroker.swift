@@ -165,7 +165,7 @@ final class ExtensionSidebarBroker {
             ])
 
         default:
-            return .failure("\(method) is not something Kylmora's side panel support answers.")
+            return .failure("\(method) is not something Kit's side panel support answers.")
         }
     }
 

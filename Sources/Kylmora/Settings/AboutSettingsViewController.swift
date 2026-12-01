@@ -13,37 +13,23 @@ final class AboutSettingsViewController: NSViewController {
     enum Copy {
         static let tagline = "A lightweight native browser for the Mac."
         static let browser = """
-            Kylmora is built on the WebKit that ships with macOS, the engine behind \
+            Kit is built on the WebKit that ships with macOS, the engine behind \
             Safari, so pages render the way the system expects and web content stays \
             in WebKit's own sandboxed processes. The app around it is written in \
             Swift with AppKit: one window, Spaces that keep their own identities, \
             tabs that cost nothing until you look at them, and browsing tools \
             designed with AI agents in mind.
             """
-        static let aboutUs = """
-            Kylmora is made independently, by people who wanted a browser that is \
-            fast, honest and quiet. Nothing in it is a mock: if a control is there, \
-            it does something. There is no telemetry, crash reports stay on your Mac \
-            unless you choose otherwise, and the browser contains no third-party \
-            code. The one thing it sends anywhere is a daily check for a new \
-            version; we count those checks to know how many people use Kylmora, and \
-            keep nothing but a daily total. It is built by hand, one decision at a \
-            time, and every decision is written down.
-            """
-        static let logo = """
-            The mark is a K drawn as two ribbons of blue: an upright stem, and one \
-            sweeping stroke that folds over it to make both arms. It reads as a \
-            letter at a glance and as a fold of paper on a second look, which is \
-            the browser in a shape: simple on the surface, with more underneath.
-            """
+        static let aboutUs = "Kit is an open-source macOS browser with a compact toolbar and a dark interface."
+        static let logo = "A simple K on a charcoal background."
         static let contact = """
-            Kylmora collects nothing, so the only way we learn that something is \
+            Kit collects nothing, so the only way we learn that something is \
             broken is that you tell us. Write it here and it goes straight to \
             us -- no mail client needed -- with the version and the kind of Mac \
             shown to you first, and nothing sent until you press Send. There is \
             a button for mailing it yourself if you would rather.
             """
-        static let copyright = "© 2026 Kylmora"
+        static let copyright = "© 2026 Kit contributors and upstream authors"
     }
 
     private let autoCheckCheckbox = NSButton(checkboxWithTitle: "Automatically check for updates", target: nil, action: nil)
@@ -82,7 +68,7 @@ final class AboutSettingsViewController: NSViewController {
         form.addRow("Browser", Self.paragraph(Copy.browser), alignment: .top)
         form.addRow("Engine", Self.value("WebKit, the system's own, shared with Safari (security patches arrive with macOS updates)"))
         form.addRow("Built with", Self.value("Swift 6 and AppKit, with no third-party code"))
-        form.addRow("Website", Self.link("kylmora.com", url: AppInfo.website))
+        form.addRow("Website", Self.link("github.com/mskkhanh/Kit", url: AppInfo.website))
 
         form.addSeparator()
         form.addRow("About us", Self.paragraph(Copy.aboutUs), alignment: .top)
@@ -138,7 +124,7 @@ final class AboutSettingsViewController: NSViewController {
         featureButton.bezelStyle = .rounded
         form.addRow("", [reportButton, featureButton])
 
-        form.addRow("Issues and ideas", Self.link("github.com/kylmora/kylmora", url: SupportContact.issues))
+        form.addRow("Issues and ideas", Self.link("Kit on GitHub", url: SupportContact.issues))
         form.addRow("Security", Self.mailLink(SupportContact.Address.security))
         form.addNote("A vulnerability goes to security@ or to GitHub\u{2019}s private advisory form, never to a public issue. See SECURITY.md.")
         form.addRow("Press", Self.mailLink(SupportContact.Address.press))
@@ -227,7 +213,7 @@ final class AboutSettingsViewController: NSViewController {
         downloadURL = nil
         release = nil
         updateStatus.textColor = .secondaryLabelColor
-        updateStatus.stringValue = "Checking with kylmora.com\u{2026}"
+        updateStatus.stringValue = "Checking for Kit releases\u{2026}"
         let current = AppInfo.version
         Task { [weak self] in
             guard let self else { return }
@@ -243,10 +229,10 @@ final class AboutSettingsViewController: NSViewController {
         switch outcome {
         case .upToDate(let current):
             updateStatus.textColor = .secondaryLabelColor
-            updateStatus.stringValue = "You\u{2019}re on the latest version. Kylmora \(current) is the newest there is."
+            updateStatus.stringValue = "You\u{2019}re on the latest version. Kit \(current) is the newest there is."
         case .available(let found):
             updateStatus.textColor = .labelColor
-            var text = "Kylmora \(found.version) is available; you have \(AppInfo.version)."
+            var text = "Kit \(found.version) is available; you have \(AppInfo.version)."
             if let notes = found.notes, !notes.isEmpty { text += " \(notes)" }
             updateStatus.stringValue = text
             let url = found.url

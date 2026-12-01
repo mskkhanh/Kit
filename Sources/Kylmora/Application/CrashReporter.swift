@@ -24,7 +24,7 @@ enum CrashReporter {
     static func install() {
         AppPaths.ensureSupportDirectory()
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        let text = "Kylmora \(version) crashed at \(Date.now.formatted(date: .abbreviated, time: .shortened)) (launched)\n"
+        let text = "Kit \(version) crashed at \(Date.now.formatted(date: .abbreviated, time: .shortened)) (launched)\n"
         header = Array(text.utf8)
         descriptor = open(pendingPath, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
         // The file exists from now on; an empty one at the next launch means
@@ -84,9 +84,9 @@ enum CrashReporter {
             keep(report)
         case .ask:
             let alert = NSAlert()
-            alert.messageText = "Kylmora crashed the last time it ran."
+            alert.messageText = "Kit crashed the last time it ran."
             alert.informativeText = """
-                Keep the crash report? It is a short text file in Kylmora's own folder, \
+                Keep the crash report? It is a short text file in Kit's own folder, \
                 and nothing is sent anywhere. Send It writes you an email draft with the \
                 top of the report in it -- you read it and press Send, or don't.
                 """
@@ -114,7 +114,7 @@ enum CrashReporter {
     private static func keep(_ report: String) -> URL? {
         try? FileManager.default.createDirectory(at: reportsDirectory, withIntermediateDirectories: true)
         let stamp = ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-")
-        let destination = reportsDirectory.appending(path: "Kylmora-\(stamp).txt")
+        let destination = reportsDirectory.appending(path: "Kit-\(stamp).txt")
         do {
             try Data(report.utf8).write(to: destination)
             return destination

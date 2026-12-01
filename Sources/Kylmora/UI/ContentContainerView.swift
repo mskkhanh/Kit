@@ -1,13 +1,16 @@
 import AppKit
 
+enum TabStripPlacement {
+    case hidden
+    case belowToolbar
+    case inToolbar
+}
+
 /// The page side of the window: the top bar, then the page, inside a single
 /// rounded card.
 ///
-/// The card's leading corners are rounded and the other three edges are flush
-/// with the window. That is what the screenshot shows and it is also the only
-/// arrangement that makes sense: the sidebar's material is what the rounded
-/// corner reveals, and there is no material to reveal on the outer edges --
-/// rounding those would show the desktop through a hole in the window.
+/// A narrow gutter lets the window's material show around the card.
+/// Along the leading edge, its width depends on the sidebar layout.
 ///
 /// Clipping is done with a layer mask rather than by insetting the web view,
 /// because a `WKWebView` inset from its container leaves a strip of container
@@ -27,15 +30,15 @@ final class ContentContainerView: NSView {
     let bookmarksBar = BookmarksBarView()
     private var bookmarksBarHeight: NSLayoutConstraint!
 
-    /// The row of tabs above the page, for those who want one.
     let tabStrip = TabStripView()
-    private var tabStripHeight: NSLayoutConstraint!
+    private let tabStripRow = NSView()
+    private var tabStripRowHeight: NSLayoutConstraint!
+    private var tabStripConstraints: [NSLayoutConstraint] = []
 
-    var showsTabStrip: Bool = false {
+    var tabStripPlacement: TabStripPlacement = .hidden {
         didSet {
-            guard showsTabStrip != oldValue else { return }
-            tabStrip.isHidden = !showsTabStrip
-            tabStripHeight.constant = showsTabStrip ? TabStripView.height : 0
+            guard tabStripPlacement != oldValue else { return }
+            updateTabStripPlacement()
         }
     }
 
@@ -50,12 +53,13 @@ final class ContentContainerView: NSView {
     private let card = NSView()
     private(set) var topBarTopConstraint: NSLayoutConstraint!
     private var cardLeadingConstraint: NSLayoutConstraint!
+    private var outerGutterConstraints: [NSLayoutConstraint] = []
 
-    /// The gutter on the page's leading edge, which depends on whether the
-    /// sidebar is there to supply one.
-    var cardLeadingInset: CGFloat {
-        get { cardLeadingConstraint.constant }
-        set { cardLeadingConstraint.constant = newValue }
+    func setCardInsets(leading: CGFloat, outer: CGFloat) {
+        cardLeadingConstraint.constant = leading
+        for constraint in outerGutterConstraints {
+            constraint.constant = outer
+        }
     }
 
     private let underlay = NSVisualEffectView()
@@ -144,9 +148,7 @@ final class ContentContainerView: NSView {
         // measured radius runs about a pixel wide of the reference at every
         // point on the curve, and `.continuous` lands on it.
         card.layer?.cornerCurve = .continuous
-        // All four corners now, because the card is inset on three edges and
-        // meets only the top of the window (margins: 0 on top, the gutter
-        // everywhere else).
+        // The card's four corners clip the toolbar and page together.
         card.layer?.maskedCorners = [
             .layerMinXMinYCorner, .layerMinXMaxYCorner,
             .layerMaxXMinYCorner, .layerMaxXMaxYCorner
@@ -159,11 +161,10 @@ final class ContentContainerView: NSView {
         layer?.addSublayer(cardShadow)
 
         card.addSubview(topBar)
-        card.addSubview(tabStrip)
-        tabStrip.isHidden = true
-        let stripHeight = tabStrip.heightAnchor.constraint(equalToConstant: 0)
-        stripHeight.priority = .required
-        tabStripHeight = stripHeight
+        tabStripRow.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(tabStripRow)
+        let stripHeight = tabStripRow.heightAnchor.constraint(equalToConstant: 0)
+        tabStripRowHeight = stripHeight
         card.addSubview(bookmarksBar)
         bookmarksBar.isHidden = true
         let barHeight = bookmarksBar.heightAnchor.constraint(equalToConstant: 0)
@@ -180,6 +181,12 @@ final class ContentContainerView: NSView {
         // same gutter here as it has on its other three sides.
         let cardLeading = card.leadingAnchor.constraint(equalTo: leadingAnchor)
         cardLeadingConstraint = cardLeading
+        let initialOuterInset = CardGutter.windowInset(backingScaleFactor: 1)
+        outerGutterConstraints = [
+            card.topAnchor.constraint(equalTo: topAnchor, constant: initialOuterInset),
+            trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: initialOuterInset),
+            bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: initialOuterInset)
+        ]
 
         let topBarTop = topBar.topAnchor.constraint(equalTo: card.topAnchor)
         topBarTopConstraint = topBarTop
@@ -195,41 +202,55 @@ final class ContentContainerView: NSView {
             tint.trailingAnchor.constraint(equalTo: trailingAnchor),
             tint.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            card.topAnchor.constraint(equalTo: topAnchor, constant: Style.Metrics.contentTopInset),
-            // The card owns its own gutter on every edge rather than borrowing
-            // the leading one from the split view's divider. Otherwise hiding
-            // the sidebar takes the divider away with it and the card runs
-            // flush into the window edge on that side alone.
             cardLeading,
-            card.trailingAnchor.constraint(
-                equalTo: trailingAnchor,
-                constant: -Style.Metrics.elementSeparation
-            ),
-            card.bottomAnchor.constraint(
-                equalTo: bottomAnchor,
-                constant: -Style.Metrics.elementSeparation
-            ),
 
             topBarTop,
             topBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
 
-            tabStrip.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            tabStrip.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            tabStrip.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            tabStripRow.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            tabStripRow.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            tabStripRow.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             stripHeight,
 
-            bookmarksBar.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
+            bookmarksBar.topAnchor.constraint(equalTo: tabStripRow.bottomAnchor),
             bookmarksBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             bookmarksBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             barHeight
-        ])
+        ] + outerGutterConstraints)
 
+        updateTabStripPlacement()
         updateBackground()
     }
 
     required init?(coder: NSCoder) {
         fatalError("ContentContainerView is created in code only")
+    }
+
+    private func updateTabStripPlacement() {
+        let inline = tabStripPlacement == .inToolbar
+        if inline {
+            topBar.showsInlineTabs = true
+            tabStrip.setInlineAddressField(topBar.addressField)
+        } else {
+            tabStrip.setInlineAddressField(nil)
+            topBar.showsInlineTabs = false
+        }
+        let host = inline ? topBar.inlineTabArea : tabStripRow
+        if tabStrip.superview !== host {
+            NSLayoutConstraint.deactivate(tabStripConstraints)
+            tabStrip.removeFromSuperview()
+            host.addSubview(tabStrip)
+            tabStripConstraints = [
+                tabStrip.topAnchor.constraint(equalTo: host.topAnchor),
+                tabStrip.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                tabStrip.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+                tabStrip.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+            ]
+            NSLayoutConstraint.activate(tabStripConstraints)
+        }
+        tabStrip.isHidden = tabStripPlacement == .hidden
+        tabStripRowHeight.constant = tabStripPlacement == .belowToolbar ? TabStripView.height : 0
     }
 
     /// Puts a view -- in practice the existing web content view -- below the

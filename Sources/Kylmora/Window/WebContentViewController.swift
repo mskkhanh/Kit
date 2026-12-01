@@ -99,11 +99,8 @@ final class WebContentViewController: NSViewController {
         contentContainer.showSpaceGradient(gradient, animatedOver: duration)
     }
 
-    /// Widened when the sidebar is hidden, because the split view's divider is
-    /// what supplies this gutter the rest of the time.
-    var cardLeadingInset: CGFloat {
-        get { contentContainer.cardLeadingInset }
-        set { contentContainer.cardLeadingInset = newValue }
+    func setCardInsets(leading: CGFloat, outer: CGFloat) {
+        contentContainer.setCardInsets(leading: leading, outer: outer)
     }
 
     /// Compact mode animates this to collapse the bar (D-CM8).
@@ -153,7 +150,7 @@ final class WebContentViewController: NSViewController {
         }
         contentContainer.tabStrip.onNewTab = { [weak self] in _ = self?.session.newTab() }
         contentContainer.tabStrip.onReorder = { [weak self] from, to in self?.session.moveTab(from: from, to: to) }
-        for name in [Notification.Name.tabStripDidChange, .zenModeDidChange] {
+        for name in [Notification.Name.tabStripDidChange, .sidebarModeDidChange, .zenModeDidChange] {
             notificationTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateTabStrip(rebuild: true) }
             })
@@ -349,9 +346,16 @@ final class WebContentViewController: NSViewController {
     /// Zen mode hides it with everything else.
     func updateTabStrip(rebuild: Bool) {
         let settings = Settings.shared
-        let shows = settings.showsTabStrip && !settings.zenModeEnabled
-        contentContainer.showsTabStrip = shows
-        guard shows else { return }
+        let placement: TabStripPlacement
+        if settings.zenModeEnabled {
+            placement = .hidden
+        } else if settings.sidebarMode == .topBarTabs {
+            placement = .inToolbar
+        } else {
+            placement = settings.showsTabStrip ? .belowToolbar : .hidden
+        }
+        contentContainer.tabStripPlacement = placement
+        guard placement != .hidden else { return }
         let space = session.activeSpace
         if rebuild {
             contentContainer.tabStrip.show(space.tabs, activeID: session.activeTab?.id, isPrivate: space.isPrivate)

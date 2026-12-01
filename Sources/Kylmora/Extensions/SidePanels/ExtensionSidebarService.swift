@@ -60,7 +60,7 @@ final class ExtensionSidebarService {
         guard let path = broker.panelPath(for: id), let presentation = presents?(id) else { return }
         guard let panel else { return }
         panel.handles = { [weak self] id, method, arguments in
-            self?.broker.perform(method, arguments: arguments, for: id) ?? .failure("Kylmora is not ready.")
+            self?.broker.perform(method, arguments: arguments, for: id) ?? .failure("Kit is not ready.")
         }
         panel.onClose = { [weak self] in self?.close() }
         panel.show(extensionID: id, context: presentation.context, path: path,

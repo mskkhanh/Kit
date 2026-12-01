@@ -43,7 +43,7 @@ enum CookieDeletion: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .manually: return "Manually"
-        case .onQuit: return "When Kylmora quits"
+        case .onQuit: return "When Kit quits"
         case .afterDay: return "After one day"
         case .afterWeek: return "After one week"
         case .afterMonth: return "After one month"

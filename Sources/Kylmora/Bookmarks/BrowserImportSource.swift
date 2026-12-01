@@ -131,14 +131,14 @@ enum BrowserImportSource: String, CaseIterable, Sendable {
             case .firefox:
                 return "In Firefox, open Bookmarks \u{2192} Manage Bookmarks \u{2192} Import and Backup \u{2192} Export Bookmarks to HTML, then choose that file here."
             case .chrome, .edge, .brave:
-                return "Kylmora opens \(sentenceName)\u{2019}s profile folder. Choose the file named \u{201c}Bookmarks\u{201d} \u{2014} it has no extension."
+                return "Kit opens \(sentenceName)\u{2019}s profile folder. Choose the file named \u{201c}Bookmarks\u{201d} \u{2014} it has no extension."
             case .htmlFile:
                 return "Choose a bookmarks HTML file exported by any browser."
             }
         case .history:
             switch self {
             case .chrome, .edge, .brave:
-                return "Kylmora opens \(sentenceName)\u{2019}s profile folder. Choose the file named \u{201c}History\u{201d} \u{2014} it has no extension. Quitting \(sentenceName) first gives the most complete history."
+                return "Kit opens \(sentenceName)\u{2019}s profile folder. Choose the file named \u{201c}History\u{201d} \u{2014} it has no extension. Quitting \(sentenceName) first gives the most complete history."
             case .firefox:
                 return "Choose \u{201c}places.sqlite\u{201d} in your Firefox profile folder."
             case .safari:

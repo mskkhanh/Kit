@@ -52,7 +52,7 @@ public final class EnterprisePoliciesViewController: NSViewController, NSTableVi
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let subtitle = NSTextField(wrappingLabelWithString: isManaged
-            ? "Your system administrator has applied configuration policies to Kylmora using Apple Mobile Device Management (MDM) or Managed Preferences."
+            ? "Your system administrator has applied configuration policies to Kit using Apple Mobile Device Management (MDM) or Managed Preferences."
             : "Nothing is managed on this Mac. Policies arrive through Apple Mobile Device Management (MDM), Managed Preferences, or a policies.json file, and would be listed here.")
         subtitle.font = .systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
@@ -200,7 +200,7 @@ public final class EnterprisePoliciesViewController: NSViewController, NSTableVi
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "Kylmora-Corporate-Policies.json"
+        panel.nameFieldStringValue = "Kit-Corporate-Policies.json"
         panel.prompt = "Export"
         panel.message = "Save active enterprise policies"
 

@@ -55,7 +55,7 @@ final class ImportSettingsViewController: NSViewController {
     }
 
     private func build(in form: SettingsForm) {
-        form.addNote("Bring your bookmarks and history over from another browser so you can pick up where you left off. Kylmora reads a file you choose \u{2014} it never opens another browser\u{2019}s data on its own.")
+        form.addNote("Bring your bookmarks and history over from another browser so you can pick up where you left off. Kit reads a file you choose \u{2014} it never opens another browser\u{2019}s data on its own.")
         form.addSeparator()
 
         sourcePopUp.addItems(withTitles: sources.map(\.title))
@@ -158,7 +158,7 @@ final class ImportSettingsViewController: NSViewController {
         let source = selectedSource
         guard let url = pickFile(for: .bookmarks) else { return }
         guard let data = try? Data(contentsOf: url) else {
-            bookmarksStatus.stringValue = "Kylmora could not read that file."
+            bookmarksStatus.stringValue = "Kit could not read that file."
             return
         }
         let entries: [BookmarkImporter.Entry]
@@ -166,8 +166,8 @@ final class ImportSettingsViewController: NSViewController {
             entries = try BookmarkImporter.entries(in: data)
         } catch {
             bookmarksStatus.stringValue = source.picksHTMLExport(for: .bookmarks)
-                ? "That is not a bookmarks HTML file Kylmora can read. Export bookmarks as HTML and try again."
-                : "That is not the \u{201c}Bookmarks\u{201d} file Kylmora can read. Choose the file named \u{201c}Bookmarks\u{201d}, not a folder."
+                ? "That is not a bookmarks HTML file Kit can read. Export bookmarks as HTML and try again."
+                : "That is not the \u{201c}Bookmarks\u{201d} file Kit can read. Choose the file named \u{201c}Bookmarks\u{201d}, not a folder."
             return
         }
         guard !entries.isEmpty else {
@@ -199,9 +199,9 @@ final class ImportSettingsViewController: NSViewController {
             guard let self else { return }
             switch outcome {
             case .failure(.unreadable):
-                self.historyStatus.stringValue = "Kylmora could not read that file. If \(source.sentenceName) is open, quit it and try again."
+                self.historyStatus.stringValue = "Kit could not read that file. If \(source.sentenceName) is open, quit it and try again."
             case .failure(.unrecognised):
-                self.historyStatus.stringValue = "That is not a history database Kylmora recognises."
+                self.historyStatus.stringValue = "That is not a history database Kit recognises."
             case .success(let visits) where visits.isEmpty:
                 self.historyStatus.stringValue = "No history was found in that file."
             case .success(let visits):
@@ -220,7 +220,7 @@ final class ImportSettingsViewController: NSViewController {
         let source = selectedSource
         guard let url = pickFile(for: .tabs) else { return }
         guard let data = try? Data(contentsOf: url) else {
-            tabsStatus.stringValue = "Kylmora could not read that file. If \(source.sentenceName) is open, quit it and try again."
+            tabsStatus.stringValue = "Kit could not read that file. If \(source.sentenceName) is open, quit it and try again."
             return
         }
         tabsStatus.stringValue = "Reading tabs\u{2026}"
@@ -233,7 +233,7 @@ final class ImportSettingsViewController: NSViewController {
             guard let self else { return }
             switch outcome {
             case .failure:
-                self.tabsStatus.stringValue = "That is not a Firefox session file Kylmora can read. Choose \u{201c}recovery.jsonlz4\u{201d}."
+                self.tabsStatus.stringValue = "That is not a Firefox session file Kit can read. Choose \u{201c}recovery.jsonlz4\u{201d}."
             case .success(let tabs) where tabs.isEmpty:
                 self.tabsStatus.stringValue = "No open tabs were found in that file."
             case .success(let tabs):
@@ -263,7 +263,7 @@ final class ImportSettingsViewController: NSViewController {
             case .failure(.unreadable):
                 self.cookiesStatus.stringValue = "Couldn\u{2019}t read \(source.sentenceName)\u{2019}s cookies. Quit \(source.sentenceName) and try again."
             case .failure:
-                self.cookiesStatus.stringValue = "\(source.sentenceName)\u{2019}s cookies aren\u{2019}t in a form Kylmora can read."
+                self.cookiesStatus.stringValue = "\(source.sentenceName)\u{2019}s cookies aren\u{2019}t in a form Kit can read."
             case .success(let cookies) where cookies.isEmpty:
                 self.cookiesStatus.stringValue = "No logins were found."
             case .success(let cookies):

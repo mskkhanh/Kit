@@ -26,13 +26,94 @@ final class BoostCoordinator {
     static let darkModeCSS = """
     html {
         filter: invert(90%) hue-rotate(180deg) !important;
-        background-color: #141414 !important;
+        min-height: 100vh !important;
+        background-color: #fff !important;
     }
     img, video, canvas, svg, picture, [style*="background-image"] {
         filter: invert(100%) hue-rotate(180deg) !important;
     }
     img img, video video {
         filter: none !important;
+    }
+    """
+
+    /// Shared by the initial injection and live updates. Recheck after the
+    /// site's styles load and when it changes its theme or the system theme.
+    private static let darkModeSource = """
+    function setBoostDarkMode(enabled) {
+        const id = "\(darkModeElementID)";
+        const root = document.documentElement;
+        if (!root) return;
+        let style = document.getElementById(id);
+        if (!enabled) {
+            style?.kylmoraDarkMode?.stop();
+            style?.remove();
+            return;
+        }
+        if (style?.kylmoraDarkMode) {
+            style.kylmoraDarkMode.refresh();
+            return;
+        }
+
+        const scheme = matchMedia('(prefers-color-scheme: dark)');
+        const listeners = new AbortController();
+        const points = [[0.1, 0.3], [0.9, 0.3], [0.5, 0.5], [0.1, 0.8], [0.9, 0.8]];
+        const themeAttributes = {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme']
+        };
+        style = document.createElement('style');
+        style.id = id;
+        style.textContent = `\(darkModeCSS)`;
+        // The legacy Google homepage sometimes supplies an opaque wordmark.
+        // Use Google's transparent version while the fallback dark CSS is on.
+        if (location.hostname === 'www.google.com' || location.hostname === 'google.com') {
+            style.textContent += `
+                img#hplogo[src*="googlelogo_color_white_background_272x92dp.png"] {
+                    content: url("/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png");
+                }
+            `;
+        }
+        (document.head || root).appendChild(style);
+
+        function isDarkAt(x, y) {
+            for (const element of document.elementsFromPoint(x * innerWidth, y * innerHeight)) {
+                const background = getComputedStyle(element).backgroundColor;
+                if (!background.startsWith('rgb')) continue;
+                const channels = background.slice(background.indexOf('(') + 1, -1).split(',').map(Number);
+                const [red, green, blue, alpha = 1] = channels;
+                if (channels.length < 3 || alpha < 0.9) continue;
+                return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 96;
+            }
+            // A page can also opt into WebKit's dark canvas via color-scheme.
+            const colors = getComputedStyle(root).colorScheme.split(' ');
+            return colors.includes('dark') && (scheme.matches || !colors.includes('light'));
+        }
+
+        function refresh() {
+            if (!style.isConnected) return;
+            if (document.body) observer.observe(document.body, themeAttributes);
+            // Measure the site's unmodified colors and settle the filter in the
+            // same turn so later checks never sample our own background.
+            style.disabled = true;
+            const nativeDark = points.filter(([x, y]) => isDarkAt(x, y)).length >= 3;
+            style.disabled = nativeDark;
+        }
+
+        const observer = new MutationObserver(refresh);
+        style.kylmoraDarkMode = {
+            refresh,
+            stop() {
+                observer.disconnect();
+                listeners.abort();
+            }
+        };
+        observer.observe(root, themeAttributes);
+        const options = { signal: listeners.signal };
+        scheme.addEventListener('change', refresh, options);
+        window.addEventListener('load', refresh, { ...options, once: true });
+        window.addEventListener('pageshow', refresh, options);
+        refresh();
     }
     """
 
@@ -101,20 +182,12 @@ final class BoostCoordinator {
             }
             if (!match) return;
 
+            \(darkModeSource)
             function applyStyles() {
                 var head = document.head || document.documentElement;
                 if (!head) return;
 
-                // Dark mode
-                if (match.isDarkModeEnabled) {
-                    var darkEl = document.getElementById("\(darkModeElementID)");
-                    if (!darkEl) {
-                        darkEl = document.createElement('style');
-                        darkEl.id = "\(darkModeElementID)";
-                        darkEl.textContent = `\(darkModeCSS)`;
-                        head.appendChild(darkEl);
-                    }
-                }
+                setBoostDarkMode(match.isDarkModeEnabled);
 
                 // Custom CSS
                 if (match.customCSS && match.customCSS.trim()) {
@@ -140,7 +213,7 @@ final class BoostCoordinator {
                         var fn = new Function(match.customJS);
                         fn();
                     } catch (err) {
-                        console.warn("Kylmora Boost script error:", err);
+                        console.warn("Kit Boost script error:", err);
                     }
                 }
                 if (document.readyState === 'loading') {
@@ -168,18 +241,8 @@ final class BoostCoordinator {
             var head = document.head || document.documentElement;
             if (!head) return;
 
-            // Dark mode
-            var darkEl = document.getElementById("\(Self.darkModeElementID)");
-            if (\(boost.isDarkModeEnabled && boost.isEnabled)) {
-                if (!darkEl) {
-                    darkEl = document.createElement('style');
-                    darkEl.id = "\(Self.darkModeElementID)";
-                    darkEl.textContent = `\(Self.darkModeCSS)`;
-                    head.appendChild(darkEl);
-                }
-            } else if (darkEl) {
-                darkEl.remove();
-            }
+            \(Self.darkModeSource)
+            setBoostDarkMode(\(boost.isDarkModeEnabled && boost.isEnabled));
 
             // Custom CSS
             var cssEl = document.getElementById("\(Self.styleElementID)");
@@ -202,7 +265,7 @@ final class BoostCoordinator {
                     var fn = new Function(customJS);
                     fn();
                 } catch(e) {
-                    console.warn("Kylmora Boost JS error:", e);
+                    console.warn("Kit Boost JS error:", e);
                 }
             }
         })();

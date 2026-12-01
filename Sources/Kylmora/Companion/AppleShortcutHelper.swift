@@ -7,20 +7,20 @@ public enum AppleShortcutHelper {
     /// Generates markdown / plain text instructions for setting up the Apple Shortcut on iOS.
     public static func generateShortcutInstructions() -> String {
         """
-        # Kylmora: Send Links from iPhone / iPad to your Spaces
+        # Kit: Send Links from iPhone / iPad to your Spaces
 
-        You can send links from Safari, Twitter, Threads, Reddit, or any iOS app directly into a chosen Space in Kylmora (e.g. "Read Later", "Work", or "Research").
+        You can send links from Safari, Twitter, Threads, Reddit, or any iOS app directly into a chosen Space in Kit (e.g. "Read Later", "Work", or "Research").
 
         ### How it works:
         1. When you share a link on iPhone, an Apple Shortcut writes a tiny JSON file into:
            `iCloud Drive/Kylmora/Inbox/`
-        2. Kylmora on your Mac monitors this iCloud folder, reads the link, immediately opens it in your chosen Space (or Pinned Sites), and removes the file.
+        2. Kit on your Mac monitors this iCloud folder, reads the link, immediately opens it in your chosen Space (or Pinned Sites), and removes the file.
 
         ---
 
         ### Option A: Ready-Made Shortcut
         1. On your iPhone, open the Files app.
-        2. Navigate to: `iCloud Drive > Kylmora > Send to Kylmora.shortcut`
+        2. Navigate to: `iCloud Drive > Kylmora > Send to Kit.shortcut`
         3. Tap the file to import it into the Apple Shortcuts app.
         4. Enable "Show in Share Sheet" in Shortcut details.
 
@@ -46,7 +46,7 @@ public enum AppleShortcutHelper {
            - Turn ON "Overwrite If File Exists"
         6. Tap **Done**!
 
-        Now, whenever you find an article or site on your iPhone, tap Share -> "Send to Kylmora", and it will appear on your Mac instantly!
+        Now, whenever you find an article or site on your iPhone, tap Share -> "Send to Kit", and it will appear on your Mac instantly!
         """
     }
 
@@ -130,7 +130,7 @@ public enum AppleShortcutHelper {
         let instructions = generateShortcutInstructions()
         try instructions.write(to: instructionsURL, atomically: true, encoding: .utf8)
 
-        let shortcutURL = directoryURL.appending(path: "Send to Kylmora.shortcut")
+        let shortcutURL = directoryURL.appending(path: "Send to Kit.shortcut")
         let payload = generateShortcutPayload()
         let plistData = try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
         try plistData.write(to: shortcutURL, options: [.atomic])

@@ -346,7 +346,7 @@ final class UpdateController: NSObject, URLSessionDownloadDelegate {
         updateWindowController?.transition(to: .readyToInstall(fileURL: fallback))
 
         let alert = NSAlert()
-        alert.messageText = "Kylmora could not install the update"
+        alert.messageText = "Kit could not install the update"
         alert.informativeText = reason + "\n\nThe download is still here, and you can install it yourself."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")
@@ -366,7 +366,7 @@ final class UpdateController: NSObject, URLSessionDownloadDelegate {
         let updatesDirectory = AppPaths.supportDirectory.appending(path: "Updates")
         try? FileManager.default.createDirectory(at: updatesDirectory, withIntermediateDirectories: true)
 
-        let suggestedFilename = downloadTask.response?.suggestedFilename ?? "Kylmora-Update"
+        let suggestedFilename = downloadTask.response?.suggestedFilename ?? "Kit-Update"
         let destinationURL = updatesDirectory.appending(path: suggestedFilename)
 
         try? FileManager.default.removeItem(at: destinationURL)

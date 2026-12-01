@@ -5,7 +5,7 @@ import Foundation
 /// are. Shown once per version, and never on a first launch, which has no
 /// "before" to compare with.
 enum WhatsNew {
-    static let releasesPage = URL(string: "https://github.com/kylmora/kylmora/releases")!
+    static let releasesPage = AppInfo.website.appending(path: "releases")
 
     /// Whether to show: a previous version is known and it differs.
     static func shouldShow(previous: String?, current: String) -> Bool {
@@ -26,7 +26,7 @@ enum WhatsNew {
         settings.lastLaunchedVersion = current
         guard shouldShow(previous: previous, current: current), let window else { return }
         let alert = NSAlert()
-        alert.messageText = "Kylmora was updated to \(current)"
+        alert.messageText = "Kit was updated to \(current)"
         alert.informativeText = "You were on \(previous ?? "an earlier version"). The release notes list what changed."
         alert.addButton(withTitle: "Read the Release Notes")
         alert.addButton(withTitle: "Continue")

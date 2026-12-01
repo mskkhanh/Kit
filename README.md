@@ -1,30 +1,10 @@
-# Kylmora
+# Kit
 
-![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)
-![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg)
-![Swift](https://img.shields.io/badge/swift-6-orange.svg)
-[![CI](https://github.com/kylmora/kylmora/actions/workflows/ci.yml/badge.svg)](https://github.com/kylmora/kylmora/actions/workflows/ci.yml)
+Kit is a native macOS browser built with Swift, AppKit, and the system WebKit. It is based on [Kylmora](https://github.com/kylmora/kylmora).
 
-**A native macOS browser.** An AppKit shell over the system WebKit,
-one window with Spaces inside it, and no bundled engine or third-party
-dependencies. The whole app is a few hundred Swift files linking only Apple's
-frameworks, and the universal download is 6.1 MB.
-
-<p align="center">
-  <img src="assets/screenshot.png" alt="Kylmora's vertical sidebar with Spaces, pinned sites and tab groups" width="440">
-</p>
-
-[kylmora.com](https://kylmora.com)
-
-> **Status:** a complete daily browser. Spaces with separate identities,
-> sync, a command palette, automations, autofill, a PDF viewer, translation
-> on the Mac's own model, extensions, content blocking and an optional AI
-> assistant all work. Nothing in the UI is a mock: if a control is there, it
-> does something, and a feature that cannot work on macOS says so instead of
-> pretending. The assistant is off until you add a model of your own, and
-> nothing is sent anywhere about you or your Mac.
-
-**Contributions are welcome** — see [Contributing](#contributing).
+- **Compact Tabs** places the address field inside the selected tab and hides the sidebar.
+- **Dark browsing** keeps a site's own dark theme and applies a fallback to light pages.
+- The app icon is a simple K on a charcoal background.
 
 ## Contents
 
@@ -44,24 +24,15 @@ frameworks, and the universal download is 6.1 MB.
 
 ## Install
 
-Download the latest build from the releases page:
-**https://github.com/kylmora/kylmora/releases/latest** (currently v0.1.65)
+Build Kit from source on macOS 14 or later with a Swift 6 toolchain.
 
-- `Kylmora.dmg` for people: open it and drag Kylmora to Applications.
-- `Kylmora.pkg` for fleets: an installer a device-management tool can push
-  silently.
+```sh
+git clone https://github.com/mskkhanh/Kit.git
+cd Kit
+make bundle
+```
 
-Both are signed with a Developer ID and notarized by Apple, so they open
-without a security warning. Kylmora checks for new releases itself and can
-download them in the background; see [Updates](#updates).
-
-Prefer to build it yourself? See [Building from source](#building-from-source):
-macOS 14+ and a Swift 6 toolchain, no Xcode required.
-
-Rolling it out to an organisation? [docs/enterprise-policies.md](docs/enterprise-policies.md)
-covers deploying the `.pkg` through Jamf, Intune, Kandji and the rest, and
-locking settings across a fleet with a configuration profile or a
-`policies.json`. Samples are in `Resources/Enterprise/`.
+Drag the bundle from `build/Kylmora.app` into Applications and name it `Kit.app`. The bundle displays **Kit** on macOS.
 
 ## Features
 
@@ -491,21 +462,11 @@ under `com.kylmora.Kylmora`.
 
 ## Updates
 
-Settings ▸ About shows the version and checks for updates. With automatic
-checks on, Kylmora asks `https://kylmora.com/releases/latest.json` once a day,
-a document of the form
-`{"version": "0.2.0", "url": "https://kylmora.com/download", "notes": "…"}`,
-and can download the new build in the background and offer to install it. A
-version can be skipped. The request carries nothing about you or your Mac.
-After an update, a note says which version this now is and links to its
-release notes.
+Kit checks [its own releases](https://github.com/mskkhanh/Kit/releases). To update a source build, pull the latest code and build the bundle again.
 
 ## Name and icon
 
-The app icon is built from the blue K mark at `Resources/Icon/kylmora-mark.png`
-by `Tools/make-icon.py`, which places it on a white rounded square on Apple's icon
-grid and writes `Resources/Kylmora.icns`. `make bundle` regenerates the icon when
-the mark or the script changes.
+`Tools/make-icon.py` renders the K mark on a charcoal rounded square and builds the macOS icon.
 
 ## License
 

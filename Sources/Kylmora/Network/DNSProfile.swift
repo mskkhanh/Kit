@@ -51,7 +51,7 @@ struct DNSProfile: Equatable {
         }
     }
 
-    var displayName: String { "Kylmora Encrypted DNS (\(resolverName))" }
+    var displayName: String { "Kit Encrypted DNS (\(resolverName))" }
     var fileName: String { "\(displayName).mobileconfig" }
 
     /// Identifiers are derived from the resolver, so installing a second
@@ -83,8 +83,8 @@ struct DNSProfile: Equatable {
             "PayloadUUID": Self.stableUUID(for: identifier),
             "PayloadVersion": 1,
             "PayloadDisplayName": displayName,
-            "PayloadDescription": "Sends every DNS query from this Mac to \(resolverName) over HTTPS (\(serverURL)), so the local network and the ISP cannot read or alter name lookups. Made by the Kylmora browser; remove it here to go back to the network's DNS.",
-            "PayloadOrganization": "Kylmora",
+            "PayloadDescription": "Sends every DNS query from this Mac to \(resolverName) over HTTPS (\(serverURL)), so the local network and the ISP cannot read or alter name lookups. Made by the Kit browser; remove it here to go back to the network's DNS.",
+            "PayloadOrganization": "Kit",
             "PayloadScope": "System",
             "PayloadRemovalDisallowed": false
         ]

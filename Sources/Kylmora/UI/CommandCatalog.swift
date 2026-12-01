@@ -354,7 +354,7 @@ enum CommandCatalog {
         CommandCandidate(
             id: "toggle-sidebar",
             title: "Toggle Sidebar",
-            subtitle: "Show or hide the Kylmora sidebar",
+            subtitle: "Show or hide the Kit sidebar",
             symbolName: "sidebar.left",
             shortcut: "⌃⌘S",
             keywords: ["sidebar", "toggle", "hide", "show"]
@@ -476,7 +476,7 @@ enum CommandCatalog {
         CommandCandidate(
             id: "settings",
             title: "Settings",
-            subtitle: "Open Kylmora preferences",
+            subtitle: "Open Kit preferences",
             symbolName: "gearshape",
             shortcut: "⌘,",
             keywords: ["settings", "preferences", "config", "options"]
@@ -870,7 +870,7 @@ enum CommandCatalog {
         CommandCandidate(
             id: "check-for-updates",
             title: "Check for Updates…",
-            subtitle: "Check for new versions of Kylmora",
+            subtitle: "Check for new versions of Kit",
             symbolName: "arrow.triangle.2.circlepath.circle",
             shortcut: nil,
             keywords: ["update", "version", "upgrade", "sparkle", "new", "check"]
@@ -880,7 +880,7 @@ enum CommandCatalog {
         CommandCandidate(
             id: "lock-browser",
             title: "Lock Browser",
-            subtitle: "Lock Kylmora and require authentication",
+            subtitle: "Lock Kit and require authentication",
             symbolName: "lock.shield.fill",
             shortcut: "⌃⌘L",
             keywords: ["lock", "protect", "master", "password", "touch id", "security", "privacy"]
@@ -908,7 +908,7 @@ enum CommandCatalog {
         CommandCandidate(
             id: "export-iphone-shortcut",
             title: "Export iPhone Share Sheet Shortcut…",
-            subtitle: "Save the 'Send to Kylmora' Apple Shortcut for iPhone and iPad",
+            subtitle: "Save the 'Send to Kit' Apple Shortcut for iPhone and iPad",
             symbolName: "iphone.and.arrow.forward",
             shortcut: nil,
             keywords: ["iphone", "ipad", "shortcut", "share sheet", "send", "companion", "export", "apple"]

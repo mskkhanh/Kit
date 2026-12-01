@@ -63,7 +63,7 @@ final class AutomationsSettingsViewController: NSViewController {
         buttons.orientation = .horizontal
         buttons.spacing = 8
         form.addContinuation(buttons)
-        form.addNote("Actions in a rule run in order. Text actions may use {{url}}, {{title}} and, for downloads, {{file}}. A rule whose trigger is “Run from the command palette” is a custom command: it appears in the palette (⌘K) under its name and runs on the current tab. Rules are stored in automations.json in Kylmora's Application Support folder, so they can be shared or pushed to other Macs.")
+        form.addNote("Actions in a rule run in order. Text actions may use {{url}}, {{title}} and, for downloads, {{file}}. A rule whose trigger is “Run from the command palette” is a custom command: it appears in the palette (⌘K) under its name and runs on the current tab. Rules are stored in automations.json in Kit's Application Support folder, so they can be shared or pushed to other Macs.")
     }
 
     // MARK: - State
@@ -292,7 +292,7 @@ final class AutomationsSettingsViewController: NSViewController {
         guard let window = view.window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "Kylmora Automations.json"
+        panel.nameFieldStringValue = "Kit Automations.json"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let data = try? self?.automations.exportData() else { return }
             try? data.write(to: url, options: .atomic)

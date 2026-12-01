@@ -87,7 +87,7 @@ final class SettingsWindowController: NSWindowController {
         /// with a wall of controls.
         var subtitle: String {
             switch self {
-            case .general: return "Customize how Kylmora works and fits your workflow."
+            case .general: return "Customize how Kit works and fits your workflow."
             case .importData: return "Bring bookmarks, history and passwords over from another browser."
             case .browsing: return "The sidebar, the top bar, and how pages behave as you read them."
             case .shortcuts: return "Every keyboard shortcut, and what you have changed."

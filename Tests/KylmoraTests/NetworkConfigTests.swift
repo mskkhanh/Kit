@@ -161,10 +161,10 @@ struct NetworkConfigTests {
 
         pane.installDNSProfile()
         let file = try #require(opened)
-        #expect(file.lastPathComponent == "Kylmora Encrypted DNS (Quad9).mobileconfig")
+        #expect(file.lastPathComponent == "Kit Encrypted DNS (Quad9).mobileconfig")
         #expect(FileManager.default.fileExists(atPath: file.path))
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any]
-        #expect(plist?["PayloadDisplayName"] as? String == "Kylmora Encrypted DNS (Quad9)")
+        #expect(plist?["PayloadDisplayName"] as? String == "Kit Encrypted DNS (Quad9)")
 
         // Off: nothing to install, and the button says so.
         Settings.shared.dohProvider = .off

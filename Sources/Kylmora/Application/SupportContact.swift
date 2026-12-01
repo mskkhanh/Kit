@@ -29,7 +29,7 @@ enum SupportContact {
     }
 
     static let contactPage = URL(string: "https://kylmora.com/contact")!
-    static let issues = URL(string: "https://github.com/kylmora/kylmora/issues")!
+    static let issues = AppInfo.website.appending(path: "issues")
     static let discussions = URL(string: "https://github.com/kylmora/kylmora/discussions")!
     /// GitHub's private advisory form, the route SECURITY.md prefers.
     static let securityAdvisory = URL(string: "https://github.com/kylmora/kylmora/security/advisories/new")!
@@ -52,7 +52,7 @@ enum SupportContact {
         /// The lines pasted at the foot of a report, ready to read before sending.
         var report: String {
             """
-            Kylmora \(version) (\(build))
+            Kit \(version) (\(build))
             macOS \(system)
             Mac \(model)
             """
@@ -115,10 +115,10 @@ enum SupportContact {
 
         func subject(_ environment: Environment) -> String {
             switch self {
-            case .bug: return "Bug in Kylmora \(environment.version)"
-            case .feature: return "Feature idea for Kylmora"
-            case .crash: return "Kylmora \(environment.version) crashed"
-            case .question: return "Question about Kylmora \(environment.version)"
+            case .bug: return "Bug in Kit \(environment.version)"
+            case .feature: return "Feature idea for Kit"
+            case .crash: return "Kit \(environment.version) crashed"
+            case .question: return "Question about Kit \(environment.version)"
             }
         }
 
@@ -143,7 +143,7 @@ enum SupportContact {
                     """
             case .feature:
                 prompt = """
-                    What you would like Kylmora to do:
+                    What you would like Kit to do:
 
 
                     What you are doing when you want it:

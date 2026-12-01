@@ -45,7 +45,7 @@ final class SearchSettingsViewController: NSViewController {
         let manage = NSButton(title: "Manage Search Engines\u{2026}", target: self, action: #selector(manageEngines))
         manage.bezelStyle = .rounded
         form.addRow("Custom search engines", manage)
-        form.addNote("Kylmora can make any site with a search box into a search engine. Give it a keyword, then type "
+        form.addNote("Kit can make any site with a search box into a search engine. Give it a keyword, then type "
             + "the keyword, a space and your search in the command bar.")
 
         // One source to a row, under a heading, rather than five switches in

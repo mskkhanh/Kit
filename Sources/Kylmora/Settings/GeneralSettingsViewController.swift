@@ -68,14 +68,14 @@ final class GeneralSettingsViewController: NSViewController {
         // Startup & Tabs.
         form.addSection(
             "Startup & Tabs",
-            subtitle: "Choose what opens when you start Kylmora and how new tabs behave.",
+            subtitle: "Choose what opens when you start Kit and how new tabs behave.",
             symbol: "person.crop.circle",
             tint: Self.purple
         )
         opensWithPopUp.addItems(withTitles: ["Tabs and spaces from last session", "A new tab"])
         opensWithPopUp.target = self
         opensWithPopUp.action = #selector(opensWithChanged)
-        form.addRow("Kylmora opens with", SettingsForm.fill(opensWithPopUp), symbol: "house")
+        form.addRow("Kit opens with", SettingsForm.fill(opensWithPopUp), symbol: "house")
 
         newTabsPopUp.addItems(withTitles: NewTabTarget.allCases.map(\.title))
         newTabsPopUp.target = self
@@ -124,7 +124,7 @@ final class GeneralSettingsViewController: NSViewController {
         // Language and Appearance, side by side.
         form.addSection(
             "Language",
-            subtitle: "Change the language used in Kylmora.",
+            subtitle: "Change the language used in Kit.",
             symbol: "globe",
             tint: Self.green
         )
@@ -132,12 +132,12 @@ final class GeneralSettingsViewController: NSViewController {
         languagePopUp.isEnabled = false
         form.addRow(
             "Language", SettingsForm.fill(languagePopUp), symbol: "translate",
-            note: "Kylmora is currently in English. More languages will appear here as they are added."
+            note: "Kit is currently in English. More languages will appear here as they are added."
         )
 
         form.addSection(
             "Appearance",
-            subtitle: "Customize the look and behavior of Kylmora.",
+            subtitle: "Customize the look and behavior of Kit.",
             symbol: "paintpalette",
             tint: Self.red,
             beside: true
@@ -220,7 +220,7 @@ final class GeneralSettingsViewController: NSViewController {
         // Quitting.
         form.addSection(
             "Quitting",
-            subtitle: "A last check before Kylmora closes every window.",
+            subtitle: "A last check before Kit closes every window.",
             symbol: "power",
             tint: Self.grey
         )
@@ -435,7 +435,7 @@ enum NewTabTarget: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .kylmora: return "Kylmora start page"
+        case .kylmora: return "Kit start page"
         case .startPage: return "Search engine start page"
         case .homepage: return "Homepage"
         }
@@ -481,7 +481,7 @@ enum DefaultBrowser {
             }
             return .done
         } catch {
-            return .failure("Could not make Kylmora the default: \(error.localizedDescription)")
+            return .failure("Could not make Kit the default: \(error.localizedDescription)")
         }
     }
 }

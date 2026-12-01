@@ -71,7 +71,7 @@ final class AdvancedSettingsViewController: NSViewController, NSTextFieldDelegat
         manage.bezelStyle = .rounded
         form.addContinuation(manage)
         form.addLinkNote(
-            "Read more about ", linkText: "web extensions support", " in Kylmora.",
+            "Read more about ", linkText: "web extensions support", " in Kit.",
             url: URL(string: "https://developer.apple.com/documentation/safariservices/safari-web-extensions")!
         )
 
@@ -100,7 +100,7 @@ final class AdvancedSettingsViewController: NSViewController, NSTextFieldDelegat
         dohStatusLabel.font = Style.Fonts.settingsNote
         dohStatusLabel.textColor = Style.Colors.secondaryText
         form.addNote(dohStatusLabel)
-        form.addNote("Pages load in WebKit's own network process, which uses the Mac's DNS settings, so a browser cannot switch encrypted DNS on by itself. macOS takes the setting from a configuration profile: Kylmora writes one for the resolver above, you approve it once in System Settings ▸ General ▸ Device Management, and from then on every app on this Mac, Kylmora included, sends its DNS queries over HTTPS (RFC 8484). Remove the profile there to go back.")
+        form.addNote("Pages load in WebKit's own network process, which uses the Mac's DNS settings, so a browser cannot switch encrypted DNS on by itself. macOS takes the setting from a configuration profile: Kit writes one for the resolver above, you approve it once in System Settings ▸ General ▸ Device Management, and from then on every app on this Mac, Kit included, sends its DNS queries over HTTPS (RFC 8484). Remove the profile there to go back.")
 
         // MARK: - Proxy
         form.addSection("Network proxy")

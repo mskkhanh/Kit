@@ -99,8 +99,8 @@ struct WindowBorder: Codable, Hashable, Sendable {
 
         var title: String {
             switch self {
-            case .glow: return "Kylmora Glow"
-            case .dark: return "Kylmora Dark"
+            case .glow: return "Kit Glow"
+            case .dark: return "Kit Dark"
             case .flare: return "Flare"
             case .deepSpace: return "Deep Space"
             case .horizon: return "Horizon"

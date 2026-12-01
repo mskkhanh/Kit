@@ -92,6 +92,8 @@ struct BoostTests {
     func darkModeCSSPreservation() {
         let css = BoostCoordinator.darkModeCSS
         #expect(css.contains("filter: invert(90%) hue-rotate(180deg)"))
+        #expect(css.contains("min-height: 100vh"))
+        #expect(css.contains("background-color: #fff"))
         #expect(css.contains("img, video, canvas, svg, picture"))
         #expect(css.contains("filter: invert(100%) hue-rotate(180deg)"))
     }

@@ -26,16 +26,26 @@ struct CompactModeStateTests {
         #expect(state.presentation.trafficLightHost == .sidebar)
     }
 
-    @Test("A hidden sidebar leaves a sliver on screen to hover")
-    func hiddenLeavesAHoverTarget() {
-        let state = enabled()
+    @Test("A hidden compact sidebar and its shadow clear either edge",
+          arguments: [CompactSidebarEdge.leading, .trailing], [false, true])
+    func hiddenClearsEdge(edge: CompactSidebarEdge, collapsed: Bool) {
+        var state = enabled()
+        state.configuration.sidebarEdge = edge
+        state.isSidebarCollapsed = collapsed
         let presentation = state.presentation
         #expect(presentation.sidebarIsFloating)
-        // Pushed out by its own width less the float's half and one point, so
-        // five points of plate stay inside the window.
-        let expected: CGFloat = 306 - 4 - 1
-        #expect(presentation.sidebarPushOut == expected)
-        #expect(presentation.sidebarWidth - presentation.sidebarPushOut == 5)
+        let clearance = presentation.sidebarPushOut - presentation.sidebarWidth
+        #expect(clearance == CompactMetrics.plateShadowClearance)
+        #expect(clearance > CompactMetrics.plateShadowRadius)
+    }
+
+    @Test("Icons-only mode keeps its icon strip visible")
+    func iconsOnlyKeepsStrip() {
+        var state = enabled()
+        state.configuration.iconsOnlyCollapsed = true
+        let presentation = state.presentation
+        #expect(presentation.sidebarWidth - presentation.sidebarPushOut
+                == state.configuration.iconsOnlyVisibleWidth + state.revealedPushOut)
     }
 
     @Test("A revealed sidebar sits half the float outside the edge")

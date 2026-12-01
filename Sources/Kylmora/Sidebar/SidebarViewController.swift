@@ -218,7 +218,19 @@ final class SidebarViewController: NSViewController {
 
         // The profile's colour goes on above the material so the sidebar says
         // which identity is in front before a single word is read.
-        tint = TintView.install(over: material, in: view)
+        let tint = TintView.install(over: material, in: view)
+        self.tint = tint
+
+        let dimmer = SidebarDimView()
+        dimmer.translatesAutoresizingMaskIntoConstraints = false
+        dimmer.setAccessibilityElement(false)
+        view.addSubview(dimmer, positioned: .above, relativeTo: tint)
+        NSLayoutConstraint.activate([
+            dimmer.topAnchor.constraint(equalTo: tint.topAnchor),
+            dimmer.leadingAnchor.constraint(equalTo: tint.leadingAnchor),
+            dimmer.trailingAnchor.constraint(equalTo: tint.trailingAnchor),
+            dimmer.bottomAnchor.constraint(equalTo: tint.bottomAnchor)
+        ])
 
         // Stands in for the titlebar the window does not have: drag to move,
         // double-click to zoom. It sits behind everything else in the strip so
@@ -2835,6 +2847,23 @@ extension SidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
             return true
         }
         return true
+    }
+}
+
+/// Darkens both the material and the space tint behind the sidebar controls.
+@MainActor
+private final class SidebarDimView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua else { return }
+        NSColor.black.withAlphaComponent(0.48).setFill()
+        dirtyRect.fill(using: .sourceOver)
     }
 }
 

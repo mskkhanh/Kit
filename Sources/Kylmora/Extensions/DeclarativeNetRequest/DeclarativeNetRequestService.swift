@@ -452,7 +452,7 @@ extension DeclarativeNetRequestService {
             return .value(nil)
 
         default:
-            return .failure("\"\(method)\" is not a declarativeNetRequest method Kylmora answers.")
+            return .failure("\"\(method)\" is not a declarativeNetRequest method Kit answers.")
         }
     }
 

@@ -67,17 +67,17 @@ enum UpdateInstaller {
         var errorDescription: String? {
             switch self {
             case .notWritable(let path):
-                return "Kylmora cannot update itself where it is installed (\(path)). Move it to your Applications folder and try again."
+                return "Kit cannot update itself where it is installed (\(path)). Move it to your Applications folder and try again."
             case .mountFailed(let detail_):
                 return "The downloaded disk image could not be opened." + detail(detail_)
             case .noAppInImage:
-                return "The downloaded disk image does not contain Kylmora."
+                return "The downloaded disk image does not contain Kit."
             case .signatureRejected(let detail_):
-                return "The download is not a signed copy of Kylmora, so it was not installed." + detail(detail_)
+                return "The download is not a signed copy of Kit, so it was not installed." + detail(detail_)
             case .wrongTeam(let expected, let found):
                 return "The download is signed by \(found), not by \(expected), so it was not installed."
             case .wrongArchitecture(let found, let running):
-                return "This download is built for \(found) and will not run on this Mac, which needs \(running). Download the universal version of Kylmora instead."
+                return "This download is built for \(found) and will not run on this Mac, which needs \(running). Download the universal version of Kit instead."
             case .notNewer(let found, let running):
                 return "The download is version \(found), which is not newer than the \(running) you are running."
             case .stageFailed(let detail_):

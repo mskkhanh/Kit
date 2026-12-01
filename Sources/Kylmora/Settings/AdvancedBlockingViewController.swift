@@ -280,7 +280,7 @@ final class AdvancedBlockingViewController: NSViewController {
         let root = NSView()
         root.translatesAutoresizingMaskIntoConstraints = false
 
-        let blurb = NSTextField(wrappingLabelWithString: "Subscribe to third-party Adblock Plus or uBlock Origin filter lists by URL. Kylmora fetches and compiles them locally.")
+        let blurb = NSTextField(wrappingLabelWithString: "Subscribe to third-party Adblock Plus or uBlock Origin filter lists by URL. Kit fetches and compiles them locally.")
         blurb.font = .systemFont(ofSize: 12)
         blurb.textColor = .secondaryLabelColor
 

@@ -286,7 +286,7 @@ enum ElementPickerScript {
             window.webkit.messageHandlers.elementPicker.postMessage(msg);
           }
         } catch (err) {
-          console.warn("Kylmora picker post error:", err);
+          console.warn("Kit picker post error:", err);
         }
       }
 

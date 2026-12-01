@@ -24,7 +24,7 @@ final class PrivacySettingsViewController: NSViewController {
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let clearOnQuitCheckbox = NSButton(checkboxWithTitle: "Clear website data on quit except allow-list", target: nil, action: nil)
     private let manageAllowlistButton = NSButton(title: "Manage Allow-List\u{2026}", target: nil, action: nil)
-    private let lockEnabledCheckbox = NSButton(checkboxWithTitle: "Require authentication to unlock Kylmora", target: nil, action: nil)
+    private let lockEnabledCheckbox = NSButton(checkboxWithTitle: "Require authentication to unlock Kit", target: nil, action: nil)
     private let lockMethodPopUp = NSPopUpButton()
     private let masterPasswordButton = NSButton(title: "Set Master Password\u{2026}", target: nil, action: nil)
     private let lockOnLaunchCheckbox = NSButton(checkboxWithTitle: "Lock immediately on launch", target: nil, action: nil)
@@ -81,7 +81,7 @@ final class PrivacySettingsViewController: NSViewController {
         form.addRow("", disableHistory)
 
         form.addSection("Website data")
-        let reset = NSButton(title: "Reset Kylmora\u{2026}", target: self, action: #selector(resetTapped))
+        let reset = NSButton(title: "Reset Kit\u{2026}", target: self, action: #selector(resetTapped))
         reset.bezelStyle = .rounded
         let manage = NSButton(title: "Manage Website Data\u{2026}", target: self, action: #selector(manageWebsiteData))
         manage.bezelStyle = .rounded
@@ -96,7 +96,7 @@ final class PrivacySettingsViewController: NSViewController {
         quitRow.orientation = .horizontal
         quitRow.spacing = 8
         form.addRow("", quitRow)
-        form.addNote("Deletes cookies, cache, and storage for all websites when Kylmora quits, except sites on your allow-list.")
+        form.addNote("Deletes cookies, cache, and storage for all websites when Kit quits, except sites on your allow-list.")
 
         form.addSection("Crash reports")
         for radio in [crashAsk, crashAlways, crashNever] {
@@ -309,7 +309,7 @@ final class PrivacySettingsViewController: NSViewController {
     @objc private func resetTapped() {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Reset Kylmora?"
+        alert.messageText = "Reset Kit?"
         alert.informativeText = "History, cookies and every space's website data are erased, and open pages reload signed out. Spaces, bookmarks and settings are kept."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
@@ -388,7 +388,7 @@ final class PrivacySettingsViewController: NSViewController {
         alert.messageText = isChanging ? "Change Master Password" : "Set Master Password"
         alert.informativeText = isChanging
             ? "Enter your current master password and choose a new one."
-            : "Create a master password to protect Kylmora."
+            : "Create a master password to protect Kit."
         alert.addButton(withTitle: isChanging ? "Change Password" : "Set Password")
         alert.addButton(withTitle: "Cancel")
 

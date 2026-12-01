@@ -187,7 +187,7 @@ struct IPhoneCompanionTests {
         #expect(!instructions.isEmpty)
         #expect(instructions.contains("iCloud Drive"))
         #expect(instructions.contains("Shortcuts"))
-        #expect(instructions.contains("Send to Kylmora"))
+        #expect(instructions.contains("Send to Kit"))
 
         let payload = AppleShortcutHelper.generateShortcutPayload()
         #expect(!payload.isEmpty)
@@ -197,7 +197,7 @@ struct IPhoneCompanionTests {
         try AppleShortcutHelper.exportShortcutBundle(to: tempExportDir)
         defer { try? FileManager.default.removeItem(at: tempExportDir) }
 
-        let shortcutFile = tempExportDir.appending(path: "Send to Kylmora.shortcut")
+        let shortcutFile = tempExportDir.appending(path: "Send to Kit.shortcut")
         let setupFile = tempExportDir.appending(path: "iPhone-ShareSheet-Setup.txt")
         #expect(FileManager.default.fileExists(atPath: shortcutFile.path(percentEncoded: false)))
         #expect(FileManager.default.fileExists(atPath: setupFile.path(percentEncoded: false)))

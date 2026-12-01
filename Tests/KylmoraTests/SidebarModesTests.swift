@@ -13,6 +13,7 @@ struct SidebarModesTests {
         #expect(SidebarMode.iconsOnly.title == "Icons Only (Expand on Hover)")
         #expect(SidebarMode.compact.title == "Compact (Slide in on Hover)")
         #expect(SidebarMode.hidden.title == "Hidden")
+        #expect(SidebarMode.topBarTabs.title == "Compact Tabs (No Sidebar)")
 
         #expect(SidebarPosition.leading.title == "Left")
         #expect(SidebarPosition.trailing.title == "Right")
@@ -50,17 +51,17 @@ struct SidebarModesTests {
         // Fully expanded: 260 - 4 - 4 = 252 visible points inside window!
     }
 
-    @Test("Standard compact mode leaves only 5pt hover sliver on screen")
+    @Test("Standard compact mode moves the entire sidebar outside the window")
     func standardCompactPushOut() {
         var state = CompactModeState()
         state.isEnabled = true
         state.measuredSidebarWidth = 260
         state.configuration.iconsOnlyCollapsed = false
 
-        let expected: CGFloat = 260 - 4 - 1
+        let expected = 260 + CompactMetrics.plateShadowClearance
         #expect(state.presentation.sidebarWidth == 260)
         #expect(state.presentation.sidebarPushOut == expected)
-        #expect(state.presentation.sidebarWidth - state.presentation.sidebarPushOut == 5)
+        #expect(state.presentation.sidebarPushOut > state.presentation.sidebarWidth)
     }
 
     @Test("Sidebar trailing edge preserves push-out magnitude")
@@ -74,7 +75,7 @@ struct SidebarModesTests {
         state.configuration = config
         state.measuredSidebarWidth = 280
 
-        let expected: CGFloat = 280 - 4 - 1
+        let expected = 280 + CompactMetrics.plateShadowClearance
         #expect(state.effectiveConfiguration.sidebarEdge == .trailing)
         #expect(state.presentation.sidebarWidth == 280)
         #expect(state.presentation.sidebarPushOut == expected)
@@ -190,6 +191,10 @@ struct SidebarModesTests {
         #expect(settings.sidebarMode == .iconsOnly)
         #expect(settings.compactModeConfiguration.iconsOnlyCollapsed)
 
+        settings.sidebarMode = .topBarTabs
+        #expect(settings.sidebarMode == .topBarTabs)
+        #expect(!settings.compactModeEnabled)
+
         settings.sidebarPosition = .trailing
         #expect(settings.sidebarPosition == .trailing)
         #expect(settings.compactModeConfiguration.sidebarEdge == .trailing)
@@ -241,7 +246,13 @@ struct SidebarModesTests {
 @Suite("The page card's leading gutter")
 @MainActor
 struct CardGutterTests {
-    private let gap = Style.Metrics.elementSeparation
+    private let gap = CardGutter.windowInset(backingScaleFactor: 2)
+
+    @Test("The outer gutter is one device pixel at either display scale")
+    func outerGutterFollowsBackingScale() {
+        #expect(CardGutter.windowInset(backingScaleFactor: 1) == 1)
+        #expect(CardGutter.windowInset(backingScaleFactor: 2) == 0.5)
+    }
 
     @Test("Compact mode gives the card its own margin")
     func compactKeepsTheGutter() {
@@ -254,11 +265,11 @@ struct CardGutterTests {
         // right.
         #expect(CardGutter.leadingInset(
             mode: .compact, isTrailing: false, isZenMode: false,
-            isSidebarCollapsed: false, isCompact: true
+            isSidebarCollapsed: false, isCompact: true, outerInset: gap
         ) == gap)
         #expect(CardGutter.leadingInset(
             mode: .iconsOnly, isTrailing: false, isZenMode: false,
-            isSidebarCollapsed: false, isCompact: true
+            isSidebarCollapsed: false, isCompact: true, outerInset: gap
         ) == gap)
     }
 
@@ -266,13 +277,13 @@ struct CardGutterTests {
     func expandedRunsFlush() {
         #expect(CardGutter.leadingInset(
             mode: .expanded, isTrailing: false, isZenMode: false,
-            isSidebarCollapsed: false, isCompact: false
+            isSidebarCollapsed: false, isCompact: false, outerInset: gap
         ) == 0)
         // On the trailing side nothing is on the card's leading edge, so it
         // carries its own margin there.
         #expect(CardGutter.leadingInset(
             mode: .expanded, isTrailing: true, isZenMode: false,
-            isSidebarCollapsed: false, isCompact: false
+            isSidebarCollapsed: false, isCompact: false, outerInset: gap
         ) == gap)
     }
 
@@ -280,7 +291,7 @@ struct CardGutterTests {
     func collapsedMatchesCompact() {
         #expect(CardGutter.leadingInset(
             mode: .hidden, isTrailing: false, isZenMode: false,
-            isSidebarCollapsed: true, isCompact: false
+            isSidebarCollapsed: true, isCompact: false, outerInset: gap
         ) == gap)
     }
 
@@ -288,11 +299,11 @@ struct CardGutterTests {
     func iconsOnlyAndZen() {
         #expect(CardGutter.leadingInset(
             mode: .iconsOnly, isTrailing: false, isZenMode: false,
-            isSidebarCollapsed: false, isCompact: false
+            isSidebarCollapsed: false, isCompact: false, outerInset: gap
         ) == 60)
         #expect(CardGutter.leadingInset(
             mode: .compact, isTrailing: false, isZenMode: true,
-            isSidebarCollapsed: false, isCompact: true
+            isSidebarCollapsed: false, isCompact: true, outerInset: gap
         ) == 0)
     }
 }

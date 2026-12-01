@@ -162,7 +162,7 @@ final class DefaultBrowserBanner: SettingsPlateView {
     var onSet: (() -> Void)?
 
     private let icon = SettingsAppIconTile(side: DefaultBrowserBanner.iconSide)
-    private let headline = NSTextField(labelWithString: "Make Kylmora your default browser")
+    private let headline = NSTextField(labelWithString: "Make Kit your default browser")
     private let subtitle = NSTextField(wrappingLabelWithString: DefaultBrowserBanner.invitation)
     private lazy var button = BannerActionButton(
         title: "Set as Default", symbolName: "checkmark.shield.fill"
@@ -174,7 +174,7 @@ final class DefaultBrowserBanner: SettingsPlateView {
     /// is not your default web browser" states a fact about a checkbox; this
     /// says what the user will notice tomorrow.
     private static let invitation =
-        "Open links from Mail, Messages, Slack and everywhere else in Kylmora."
+        "Open links from Mail, Messages, Slack and everywhere else in Kit."
 
     /// The icon at the size the Dock draws it. Smaller and it reads as a
     /// toolbar glyph beside the text rather than as the app itself.

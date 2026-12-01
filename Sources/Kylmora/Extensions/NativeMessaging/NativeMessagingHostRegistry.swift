@@ -89,13 +89,13 @@ actor NativeMessagingHostRegistry {
         case .nameMismatch(let claimed, let file):
             return "The manifest calls itself \(claimed) but the file is named \(file).json."
         case .unsupportedType(let type):
-            return "Kylmora speaks the stdio protocol; this host asks for \(type)."
+            return "Kit speaks the stdio protocol; this host asks for \(type)."
         case .executableMissing(let path):
             return "Nothing to run at \(path)."
         case .executableNotRunnable(let path):
             return "\(path) is not executable."
         case .executableWorldWritable(let path):
-            return "\(path) can be changed by anyone on this Mac, so Kylmora will not run it."
+            return "\(path) can be changed by anyone on this Mac, so Kit will not run it."
         case .invalidName(let name):
             return "\(name) is not a valid host name."
         }

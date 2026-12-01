@@ -92,7 +92,7 @@ enum ExtensionSidebarPackage {
                 wrapped = true
             } else {
                 marker["kind"] = "none"
-                note = "This extension's background page is an HTML file, so the APIs Kylmora adds are available in "
+                note = "This extension's background page is an HTML file, so the APIs Kit adds are available in "
                     + "its own pages but not in its background code."
             }
         } else {

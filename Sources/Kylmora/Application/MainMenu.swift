@@ -57,7 +57,7 @@ enum MainMenu {
     }
 
     private static var appName: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Kylmora"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Kit"
     }
 
     private static func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
@@ -321,12 +321,9 @@ enum MainMenu {
             item("Zen Mode (Hide All UI)",
                  #selector(BrowserWindowController.toggleZenMode(_:)), "z",
                  modifiers: [.command, .control]),
-            submenu("Sidebar Mode", [
-                representedItem("Always Expanded", #selector(BrowserWindowController.setSidebarModeFromMenu(_:)), SidebarMode.expanded),
-                representedItem("Icons Only (Expand on Hover)", #selector(BrowserWindowController.setSidebarModeFromMenu(_:)), SidebarMode.iconsOnly),
-                representedItem("Compact (Slide in on Hover)", #selector(BrowserWindowController.setSidebarModeFromMenu(_:)), SidebarMode.compact),
-                representedItem("Hidden", #selector(BrowserWindowController.setSidebarModeFromMenu(_:)), SidebarMode.hidden)
-            ]),
+            submenu("Sidebar Mode", SidebarMode.allCases.map { mode in
+                representedItem(mode.title, #selector(BrowserWindowController.setSidebarModeFromMenu(_:)), mode)
+            }),
             submenu("Sidebar Position", [
                 representedItem("Left", #selector(BrowserWindowController.setSidebarPositionFromMenu(_:)), SidebarPosition.leading),
                 representedItem("Right", #selector(BrowserWindowController.setSidebarPositionFromMenu(_:)), SidebarPosition.trailing)

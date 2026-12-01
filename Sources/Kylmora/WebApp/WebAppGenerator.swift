@@ -167,7 +167,7 @@ enum WebAppGenerator {
         # 1. Open via Kylmora URL scheme
         if ! open -g "kylmora-webapp://open?url=${ENCODED_URL}&name=${ENCODED_NAME}&id=${APP_ID}&spaceID=${SPACE_ID}" 2>/dev/null; then
             # 2. Fallback to opening Kylmora directly with CLI arguments
-            open -a Kylmora --args --web-app-url "$URL" --web-app-name "$NAME" --web-app-id "$APP_ID" --web-app-space "$SPACE_ID"
+            open -b com.kylmora.Kylmora --args --web-app-url "$URL" --web-app-name "$NAME" --web-app-id "$APP_ID" --web-app-space "$SPACE_ID"
         fi
         """
     }

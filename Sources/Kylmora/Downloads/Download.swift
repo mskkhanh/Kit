@@ -191,7 +191,7 @@ extension DownloadState: Codable {
         case message
     }
 
-    private static let interrupted = "Interrupted when Kylmora quit"
+    private static let interrupted = "Interrupted when Kit quit"
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)

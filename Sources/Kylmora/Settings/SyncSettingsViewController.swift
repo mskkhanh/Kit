@@ -169,7 +169,7 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
         enableInboxCheckbox.target = self
         enableInboxCheckbox.action = #selector(enableInboxChanged)
         form.addRow("iPhone Companion", enableInboxCheckbox)
-        form.addNote("Send links from Safari, Twitter, Reddit, or any iOS app via the Share Sheet directly into a chosen Space in Kylmora.")
+        form.addNote("Send links from Safari, Twitter, Reddit, or any iOS app via the Share Sheet directly into a chosen Space in Kit.")
 
         inboxDefaultSpacePopUp.target = self
         inboxDefaultSpacePopUp.action = #selector(inboxDefaultSpaceChanged)
@@ -200,7 +200,7 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
         companionStack.spacing = 8
         companionStack.alignment = .centerY
         form.addRow("iOS Setup", companionStack)
-        form.addNote("Exports the official 'Send to Kylmora' Apple Shortcut and setup guide to your iCloud Drive folder.")
+        form.addNote("Exports the official 'Send to Kit' Apple Shortcut and setup guide to your iCloud Drive folder.")
 
         form.addSeparator()
 
@@ -338,7 +338,7 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Select a folder for Kylmora cross-device sync"
+        panel.message = "Select a folder for Kit cross-device sync"
         if panel.runModal() == .OK, let url = panel.url {
             settings.syncCustomDirectory = url.path(percentEncoded: false)
             coordinator?.updateSyncDirectory()
@@ -355,10 +355,10 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func exportBackupClicked() {
         guard let window = view.window else { return }
         let panel = NSSavePanel()
-        panel.title = "Export Kylmora Backup"
+        panel.title = "Export Kit Backup"
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        panel.nameFieldStringValue = "Kylmora-Backup-\(formatter.string(from: .now)).json"
+        panel.nameFieldStringValue = "Kit-Backup-\(formatter.string(from: .now)).json"
         panel.allowedContentTypes = [.json]
 
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -377,7 +377,7 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func importBackupClicked() {
         guard let window = view.window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Import Kylmora Backup"
+        panel.title = "Import Kit Backup"
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -474,7 +474,7 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func exportShortcutClicked() {
         let savePanel = NSSavePanel()
         savePanel.title = "Export Apple Shortcut for iPhone / iPad"
-        savePanel.nameFieldStringValue = "Send to Kylmora.shortcut"
+        savePanel.nameFieldStringValue = "Send to Kit.shortcut"
         savePanel.prompt = "Export"
 
         let handleExport: (NSApplication.ModalResponse) -> Void = { response in
@@ -484,7 +484,7 @@ final class SyncSettingsViewController: NSViewController, NSTextFieldDelegate {
                 try AppleShortcutHelper.exportShortcutBundle(to: parent)
                 let alert = NSAlert()
                 alert.messageText = "Shortcut Exported"
-                alert.informativeText = "Exported 'Send to Kylmora.shortcut' and setup instructions to \(parent.path()). Open this file on your iPhone or iPad to add it to your Shortcuts app!"
+                alert.informativeText = "Exported 'Send to Kit.shortcut' and setup instructions to \(parent.path()). Open this file on your iPhone or iPad to add it to your Shortcuts app!"
                 alert.addButton(withTitle: "OK")
                 alert.runModal()
             } catch {

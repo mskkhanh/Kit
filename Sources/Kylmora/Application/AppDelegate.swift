@@ -204,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                littleArcs: mainWindowController?.openLittleArcCount ?? 0
            ) {
             let alert = NSAlert()
-            alert.messageText = "Quit Kylmora?"
+            alert.messageText = "Quit \(AppInfo.name)?"
             alert.informativeText = message
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")
@@ -408,10 +408,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func exportBackup(_ sender: Any?) {
         guard let window = mainWindowController?.window else { return }
         let panel = NSSavePanel()
-        panel.title = "Export Kylmora Backup"
+        panel.title = "Export Kit Backup"
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        panel.nameFieldStringValue = "Kylmora-Backup-\(formatter.string(from: .now)).json"
+        panel.nameFieldStringValue = "Kit-Backup-\(formatter.string(from: .now)).json"
         panel.allowedContentTypes = [.json]
 
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -425,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func importBackup(_ sender: Any?) {
         guard let window = mainWindowController?.window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Import Kylmora Backup"
+        panel.title = "Import Kit Backup"
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false

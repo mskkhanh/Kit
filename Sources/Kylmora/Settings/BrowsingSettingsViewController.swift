@@ -34,7 +34,7 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Reset Web Panels?"
-        alert.informativeText = "The panels you have added are removed and the ones Kylmora ships with come back. This cannot be undone."
+        alert.informativeText = "The panels you have added are removed and the ones Kit ships with come back. This cannot be undone."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn

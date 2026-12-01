@@ -2,8 +2,8 @@ import Foundation
 
 /// The running app's identity, read from the bundle.
 enum AppInfo {
-    static let name = "Kylmora"
-    static let website = URL(string: "https://kylmora.com")!
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Kit"
+    static let website = URL(string: "https://github.com/mskkhanh/Kit")!
 
     /// `CFBundleShortVersionString`, the version people see.
     static var version: String {
@@ -47,27 +47,9 @@ struct AppVersion: Comparable, Equatable, CustomStringConvertible {
     }
 }
 
-/// Asks kylmora.com which version is current, and says whether this is it.
-///
-/// The site publishes one small JSON document, which is all the check needs:
-///
-///     { "version": "0.2.0",
-///       "url": "https://kylmora.com/download",
-///       "notes": "What changed, in a sentence." }
-///
-/// Nothing about this machine is sent: the request carries no cookies, no
-/// cache and no identifier. What the server can see is what any web server
-/// sees -- an address and a user agent -- and kylmora.com turns that into a
-/// daily count of distinct machines and then throws the inputs away; see
-/// worker/update-checks.ts in the website repository.
-///
-/// It is not only user-initiated. `UpdateController` runs this about ten
-/// seconds after launch when a day has passed since the last check, and every
-/// four hours while the app is open, unless automatic checks are switched off
-/// in Settings. Nothing downloads on its own: the answer is a sentence and,
-/// when there is a newer version, a link.
+/// Checks the Kit release feed for a newer version.
 enum UpdateCheck {
-    static let feedURL = URL(string: "https://kylmora.com/releases/latest.json")!
+    static let feedURL = AppInfo.website.appending(path: "releases/latest/download/latest.json")
 
     struct Release: Decodable, Equatable {
         let version: String
@@ -154,20 +136,23 @@ enum UpdateCheck {
         do {
             let (data, response) = try await session.data(from: feed)
             guard let http = response as? HTTPURLResponse else {
-                return .unreachable("kylmora.com did not answer.")
+                return .unreachable("The Kit release feed did not answer.")
+            }
+            if http.statusCode == 404, feed == feedURL {
+                return .unreachable("No Kit release feed is available yet.")
             }
             guard http.statusCode == 200 else {
-                return .unreachable("kylmora.com answered \(http.statusCode).")
+                return .unreachable("The Kit release feed returned HTTP \(http.statusCode).")
             }
             let release: Release
             do {
                 release = try decode(data)
             } catch {
-                return .unreachable("kylmora.com answered with something that is not a release.")
+                return .unreachable("The Kit release feed returned invalid data.")
             }
             return outcome(current: current, release: release)
         } catch {
-            return .unreachable("Could not reach kylmora.com. Check your connection and try again.")
+            return .unreachable("Could not reach the Kit release feed. Check your connection and try again.")
         }
     }
 }

@@ -130,7 +130,7 @@ enum DownloadRemoval: String, CaseIterable, Sendable {
         switch self {
         case .manually: return "Manually"
         case .afterDay: return "After one day"
-        case .onQuit: return "When Kylmora quits"
+        case .onQuit: return "When Kit quits"
         case .uponSuccess: return "Upon successful download"
         }
     }

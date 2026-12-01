@@ -185,7 +185,7 @@ enum ActivityMath {
     /// which a single total can never say.
     static func memorySlices(of snapshot: ResourceSnapshot) -> [ActivityBar] {
         let parts: [(String, UInt64, UUID)] = [
-            ("Kylmora", snapshot.browserMemoryBytes, UUID()),
+            ("Kit", snapshot.browserMemoryBytes, UUID()),
             ("Pages", snapshot.webContentMemoryBytes, UUID()),
             ("GPU process", snapshot.gpuProcessMemoryBytes, UUID())
         ]

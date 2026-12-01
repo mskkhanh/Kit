@@ -7,6 +7,9 @@ import AppKit
 final class TabStripView: NSView {
     static let height: CGFloat = 34
     private static let cellWidth: CGFloat = 180
+    private static let inlineCellWidth: CGFloat = 124
+    private static let minimumAddressWidth: CGFloat = 100
+    private static let maximumAddressWidth: CGFloat = 340
     private static let cellSpacing: CGFloat = 4
     private static let inset: CGFloat = 8
 
@@ -23,7 +26,20 @@ final class TabStripView: NSView {
     private let scroll = NSScrollView()
     private let row = NSStackView()
     private let newTabButton = IconButton(symbolName: "plus", label: "New Tab")
+    private let hairline = NSBox()
+    private var cellWidths: [NSLayoutConstraint] = []
+    private var cellHeights: [NSLayoutConstraint] = []
     private(set) var cells: [TabStripCell] = []
+
+    private var inlineAddressField: AddressField?
+    private weak var addressCell: TabStripCell?
+    private let emptyAddressSlot = NSView()
+    private var addressConstraints: [NSLayoutConstraint] = []
+    private lazy var emptyAddressWidth = emptyAddressSlot.widthAnchor.constraint(equalToConstant: Self.maximumAddressWidth)
+
+    private var isInline: Bool { inlineAddressField != nil }
+    private var cellWidth: CGFloat { isInline ? Self.inlineCellWidth : Self.cellWidth }
+    private var cellHeight: CGFloat { Self.height - (isInline ? 2 : 8) }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -58,7 +74,6 @@ final class TabStripView: NSView {
         dropIndicator.isHidden = true
         addSubview(dropIndicator)
 
-        let hairline = NSBox()
         hairline.boxType = .separator
         hairline.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hairline)
@@ -88,6 +103,79 @@ final class TabStripView: NSView {
         fatalError("TabStripView is created in code only")
     }
 
+    func setInlineAddressField(_ field: AddressField?) {
+        guard field !== inlineAddressField else { return }
+        unmountAddress()
+        inlineAddressField = field
+        hairline.isHidden = isInline
+        for height in cellHeights { height.constant = cellHeight }
+        mountAddress()
+        updateWidths()
+    }
+
+    override func layout() {
+        super.layout()
+        if isInline { updateWidths() }
+    }
+
+    private func mountAddress() {
+        guard let field = inlineAddressField else { return }
+        let selected = cells.first(where: \.isActive)
+        let host: NSView = selected ?? emptyAddressSlot
+        guard field.superview !== host else { return }
+
+        unmountAddress()
+        addressCell = selected
+        selected?.showsInlineAddress = true
+        if selected == nil {
+            emptyAddressSlot.translatesAutoresizingMaskIntoConstraints = false
+            row.insertArrangedSubview(emptyAddressSlot, at: 0)
+        }
+        host.addSubview(field)
+        addressConstraints = [
+            field.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 2),
+            field.trailingAnchor.constraint(equalTo: selected?.addressTrailingAnchor ?? host.trailingAnchor, constant: -2),
+            field.centerYAnchor.constraint(equalTo: host.centerYAnchor)
+        ]
+        if selected == nil {
+            addressConstraints.append(emptyAddressWidth)
+            addressConstraints.append(emptyAddressSlot.heightAnchor.constraint(equalToConstant: cellHeight))
+        }
+        NSLayoutConstraint.activate(addressConstraints)
+        updateWidths()
+        if let selected { scrollToActiveSoon(selected) }
+    }
+
+    private func unmountAddress() {
+        NSLayoutConstraint.deactivate(addressConstraints)
+        addressConstraints.removeAll()
+        inlineAddressField?.removeFromSuperview()
+        addressCell?.showsInlineAddress = false
+        addressCell = nil
+        emptyAddressSlot.removeFromSuperview()
+    }
+
+    private func updateWidths() {
+        // Keep a neighboring tab partly visible on a narrow window, while
+        // reserving enough space for the address and its controls.
+        let neighbor = cells.count > 1 ? Self.cellSpacing + 64 : 0
+        let room = scroll.contentView.bounds.width - 2 * Self.inset - neighbor
+        let addressWidth = min(Self.maximumAddressWidth, max(Self.minimumAddressWidth, room))
+        for (cell, constraint) in zip(cells, cellWidths) {
+            let width = cell === addressCell ? addressWidth : cellWidth
+            if constraint.constant != width { constraint.constant = width }
+        }
+        if emptyAddressWidth.constant != addressWidth { emptyAddressWidth.constant = addressWidth }
+    }
+
+    private func scrollToActiveSoon(_ cell: TabStripCell) {
+        DispatchQueue.main.async { [weak self, weak cell] in
+            guard let self, let cell, cell.isActive, self.cells.contains(where: { $0 === cell }) else { return }
+            self.layoutSubtreeIfNeeded()
+            self.scrollToVisible(cell)
+        }
+    }
+
     /// The tabs the strip is currently showing, so the next fill can tell an
     /// arrival from a redraw.
     private var shownIDs: Set<UUID> = []
@@ -109,7 +197,10 @@ final class TabStripView: NSView {
         let arrived = ids.isDisjoint(with: shownIDs) ? [] : ids.subtracting(shownIDs)
         shownIDs = ids
 
+        unmountAddress()
         for cell in cells { cell.removeFromSuperview() }
+        cellWidths.removeAll(keepingCapacity: true)
+        cellHeights.removeAll(keepingCapacity: true)
         cells = tabs.map { tab in
             let cell = TabStripCell(tab: tab, isPrivate: isPrivate)
             cell.isActive = tab.id == activeID
@@ -128,8 +219,12 @@ final class TabStripView: NSView {
                 self.onReorder?(from, to)
             }
             row.addArrangedSubview(cell)
-            cell.widthAnchor.constraint(equalToConstant: Self.cellWidth).isActive = true
-            cell.heightAnchor.constraint(equalToConstant: Self.height - 8).isActive = true
+            let width = cell.widthAnchor.constraint(equalToConstant: cellWidth)
+            cellWidths.append(width)
+            width.isActive = true
+            let height = cell.heightAnchor.constraint(equalToConstant: cellHeight)
+            cellHeights.append(height)
+            height.isActive = true
             if arrived.contains(tab.id) {
                 // In from the leading edge, the same direction the sidebar's
                 // rows arrive from, so the two lists agree about which way a
@@ -140,9 +235,8 @@ final class TabStripView: NSView {
             }
             return cell
         }
-        if let active = cells.first(where: \.isActive) {
-            DispatchQueue.main.async { [weak self] in self?.scrollToVisible(active) }
-        }
+        mountAddress()
+        if !isInline, let active = cells.first(where: \.isActive) { scrollToActiveSoon(active) }
     }
 
     private func scrollToVisible(_ cell: NSView) {
@@ -184,6 +278,7 @@ final class TabStripView: NSView {
             cell.isActive = cell.tab.id == activeID
             cell.refresh()
         }
+        mountAddress()
     }
 }
 
@@ -200,6 +295,8 @@ final class TabStripCell: NSView {
     /// The drag ended at this point (cell coordinates).
     var onDrop: ((NSPoint) -> Void)?
     var isActive = false { didSet { updateLook() } }
+    var showsInlineAddress = false { didSet { refresh() } }
+    var addressTrailingAnchor: NSLayoutXAxisAnchor { close.leadingAnchor }
     private var pressPoint: NSPoint?
     private var isDragging = false
 
@@ -266,11 +363,18 @@ final class TabStripCell: NSView {
     func refresh() {
         title.stringValue = tab.displayTitle
         emoji.stringValue = tab.emoji ?? ""
-        emoji.isHidden = tab.emoji == nil
-        favicon.isHidden = tab.emoji != nil
-        audio.isHidden = !tab.isPlayingAudio
+        title.isHidden = showsInlineAddress
+        emoji.isHidden = showsInlineAddress || tab.emoji == nil
+        favicon.isHidden = showsInlineAddress || tab.emoji != nil
+        audio.isHidden = showsInlineAddress || !tab.isPlayingAudio
         setAccessibilityLabel(tab.displayTitle)
         updateLook()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onSelect else { return false }
+        onSelect()
+        return true
     }
 
     private func updateLook() {
