@@ -104,6 +104,9 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
                 identity: "clean-link"
             ))
         }
+        ContextMenuManager.shared.onAddToNote = { [weak self] webView in
+            self?.addToNote(from: webView)
+        }
         observeWindowState()
         observeTitle()
 
@@ -181,6 +184,10 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         }
         bar.addressField.onOpenPageMenu = { [weak self] anchor in self?.showPageMenu(from: anchor) }
         let actions = [
+            TopBarAction(symbolName: ToolbarLayout.addToNoteSymbol, label: "Add to Note") { [weak self] in
+                guard let self else { return }
+                addToNote(from: session.activeTab?.currentWebView)
+            },
             TopBarAction(symbolName: "checkmark.shield.fill", label: "Shield") { [weak self] in
                 self?.showShieldPopover()
             },

@@ -156,9 +156,9 @@ struct ContextMenuTests {
         loop.target = webView
         manager.customize(menu: menu, for: webView, event: event, pendingLink: nil)
 
-        #expect(menu.items.map(\.title) == (movesLoop
-            ? ["Loop", "Pause", "Block Element…", "Mute"]
-            : ["Pause", "Mute", "Block Element…", "Loop"]))
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == (movesLoop
+            ? ["Loop", "Add to Note", "Pause", "Block Element…", "Mute"]
+            : ["Add to Note", "Pause", "Mute", "Block Element…", "Loop"]))
         #expect(menu.item(withTitle: "Loop") === loop)
         #expect(loop.target === webView)
         #expect(loop.action == #selector(NSResponder.cancelOperation(_:)))
@@ -166,10 +166,40 @@ struct ContextMenuTests {
 
         settings.contextMenuHiddenTitles = ["Loop"]
         manager.customize(menu: menu, for: webView, event: event, pendingLink: nil)
-        #expect(menu.items.map(\.title) == ["Pause", "Mute", "Block Element…"])
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Add to Note", "Pause", "Mute", "Block Element…"])
     }
 
-    @Test("Block Element is the third visible command and opens the picker on the clicked page")
+    @Test("Add to Note precedes the page commands and acts on the clicked web view")
+    func addToNoteAction() async throws {
+        let manager = ContextMenuManager(settings: makeIsolatedSettings())
+        let webView = WKWebView(frame: .zero)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Reload", action: nil, keyEquivalent: "")
+        manager.customize(menu: menu, for: webView, event: NSEvent(), pendingLink: nil)
+        #expect(menu.item(withTitle: "Add to Note") == nil)
+
+        let url = try #require(URL(string: "https://example.com/article"))
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>Article</p>")
+        for _ in 0..<40 where webView.url != url {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(webView.url == url)
+
+        manager.customize(menu: menu, for: webView, event: NSEvent(), pendingLink: nil)
+        manager.customize(menu: menu, for: webView, event: NSEvent(), pendingLink: nil)
+        let item = try #require(menu.items.first)
+        #expect(item.title == "Add to Note")
+        #expect(menu.item(at: 1)?.isSeparatorItem == true)
+        #expect(menu.items.filter { $0.title == "Add to Note" }.count == 1)
+
+        var clickedView: WKWebView?
+        manager.onAddToNote = { clickedView = $0 }
+        let action = try #require(item.action)
+        _ = manager.perform(action, with: item)
+        #expect(clickedView === webView)
+    }
+
+    @Test("Block Element follows the first two page commands and opens the picker on the clicked page")
     func blockElementAction() async throws {
         let manager = ContextMenuManager(settings: makeIsolatedSettings())
         let config = WKWebViewConfiguration()
@@ -197,7 +227,7 @@ struct ContextMenuTests {
         manager.customize(menu: menu, for: view, event: event, pendingLink: nil)
         manager.customize(menu: menu, for: view, event: event, pendingLink: nil)
         let visible = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }
-        #expect(Array(visible.prefix(4).map(\.title)) == ["Back", "Reload", "Block Element…", "Inspect Element"])
+        #expect(Array(visible.prefix(5).map(\.title)) == ["Add to Note", "Back", "Reload", "Block Element…", "Inspect Element"])
         #expect(visible.filter { $0.title == "Block Element…" }.count == 1)
         let block = try #require(menu.item(withTitle: "Block Element…"))
         #expect(menu.index(of: block) + 1 == menu.index(of: divider))

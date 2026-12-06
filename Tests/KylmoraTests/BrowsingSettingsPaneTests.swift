@@ -655,11 +655,13 @@ struct BrowsingPaneToolbarTests {
     }
 
     @Test("A button added to the catalogue later lands in its default place")
-    func newButtonsAppear() {
+    func newButtonsAppear() throws {
         var layout = ToolbarLayout()
         layout.order = ["Add Bookmark", "Share"]
-        let order = layout.fullOrder()
-        #expect(order.prefix(2) == ["Add Bookmark", "Share"])
+        let order = layout.editorOrder
+        #expect(order.filter { layout.order.contains($0) } == layout.order)
+        let note = try #require(order.firstIndex(of: "Add to Note"))
+        #expect(order.dropFirst(note).prefix(2) == ["Add to Note", "Shield"])
         #expect(Set(order) == Set(ToolbarLayout.catalog.map(\.label)), "a button went missing")
     }
 }

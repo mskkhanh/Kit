@@ -1,11 +1,11 @@
-import Foundation
+import AppKit
 
 /// Which buttons the bar above the page shows, and in what order.
 ///
 /// Buttons are named by their labels, which are also their accessibility
 /// labels, so a layout written by one build still applies to the next: a
 /// label this build does not know is ignored, and a button the layout does
-/// not mention takes its default place at the end.
+/// not mention takes its place alongside its default neighbours.
 struct ToolbarLayout: Codable, Equatable, Sendable {
     /// Labels in the order they appear. Empty means the default order.
     var order: [String] = []
@@ -14,9 +14,13 @@ struct ToolbarLayout: Codable, Equatable, Sendable {
 
     static let `default` = ToolbarLayout()
 
+    static let addToNoteSymbol = NSImage(systemSymbolName: "note.text.badge.plus", accessibilityDescription: nil) != nil
+        ? "note.text.badge.plus" : "square.and.pencil"
+
     /// Every button the bar can hold, in default order, with its symbol, so
     /// Settings can list them without a window.
     static let catalog: [(label: String, symbolName: String)] = [
+        ("Add to Note", addToNoteSymbol),
         ("Shield", "checkmark.shield.fill"),
         ("Translate Page", "translate"),
         ("Reader Mode", "doc.plaintext"),
@@ -29,12 +33,13 @@ struct ToolbarLayout: Codable, Equatable, Sendable {
 
     var isDefault: Bool { order.isEmpty && hidden.isEmpty }
 
-    /// Applies the layout to the bar's actions: the saved order first, then
-    /// anything new in its default place, minus the hidden ones.
+    /// Applies the resolved order and hides the buttons the user turned off.
     func arrange<T>(_ actions: [T], label: (T) -> String) -> [T] {
+        let catalogNames = Self.catalog.map(\.label)
+        let otherNames = actions.map(label).filter { !catalogNames.contains($0) }
         var remaining = actions
         var arranged: [T] = []
-        for name in order {
+        for name in resolvedOrder(catalogNames + otherNames) {
             guard let index = remaining.firstIndex(where: { label($0) == name }) else { continue }
             arranged.append(remaining.remove(at: index))
         }
@@ -42,9 +47,9 @@ struct ToolbarLayout: Codable, Equatable, Sendable {
         return arranged.filter { !hidden.contains(label($0)) }
     }
 
-    /// The labels as the editor lists them: saved order, then the rest.
+    /// The editor includes hidden buttons so they can be moved or shown again.
     var editorOrder: [String] {
-        arrange(Self.catalog.map(\.label), label: { $0 }) + Self.catalog.map(\.label).filter { hidden.contains($0) && !order.contains($0) }
+        fullOrder()
     }
 
     /// Moves a button so many places along the order.
@@ -77,13 +82,27 @@ struct ToolbarLayout: Codable, Equatable, Sendable {
 
     /// Every catalog label in current order, hidden ones included.
     func fullOrder() -> [String] {
-        var remaining = Self.catalog.map(\.label)
+        resolvedOrder(Self.catalog.map(\.label))
+    }
+
+    private func resolvedOrder(_ defaults: [String]) -> [String] {
         var names: [String] = []
-        for name in order {
-            guard let index = remaining.firstIndex(of: name) else { continue }
-            names.append(remaining.remove(at: index))
+        for name in order where defaults.contains(name) && !names.contains(name) {
+            names.append(name)
         }
-        return names + remaining
+        for (index, name) in defaults.enumerated() where !names.contains(name) {
+            // Anchor to the next saved default neighbour, or to the preceding
+            // one when this button belongs at the end of the default order.
+            if let next = defaults.dropFirst(index + 1).first(where: { names.contains($0) }),
+               let position = names.firstIndex(of: next) {
+                names.insert(name, at: position)
+            } else if index > 0, let position = names.firstIndex(of: defaults[index - 1]) {
+                names.insert(name, at: position + 1)
+            } else {
+                names.append(name)
+            }
+        }
+        return names
     }
 }
 

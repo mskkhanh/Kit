@@ -6,7 +6,7 @@ import Testing
 @Suite("Toolbar layout")
 @MainActor
 struct ToolbarLayoutTests {
-    private let names = ["Shield", "Translate Page", "Reader Mode", "Share", "Add Bookmark"]
+    private let names = ["Add to Note", "Shield", "Translate Page", "Reader Mode", "Share", "Add Bookmark"]
 
     @Test("The default layout keeps every button in its default order")
     func defaults() {
@@ -16,16 +16,34 @@ struct ToolbarLayoutTests {
         #expect(layout.fullOrder() == ToolbarLayout.catalog.map(\.label))
     }
 
-    @Test("Hidden buttons go, ordered ones lead, unknown ones keep their place")
+    @Test("Saved buttons keep their relative order and missing buttons follow their default neighbours")
     func arranging() {
         var layout = ToolbarLayout(order: ["Page Menu", "Share", "Shield", "Long Gone"], hidden: ["Reader Mode", "Never Seen"])
-        #expect(layout.arrange(names, label: { $0 }) == ["Share", "Shield", "Translate Page", "Add Bookmark"])
+        #expect(layout.arrange(names, label: { $0 }) == ["Translate Page", "Share", "Add Bookmark", "Add to Note", "Shield"])
+        #expect(layout.editorOrder == layout.fullOrder())
         layout.move("Add Bookmark", by: -1)
-        #expect(layout.fullOrder().suffix(2) == ["Add Bookmark", "Find in Page"])
-        layout.move("Shield", by: -5)
-        #expect(layout.fullOrder().first == "Share", "moving past the start does nothing")
+        #expect(layout.fullOrder().suffix(4) == ["Add Bookmark", "Find in Page", "Add to Note", "Shield"])
+        let before = layout.fullOrder()
+        layout.move("Shield", by: -before.count)
+        #expect(layout.fullOrder() == before, "moving past the start does nothing")
         layout.setHidden("Reader Mode", false)
         #expect(!layout.hidden.contains("Reader Mode"))
+    }
+
+    @Test("The saved toolbar shows Add to Note immediately before Shield")
+    func savedLayout() throws {
+        let json = """
+        {"order":["Shield","Translate Page","Reader Mode","Reading List","Site Settings","Share","Find in Page","Add Bookmark","Page Menu","Extensions","AI Assistant"],"hidden":["Translate Page","Share","AI Assistant","Page Menu","Extensions","Reader Mode","Reading List","Find in Page","Site Settings","Add Bookmark"]}
+        """
+        var layout = try JSONDecoder().decode(ToolbarLayout.self, from: Data(json.utf8))
+        let catalog = ToolbarLayout.catalog.map(\.label)
+        #expect(layout.fullOrder() == catalog)
+        #expect(layout.editorOrder == catalog)
+        #expect(layout.arrange(catalog, label: { $0 }) == ["Add to Note", "Shield"])
+
+        layout.setHidden("Add to Note", true)
+        #expect(layout.arrange(catalog, label: { $0 }) == ["Shield"])
+        #expect(layout.editorOrder == catalog)
     }
 
     @Test("A layout persists, announces changes, and the default clears the stored value")

@@ -18,6 +18,8 @@ final class ContextMenuManager: NSObject {
     /// Callback to copy a cleaned link without tracking parameters to the pasteboard.
     var onCopyCleanLink: ((URL) -> Void)?
 
+    /// Callback to save the page from which the menu was opened.
+    var onAddToNote: ((WKWebView) -> Void)?
 
     private var selections: [ObjectIdentifier: (text: String, timestamp: Date)] = [:]
     private let settings: Settings
@@ -110,6 +112,15 @@ final class ContextMenuManager: NSObject {
         event: NSEvent,
         pendingLink: URL?
     ) {
+        let noteAction = #selector(addToNoteAction(_:))
+        if let index = menu.items.firstIndex(where: { $0.action == noteAction }) {
+            let previous = menu.items[index]
+            menu.removeItem(at: index)
+            if index < menu.numberOfItems, menu.item(at: index)?.representedObject as? NSMenuItem === previous {
+                menu.removeItem(at: index)
+            }
+        }
+
         // 1. Remove unwanted system or default items based on user settings
         filterMenuItems(menu)
 
@@ -132,20 +143,36 @@ final class ContextMenuManager: NSObject {
         }
 
         // Keep WebKit's original action and checked state when moving Loop.
-        moveYouTubeLoopToTop(in: menu, pageURL: webView.url)
+        let hasFirstLoop = moveYouTubeLoopToTop(in: menu, pageURL: webView.url)
 
         addBlockElementItem(menu, webView: webView)
 
         // 7. Clean up consecutive and trailing/leading separators
         cleanSeparators(menu)
+
+        if ArticleMarkdownScript.isWebPage(webView.url) {
+            let index = hasFirstLoop ? 1 : 0
+            let item = NSMenuItem(title: "Add to Note", action: noteAction, keyEquivalent: "")
+            item.target = self
+            item.representedObject = webView
+            menu.insertItem(item, at: index)
+            if index + 1 < menu.numberOfItems, menu.item(at: index + 1)?.isSeparatorItem != true {
+                let divider = NSMenuItem.separator()
+                divider.representedObject = item
+                menu.insertItem(divider, at: index + 1)
+            }
+        }
     }
 
-    private func moveYouTubeLoopToTop(in menu: NSMenu, pageURL: URL?) {
+    private func moveYouTubeLoopToTop(in menu: NSMenu, pageURL: URL?) -> Bool {
         guard let host = pageURL?.host()?.lowercased(),
               host == "youtube.com" || host.hasSuffix(".youtube.com"),
-              let loop = menu.item(withTitle: "Loop"), menu.items.first !== loop else { return }
-        menu.removeItem(loop)
-        menu.insertItem(loop, at: 0)
+              let loop = menu.item(withTitle: "Loop") else { return false }
+        if menu.items.first !== loop {
+            menu.removeItem(loop)
+            menu.insertItem(loop, at: 0)
+        }
+        return true
     }
 
     private func filterMenuItems(_ menu: NSMenu) {
@@ -377,6 +404,11 @@ final class ContextMenuManager: NSObject {
     @objc private func copyCleanLink(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         onCopyCleanLink?(url)
+    }
+
+    @objc private func addToNoteAction(_ sender: NSMenuItem) {
+        guard let webView = sender.representedObject as? WKWebView else { return }
+        onAddToNote?(webView)
     }
 
     @objc private func blockElementAction(_ sender: NSMenuItem) {

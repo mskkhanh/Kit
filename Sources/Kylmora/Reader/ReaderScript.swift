@@ -27,6 +27,65 @@ public enum ReaderScript {
     }
     """
 
+    static let articleCandidate = """
+    function findArticle(doc, textOf, minimumLength, includeRoleArticle = false) {
+      const selectors = [
+        'article',
+        '[itemprop="articleBody"]',
+        '[itemprop="reviewBody"]',
+        '.article-body',
+        '.article__body',
+        '.article-content',
+        '.post-content',
+        '.entry-content',
+        '.story-body',
+        '.story-content',
+        'main',
+        '[role="main"]',
+        '#content',
+        '.content'
+      ];
+      if (includeRoleArticle) selectors.splice(1, 0, '[role="article"]');
+      for (const selector of selectors) {
+        const element = doc.querySelector(selector);
+        if (element && textOf(element).length > minimumLength) return element;
+      }
+
+      // Score each parent by the length of its substantial paragraphs.
+      const paragraphs = Array.from(doc.querySelectorAll('p'));
+      const lengths = paragraphs.map(p => textOf(p).length);
+      const scores = new Map();
+      let total = 0;
+      paragraphs.forEach((p, index) => {
+        const length = lengths[index];
+        if (length < 30) return;
+        total += length;
+        if (p.parentElement) {
+          scores.set(p.parentElement, (scores.get(p.parentElement) || 0) + length);
+        }
+      });
+
+      let candidate = null;
+      let bestScore = 0;
+      for (const [element, score] of scores) {
+        if (score > bestScore) {
+          candidate = element;
+          bestScore = score;
+        }
+      }
+      if (!candidate) return null;
+
+      // Include the ancestor while it still holds most paragraph text.
+      while (candidate.parentElement && candidate.parentElement !== doc.body) {
+        const parent = candidate.parentElement;
+        const length = paragraphs.reduce((sum, p, index) => sum + (parent.contains(p) ? lengths[index] : 0), 0);
+        if (length < total * 0.7) break;
+        candidate = parent;
+      }
+      return candidate;
+    }
+    """
+
     /// Generates the extraction and interactive reader toggle script.
     public static func toggleScript(force: Bool = true) -> String {
         return """
@@ -53,74 +112,8 @@ public enum ReaderScript {
           var force = \(force ? "true" : "false");
           var textOf = function(el) { return (el.innerText || el.textContent || "").trim(); };
 
-          // 1. Try to find the primary article container
-          var selectors = [
-            'article',
-            '[itemprop="articleBody"]',
-            '[itemprop="reviewBody"]',
-            '.article-body',
-            '.article__body',
-            '.article-content',
-            '.post-content',
-            '.entry-content',
-            '.story-body',
-            '.story-content',
-            'main',
-            '[role="main"]',
-            '#content',
-            '.content'
-          ];
-
-          var candidate = null;
-          for (var i = 0; i < selectors.length; i++) {
-            var el = document.querySelector(selectors[i]);
-            if (el && textOf(el).length > 300) {
-              candidate = el;
-              break;
-            }
-          }
-
-          // 2. Fallback heuristic: score elements by paragraph density
-          var paragraphs = Array.prototype.slice.call(document.querySelectorAll("p"));
-          var scores = new Map();
-          var totalParaText = 0;
-
-          paragraphs.forEach(function(p) {
-            var len = textOf(p).length;
-            if (len < 30) return;
-            totalParaText += len;
-            var parent = p.parentElement;
-            if (parent) {
-              scores.set(parent, (scores.get(parent) || 0) + len);
-            }
-          });
-
-          if (!candidate && scores.size > 0) {
-            var bestScore = 0;
-            scores.forEach(function(score, el) {
-              if (score > bestScore) {
-                candidate = el;
-                bestScore = score;
-              }
-            });
-
-            // Walk up while parent still contains main body
-            if (candidate) {
-              while (candidate.parentElement && candidate.parentElement !== document.body) {
-                var pEl = candidate.parentElement;
-                var pLen = 0;
-                paragraphs.forEach(function(p) {
-                  if (pEl.contains(p)) { pLen += textOf(p).length; }
-                });
-                if (pLen < totalParaText * 0.7) break;
-                candidate = pEl;
-              }
-            }
-          }
-
-          if (!candidate) {
-            candidate = document.body;
-          }
+          \(articleCandidate)
+          var candidate = findArticle(document, textOf, 300) || document.body;
 
           var candidateText = textOf(candidate);
           if (!force && candidateText.length < 500) {

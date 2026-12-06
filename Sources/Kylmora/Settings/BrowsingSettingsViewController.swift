@@ -181,7 +181,7 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         }
 
         let layout = settings.toolbarLayout
-        let names = layout.fullOrder()
+        let names = layout.editorOrder
         for (index, name) in names.enumerated() {
             let symbolName = ToolbarLayout.catalog.first { $0.label == name }?.symbolName ?? "questionmark"
             let symbol = NSImageView(
