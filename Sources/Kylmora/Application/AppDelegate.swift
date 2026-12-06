@@ -474,9 +474,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         BrowserLockManager.shared.lock(animated: true)
     }
 
+    private var keyBrowserController: BrowserWindowController? {
+        NSApp.keyWindow?.windowController as? BrowserWindowController
+    }
+
+    @objc func quoteSelectionOrHide(_ sender: Any?) {
+        guard let browser = keyBrowserController else {
+            NSApp.hide(nil)
+            return
+        }
+        Task {
+            if await !browser.presentSelectedQuote(respectsNativeTextFocus: true) {
+                NSApp.hide(nil)
+            }
+        }
+    }
+
+    @objc func addQuoteToNote(_ sender: Any?) {
+        guard let browser = keyBrowserController else { return }
+        Task { await browser.presentSelectedQuote(respectsNativeTextFocus: false) }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(lockBrowser(_:)) {
             return !BrowserLockManager.shared.isLocked
+        }
+        if menuItem.action == #selector(addQuoteToNote(_:)) {
+            return keyBrowserController?.visibleQuotePage != nil
         }
         return true
     }

@@ -17,6 +17,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     private var siteSettingsPopover: NSPopover?
     private var shieldPopover: NSPopover?
     private var translationPopover: NSPopover?
+    var quotePopover: NoteQuotePopover?
     /// The screenshot editor, kept while it is open.
     private var readingListPopover: NSPopover?
     private var bookmarkManager: BookmarkManagerWindowController?

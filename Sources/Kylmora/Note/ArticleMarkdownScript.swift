@@ -8,8 +8,13 @@ enum ArticleMarkdownScript {
 
     @MainActor
     static func extract(in webView: WKWebView) async -> NoteArticle? {
-        guard let result = try? await webView.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient),
-              let value = result as? [String: Any],
+        try? await extractReportingErrors(in: webView)
+    }
+
+    @MainActor
+    static func extractReportingErrors(in webView: WKWebView) async throws -> NoteArticle? {
+        let result = try await webView.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
+        guard let value = result as? [String: Any],
               let title = value["title"] as? String,
               let markdown = value["markdown"] as? String else { return nil }
         return NoteArticle(title: title, markdown: markdown, byline: value["byline"] as? String)

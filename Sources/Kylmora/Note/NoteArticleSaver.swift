@@ -18,14 +18,34 @@ struct NoteArticleSaver: Sendable {
 
     @discardableResult
     func save(article: NoteArticle, url: URL, date: Date = .now) throws -> URL {
+        try write(article: article, url: url) { existing in
+            let quotes = existing.flatMap(Self.quotesSection)
+            return Self.markdown(article: article, url: url, date: date, quotes: quotes)
+        }
+    }
+
+    func appendQuote(_ block: String, url: URL, articleIfMissing: NoteArticle, date: Date) throws -> URL {
+        try write(article: articleIfMissing, url: url) { existing in
+            var markdown = existing ?? Self.markdown(article: articleIfMissing, url: url, date: date, quotes: nil)
+            let section = Self.quotesSection(in: markdown)
+            if markdown.last?.isNewline != true { markdown += "\n" }
+            if let section {
+                let hasQuotes = section.dropFirst("## Quotes".count).contains { !$0.isNewline }
+                if hasQuotes && !markdown.suffix(2).allSatisfy(\.isNewline) { markdown += "\n" }
+            } else {
+                markdown += "\n## Quotes\n"
+            }
+            return markdown + block
+        }
+    }
+
+    private func write(article: NoteArticle, url: URL, contents: (String?) -> String) throws -> URL {
         try Self.writeLock.withLock {
             let files = FileManager.default
             try files.createDirectory(at: directory, withIntermediateDirectories: true)
             let existing = try matchingFile(for: url)
             let destination = existing?.url ?? availableFile(title: article.title, url: url)
-            let quotes = existing.flatMap { Self.quotesSection(in: $0.contents) }
-            let markdown = Self.markdown(article: article, url: url, date: date, quotes: quotes)
-            try Data(markdown.utf8).write(to: destination, options: .atomic)
+            try Data(contents(existing?.contents).utf8).write(to: destination, options: .atomic)
             return destination
         }
     }
@@ -95,9 +115,12 @@ struct NoteArticleSaver: Sendable {
     }
 
     private static func quotesSection(in markdown: String) -> Substring? {
-        guard let marker = markdown.split(whereSeparator: \.isNewline).last(where: { $0 == "## Quotes" })
-        else { return nil }
-        return markdown[marker.startIndex...]
+        let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        // A note may itself read "## Quotes". Its preceding line is part of the quote.
+        guard let marker = lines.indices.last(where: { index in
+            lines[index] == "## Quotes" && (index == 0 || !lines[index - 1].hasPrefix("> "))
+        }) else { return nil }
+        return markdown[lines[marker].startIndex...]
     }
 
     private static func markdown(article: NoteArticle, url: URL, date: Date, quotes: Substring?) -> String {
