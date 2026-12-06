@@ -91,47 +91,15 @@ struct WindowBorderTests {
         }
     }
 
-    @Test("The rim view draws only when there is a border, and clips to the window's corner")
-    func viewDraws() {
-        let view = WindowBorderView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        view.layoutSubtreeIfNeeded()
-        #expect(view.hitTest(NSPoint(x: 1, y: 1)) == nil, "The rim never takes a click")
-        #expect(view.layer?.sublayers?.allSatisfy { $0.isHidden } == true, "No border, nothing drawn")
+    @Test("The browser uses its titled window even when an old session stores a custom rim")
+    func windowUsesNativeFrame() throws {
+        let session = TestSession.make().0
+        session.setBorder(.sample, for: session.activeSpace)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
 
-        view.show(.sample, animatedOver: 0)
-        view.layoutSubtreeIfNeeded()
-        let coats = view.layer?.sublayers ?? []
-        let shown = coats.filter { !$0.isHidden }
-        #expect(shown.count == 1)
-        let ring = shown.first?.mask
-        #expect(ring?.cornerRadius == Style.Metrics.windowCornerRadius)
-        #expect(ring?.cornerCurve == .continuous)
-        #expect(ring?.borderWidth == WindowBorder.Thickness.thin.points)
-        let paint = shown.first?.sublayers?.first as? CAGradientLayer
-        #expect(paint?.type == .conic)
-        #expect(paint?.colors?.count == WindowBorder.Palette.flare.stops.count + 1, "The sweep closes on its first colour")
-
-        view.cornerRadius = 0
-        #expect(ring?.cornerRadius == 0, "Full screen has no corners")
-
-        view.show(.none, animatedOver: 0)
-        view.layoutSubtreeIfNeeded()
-        #expect(view.layer?.sublayers?.allSatisfy { $0.isHidden } == true)
-    }
-
-    @Test("A drag blends the rim towards the neighbour's, and a release finishes there")
-    func blends() {
-        let view = WindowBorderView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        view.show(.sample, animatedOver: 0)
-        let other = WindowBorder(style: .solid, thickness: .thick, animation: .still, palette: .mint)
-        view.blend(toward: other, fraction: 0.25)
-        let opacities = (view.layer?.sublayers ?? []).map(\.opacity).sorted()
-        #expect(opacities == [0.25, 0.75])
-
-        view.show(other, animatedOver: 0)
-        #expect(view.border == other)
-        let after = (view.layer?.sublayers ?? []).filter { $0.opacity == 1 }
-        #expect(after.count == 1)
-        #expect((after.first?.mask)?.borderWidth == WindowBorder.Thickness.thick.points)
+        #expect(window.styleMask.contains(.titled))
+        #expect(window.hasShadow)
+        #expect(window.contentViewController is WebContentViewController)
     }
 }

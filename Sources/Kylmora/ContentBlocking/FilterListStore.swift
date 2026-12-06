@@ -21,10 +21,10 @@ actor FilterListStore {
     }
 
     private let directory: URL
-    private let fetcher: LiveFolderFetcher
+    private let fetcher: FilterListFetcher
 
     init(directory: URL = AppPaths.supportDirectory.appending(path: "filter-lists", directoryHint: .isDirectory),
-         fetcher: LiveFolderFetcher = .shared) {
+         fetcher: FilterListFetcher = .shared) {
         self.directory = directory
         self.fetcher = fetcher
     }
@@ -79,7 +79,7 @@ actor FilterListStore {
         // page or an error page is not, and must not be cached as one.
         let head = response.text.prefix(200)
         guard head.contains("[Adblock") || head.hasPrefix("!") || head.contains("\n!") else {
-            throw LiveFolderFetcher.Failure.status(response.status)
+            throw FilterListFetcher.Failure.status(response.status)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try response.data.write(to: file(for: list), options: .atomic)
@@ -114,7 +114,7 @@ actor FilterListStore {
         let response = try await fetcher.get(url, accept: "text/plain")
         let head = response.text.prefix(200)
         guard head.contains("[Adblock") || head.hasPrefix("!") || head.contains("\n!") || head.contains("##") || head.contains("||") else {
-            throw LiveFolderFetcher.Failure.status(response.status)
+            throw FilterListFetcher.Failure.status(response.status)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try response.data.write(to: file(forCustomId: id), options: .atomic)

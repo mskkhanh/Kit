@@ -16,22 +16,9 @@ final class Settings {
         static let suspensionMinutes = "tabSuspensionMinutes"
         static let archiveHours = "tabArchiveHours"
         static let idleBadge = "tabIdleBadgeMode"
-        static let compactMode = "compactModeEnabled"
-        static let compactHidesToolbar = "compactModeHidesToolbar"
-        static let compactRevealsOnHover = "compactModeRevealsOnHover"
-        static let sidebarMode = "sidebarDisplayMode"
-        static let sidebarPosition = "sidebarPosition"
-        static let sidebarWidth = "sidebarWidth"
-        static let sidebarWidthPerSpace = "sidebarWidthPerSpace"
-        static let sidebarHoverDelay = "sidebarHoverDelay"
-        static let sidebarDensity = "sidebarDensity"
-        static let showsTabStrip = "showsTabStrip"
-        static let taskManagerInSidebar = "showsTaskManagerInSidebar"
         static let toolbarLayout = "toolbarLayout"
         static let zenMode = "zenModeEnabled"
         static let spaceSwitchWraps = "spaceSwitchWrapsAround"
-        static let appearance = "appearancePreference"
-        static let settingsAppearance = "settingsWindowAppearance"
         static let blocksAds = "contentBlockingBlocksAds"
         static let blocksCookieBanners = "contentBlockingBlocksCookieBanners"
         static let blocksTrackers = "contentBlockingBlocksTrackers"
@@ -66,12 +53,10 @@ final class Settings {
         static let favouriteShortcuts = "favouriteShortcutsEnabled"
         /// Superseded by `externalLinkPresentation`, and read only to carry a
         /// checkbox's answer over to it.
-        static let externalLinksInGlance = "opensExternalLinksInGlance"
-        static let externalLinkPresentation = "externalLinkPresentation"
+
         /// Set once the carry-over above has run. Deliberately absent from the
         /// registered defaults: see the migration in `init`.
-        static let externalLinkMigrated = "externalLinkPresentationMigrated"
-        static let compactShowsButtons = "compactModeShowsWindowButtons"
+
         static let confirmsClosingPiP = "confirmsClosingPictureInPicture"
         static let minimumFontSizeEnabled = "minimumFontSizeEnabled"
         static let minimumFontSize = "minimumFontSize"
@@ -84,8 +69,7 @@ final class Settings {
         static let externalLinkTarget = "externalLinkTarget"
         static let warnsBeforeQuitting = "warnsBeforeQuitting"
         static let formatsJSON = "formatsJSON"
-        static let allowsChromeExtensions = "allowsChromeExtensions"
-        static let allowsFirefoxExtensions = "allowsFirefoxExtensions"
+
         static let nativeMessagingEnabled = "nativeMessagingEnabled"
         static let nativeMessagingUsesOtherBrowsers = "nativeMessagingUsesOtherBrowsersHosts"
         static let nativeMessagingBlockedHosts = "nativeMessagingBlockedHosts"
@@ -96,33 +80,19 @@ final class Settings {
         static let passwordUsesTouchID = "passwordUsesTouchID"
         static let formAutofillEnabled = "formAutofillEnabled"
         static let cardAutofillEnabled = "cardAutofillEnabled"
-        static let syncEnabled = "syncEnabled"
-        static let syncOpenTabs = "syncOpenTabs"
-        static let syncBookmarks = "syncBookmarks"
-        static let syncSiteSettings = "syncSiteSettings"
-        static let syncHistory = "syncHistory"
-        static let syncPasswords = "syncPasswords"
-        static let syncCustomDirectory = "syncCustomDirectory"
-        static let syncLastTimestamp = "syncLastTimestamp"
-        static let syncService = "syncService"
-        static let syncPassphrase = "syncPassphrase"
-        static let syncWebDAVURL = "syncWebDAVURL"
-        static let syncWebDAVUsername = "syncWebDAVUsername"
-        static let syncWebDAVPassword = "syncWebDAVPassword"
+
         static let openCommandBarOnNewTab = "openCommandBarOnNewTab"
         static let userRulesText = "contentBlockingUserRulesText"
+        static let hiddenElementDescriptions = "contentBlockingHiddenElementDescriptions"
         static let customFilterLists = "contentBlockingCustomFilterLists"
-        static let mouseGestures = "mouseGesturesEnabled"
-        static let rockerGestures = "rockerGesturesEnabled"
-        static let gestureTrails = "gestureTrailsEnabled"
+
         static let autoRejectCookieBanners = "contentBlockingAutoRejectCookieBanners"
         static let blockHostilePageBehaviour = "contentBlockingBlockHostilePageBehaviour"
         static let clearWebsiteDataOnQuit = "clearWebsiteDataOnQuit"
         static let websiteDataQuitAllowlist = "websiteDataQuitAllowlist"
-        static let autoPictureInPicture = "autoPictureInPictureOnTabSwitch"
+
         static let showDevelopMenu = "showDevelopMenu"
-        static let linkHints = "linkHintsEnabled"
-        static let vimBindings = "vimBindingsEnabled"
+
         static let browserLockEnabled = "browserLockEnabled"
         static let browserLockMethod = "browserLockMethod"
         static let browserLockOnLaunch = "browserLockOnLaunch"
@@ -138,7 +108,7 @@ final class Settings {
         static let contextMenuSearchSubmenu = "contextMenuSearchSubmenu"
         static let contextMenuCopyCleanLink = "contextMenuCopyCleanLink"
         static let contextMenuCaptureScreenshot = "contextMenuCaptureScreenshot"
-        static let contextMenuGlanceActions = "contextMenuGlanceActions"
+
         static let contextMenuInspectElement = "contextMenuInspectElement"
         static let contextMenuShareMenu = "contextMenuShareMenu"
         static let contextMenuServicesMenu = "contextMenuServicesMenu"
@@ -146,13 +116,7 @@ final class Settings {
         static let contextMenuReloadPage = "contextMenuReloadPage"
         static let contextMenuPrint = "contextMenuPrint"
         static let contextMenuHiddenTitles = "contextMenuHiddenTitles"
-        static let iCloudInboxEnabled = "iCloudInboxEnabled"
-        static let iCloudInboxDefaultSpace = "iCloudInboxDefaultSpace"
-        static let iCloudInboxTargetMode = "iCloudInboxTargetMode"
-        static let iCloudInboxNotify = "iCloudInboxNotify"
-        static let iCloudInboxAutoCreateSpace = "iCloudInboxAutoCreateSpace"
-        static let webPanelEnabled = "webPanelEnabled"
-        static let webPanelAlwaysOnTop = "webPanelAlwaysOnTop"
+
         static let cacheMode = "cacheMode"
         static let ramCacheCapacityMB = "ramCacheCapacityMB"
         static let clearDiskCacheOnQuit = "clearDiskCacheOnQuit"
@@ -162,50 +126,21 @@ final class Settings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        // One-time: this replaced the "open links from other apps in a Glance"
-        // checkbox, so a build that had it ticked keeps opening them in a
-        // glance.
-        //
-        // Once, on the first launch of a build that has this key. Keyed on its
-        // own marker rather than on "the new key has no value":
-        // `register(defaults:)` fills a registration domain that every
-        // `UserDefaults` in the process reads, so as soon as one `Settings`
-        // exists the new key always has a value -- and its absence can never
-        // mean "the user has not chosen". A choice made in Settings afterwards
-        // is therefore never revisited.
-        if defaults.object(forKey: Key.externalLinkMigrated) == nil {
-            if defaults.bool(forKey: Key.externalLinksInGlance) {
-                defaults.set(ExternalLinkPresentation.glance.rawValue, forKey: Key.externalLinkPresentation)
-            }
-            defaults.set(true, forKey: Key.externalLinkMigrated)
-        }
-
         defaults.register(defaults: [
             Key.searchEngine: SearchEngine.duckDuckGo.id,
             Key.restoresSession: true,
-            Key.suspensionMinutes: 10,
+            Key.suspensionMinutes: 5,
             // Off. Archiving removes rows the user did not ask to remove, so it
             // is the one tab-lifecycle setting that has to be switched on
             // deliberately rather than discovered after the fact.
             Key.archiveHours: 0,
             Key.idleBadge: TabIdleBadgeMode.asleep.rawValue,
-            Key.compactMode: false,
-            Key.compactHidesToolbar: false,
-            Key.compactRevealsOnHover: true,
-            Key.sidebarMode: SidebarMode.expanded.rawValue,
-            Key.sidebarPosition: SidebarPosition.leading.rawValue,
-            Key.sidebarHoverDelay: SidebarHoverDelayPreset.balanced.rawValue,
-            Key.sidebarDensity: SidebarDensity.regular.rawValue,
-            Key.showsTabStrip: false,
             // On. The button is how most people will ever find the Task
             // Manager -- a keyboard shortcut nobody has been told about is not
             // a way in -- and the switch is there for the people who want the
             // footer back.
-            Key.taskManagerInSidebar: true,
             Key.zenMode: false,
             Key.spaceSwitchWraps: true,
-            Key.appearance: AppearancePreference.system.rawValue,
-            Key.settingsAppearance: AppearancePreference.system.rawValue,
             Key.blocksAds: true,
             Key.blocksCookieBanners: true,
             Key.blocksTrackers: true,
@@ -233,10 +168,9 @@ final class Settings {
             Key.showsUnicodeDomains: false,
             Key.bookmarksInNewTabs: true,
             Key.favouriteShortcuts: true,
-            Key.externalLinkPresentation: ExternalLinkPresentation.tab.rawValue,
-            Key.compactShowsButtons: true,
+
             Key.confirmsClosingPiP: true,
-            Key.autoPictureInPicture: true,
+
             Key.minimumFontSizeEnabled: false,
             Key.minimumFontSize: 9,
             Key.tabFocusesLinks: false,
@@ -247,8 +181,7 @@ final class Settings {
             Key.externalLinkTarget: ExternalLinkTarget.currentSpace.rawValue,
             Key.warnsBeforeQuitting: true,
             Key.formatsJSON: true,
-            Key.allowsChromeExtensions: true,
-            Key.allowsFirefoxExtensions: true,
+
             Key.nativeMessagingEnabled: true,
             Key.nativeMessagingUsesOtherBrowsers: true,
             Key.nativeMessagingBlockedHosts: [String](),
@@ -259,29 +192,15 @@ final class Settings {
             Key.passwordUsesTouchID: true,
             Key.formAutofillEnabled: true,
             Key.cardAutofillEnabled: true,
-            Key.syncEnabled: false,
-            Key.syncOpenTabs: true,
-            Key.syncBookmarks: true,
-            Key.syncSiteSettings: true,
-            Key.syncHistory: false,
-            Key.syncPasswords: false,
-            Key.syncCustomDirectory: "",
-            Key.syncLastTimestamp: 0.0,
-            Key.syncService: SyncService.iCloud.rawValue,
-            Key.syncPassphrase: "",
-            Key.syncWebDAVURL: "",
-            Key.syncWebDAVUsername: "",
-            Key.syncWebDAVPassword: "",
+
             Key.userRulesText: "",
             Key.autoRejectCookieBanners: true,
             Key.blockHostilePageBehaviour: true,
             Key.showDevelopMenu: true,
-            Key.mouseGestures: true,
-            Key.rockerGestures: true,
-            Key.gestureTrails: true,
+
             Key.browserLockEnabled: false,
             Key.browserLockMethod: BrowserLockMethod.touchIDOrPasscode.rawValue,
-            Key.browserLockOnLaunch: true,
+            Key.browserLockOnLaunch: false,
             Key.browserLockIdleTimeout: BrowserLockIdleTimeout.never.rawValue,
             Key.dohProvider: "off",
             Key.dohCustomURL: "",
@@ -293,7 +212,7 @@ final class Settings {
             Key.contextMenuSearchSubmenu: true,
             Key.contextMenuCopyCleanLink: true,
             Key.contextMenuCaptureScreenshot: true,
-            Key.contextMenuGlanceActions: true,
+
             Key.contextMenuInspectElement: true,
             Key.contextMenuShareMenu: true,
             Key.contextMenuServicesMenu: true,
@@ -301,57 +220,11 @@ final class Settings {
             Key.contextMenuReloadPage: true,
             Key.contextMenuPrint: true,
             Key.contextMenuHiddenTitles: [String](),
-            Key.iCloudInboxEnabled: true,
-            Key.iCloudInboxDefaultSpace: "Read Later",
-            Key.iCloudInboxTargetMode: "tab",
-            Key.iCloudInboxNotify: true,
-            Key.iCloudInboxAutoCreateSpace: true,
-            Key.webPanelEnabled: true,
-            Key.webPanelAlwaysOnTop: true,
+
             Key.cacheMode: CacheMode.standard.rawValue,
             Key.ramCacheCapacityMB: RAMCacheCapacity.mb128.rawValue,
             Key.clearDiskCacheOnQuit: false
         ])
-    }
-
-    var mouseGesturesEnabled: Bool {
-        get { defaults.object(forKey: Key.mouseGestures) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.mouseGestures)
-            NotificationCenter.default.post(name: .mouseGesturesSettingDidChange, object: nil)
-        }
-    }
-
-    var rockerGesturesEnabled: Bool {
-        get { defaults.object(forKey: Key.rockerGestures) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.rockerGestures)
-            NotificationCenter.default.post(name: .mouseGesturesSettingDidChange, object: nil)
-        }
-    }
-
-    var gestureTrailsEnabled: Bool {
-        get { defaults.object(forKey: Key.gestureTrails) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.gestureTrails)
-            NotificationCenter.default.post(name: .mouseGesturesSettingDidChange, object: nil)
-        }
-    }
-
-    var linkHintsEnabled: Bool {
-        get { defaults.object(forKey: Key.linkHints) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.linkHints)
-            NotificationCenter.default.post(name: .linkHintsSettingDidChange, object: nil)
-        }
-    }
-
-    var vimBindingsEnabled: Bool {
-        get { defaults.object(forKey: Key.vimBindings) as? Bool ?? false }
-        set {
-            defaults.set(newValue, forKey: Key.vimBindings)
-            NotificationCenter.default.post(name: .vimBindingsSettingDidChange, object: nil)
-        }
     }
 
     var showDevelopMenu: Bool {
@@ -532,31 +405,9 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.favouriteShortcuts) }
     }
 
-    /// How a link from another app is shown: a tab, a Little Arc window, or a
-    /// glance. Shift held is always a tab, wherever this points
-    /// (`LittleArcRouting`).
-    var externalLinkPresentation: ExternalLinkPresentation {
-        get {
-            ExternalLinkPresentation(rawValue: defaults.string(forKey: Key.externalLinkPresentation) ?? "")
-                ?? .tab
-        }
-        set { defaults.set(newValue.rawValue, forKey: Key.externalLinkPresentation) }
-    }
-
-    var compactModeShowsWindowButtons: Bool {
-        get { defaults.bool(forKey: Key.compactShowsButtons) }
-        set { defaults.set(newValue, forKey: Key.compactShowsButtons) }
-    }
-
     var confirmsClosingPictureInPicture: Bool {
         get { defaults.bool(forKey: Key.confirmsClosingPiP) }
         set { defaults.set(newValue, forKey: Key.confirmsClosingPiP) }
-    }
-
-    /// Automatically floating playing video in a Picture-in-Picture window when switching tabs or spaces.
-    var autoPictureInPicture: Bool {
-        get { defaults.bool(forKey: Key.autoPictureInPicture) }
-        set { defaults.set(newValue, forKey: Key.autoPictureInPicture) }
     }
 
     // Spell checking is controlled through the standard Edit > Spelling and
@@ -594,12 +445,6 @@ final class Settings {
     var formatsJSON: Bool {
         get { defaults.bool(forKey: Key.formatsJSON) }
         set { defaults.set(newValue, forKey: Key.formatsJSON) }
-    }
-
-    /// Whether the Chrome Web Store and `.crx` files are offered as sources.
-    var allowsChromeExtensions: Bool {
-        get { defaults.bool(forKey: Key.allowsChromeExtensions) }
-        set { defaults.set(newValue, forKey: Key.allowsChromeExtensions) }
     }
 
     /// Whether extensions may talk to programs installed on the Mac.
@@ -668,18 +513,9 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.passwordUsesTouchID) }
     }
 
-    /// Whether Mozilla's add-on site and `.xpi` files are offered as sources.
-    var allowsFirefoxExtensions: Bool {
-        get { defaults.bool(forKey: Key.allowsFirefoxExtensions) }
-        set { defaults.set(newValue, forKey: Key.allowsFirefoxExtensions) }
-    }
-
     /// The page "Homepage" means. Nil until the user sets one.
     var homepageURL: URL? {
         get {
-            if let enterprise = EnterprisePolicyManager.shared.homepageURL {
-                return enterprise
-            }
             return defaults.string(forKey: Key.homepage).flatMap { URL(string: $0) }
         }
         set { defaults.set(newValue?.absoluteString, forKey: Key.homepage) }
@@ -731,6 +567,11 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.userRulesText) }
     }
 
+    var hiddenElementDescriptions: [String: String] {
+        get { defaults.dictionary(forKey: Key.hiddenElementDescriptions) as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: Key.hiddenElementDescriptions) }
+    }
+
     /// Whether common CMP cookie consent banners should be automatically declined/rejected.
     var autoRejectCookieBanners: Bool {
         get { defaults.object(forKey: Key.autoRejectCookieBanners) as? Bool ?? true }
@@ -764,9 +605,6 @@ final class Settings {
 
     var searchEngine: SearchEngine {
         get {
-            if let managed = EnterprisePolicyManager.shared.defaultSearchEngine {
-                return engine(named: managed)
-            }
             return engine(named: defaults.string(forKey: Key.searchEngine))
         }
         set { defaults.set(newValue.id, forKey: Key.searchEngine) }
@@ -876,7 +714,7 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.archiveHours) }
     }
 
-    /// How long a *sleeping* tab may sit before it leaves the sidebar, or nil
+    /// How long a *sleeping* tab may sit before it is archived, or nil
     /// when archiving is off.
     var tabArchiveDelay: TimeInterval? {
         let hours = tabArchiveHours
@@ -888,89 +726,6 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: Key.idleBadge) }
     }
 
-    /// Whether the window comes back in compact mode. A window that forgets
-    /// its mode on every launch is a mode nobody keeps using.
-    var compactModeEnabled: Bool {
-        get { defaults.bool(forKey: Key.compactMode) }
-        set { defaults.set(newValue, forKey: Key.compactMode) }
-    }
-
-    /// Current sidebar display mode.
-    var sidebarMode: SidebarMode {
-        get {
-            if let raw = defaults.string(forKey: Key.sidebarMode),
-               let mode = SidebarMode(rawValue: raw) {
-                return mode
-            }
-            if defaults.bool(forKey: Key.compactMode) {
-                return .compact
-            }
-            return .expanded
-        }
-        set {
-            // Only on a real change. The window controller listens for this and
-            // answers by calling `setSidebarMode`, which writes the mode back
-            // here -- so a post on every write is a loop: write, notify, write,
-            // notify. NotificationCenter delivers to a main-queue observer on
-            // the main thread synchronously, so the loop is recursion, and
-            // entering compact mode took the app down with a stack overflow
-            // before it had drawn a single frame of it.
-            let changed = defaults.string(forKey: Key.sidebarMode) != newValue.rawValue
-            defaults.set(newValue.rawValue, forKey: Key.sidebarMode)
-            defaults.set(newValue == .compact || newValue == .iconsOnly, forKey: Key.compactMode)
-            guard changed else { return }
-            NotificationCenter.default.post(name: .sidebarModeDidChange, object: newValue)
-        }
-    }
-
-    /// How wide the sidebar rests, in points.
-    ///
-    /// Remembered across launches. It used to be taken from `Style.Metrics`
-    /// every time a window opened, so dragging the divider lasted exactly as
-    /// long as that window did.
-    var sidebarWidth: CGFloat {
-        get {
-            let stored = defaults.double(forKey: Key.sidebarWidth)
-            guard stored > 0 else { return Style.Metrics.sidebarWidth }
-            // Clamped on the way out rather than only on the way in: the bounds
-            // are what the split view will accept, and a value saved by an
-            // older build -- or on a much wider screen -- has to land inside
-            // them or the window opens with a sidebar it cannot draw.
-            return min(max(stored, Style.Metrics.sidebarMinWidth), Style.Metrics.sidebarMaxWidth)
-        }
-        set { defaults.set(Double(newValue), forKey: Key.sidebarWidth) }
-    }
-
-    /// Whether each space keeps a sidebar width of its own.
-    ///
-    /// Off by default: one width, and dragging the divider in any space sets it
-    /// everywhere, which is what a person expects of a window. On, a space
-    /// remembers how wide you left it and switching spaces restores it -- which
-    /// is worth having when one space is a list of long titles and another is
-    /// six pinned tabs, and worth avoiding otherwise, because the sidebar then
-    /// moves under you every time you switch.
-    var sidebarWidthIsPerSpace: Bool {
-        get { defaults.bool(forKey: Key.sidebarWidthPerSpace) }
-        set { defaults.set(newValue, forKey: Key.sidebarWidthPerSpace) }
-    }
-
-    /// Docking position of the sidebar (Left or Right).
-    var sidebarPosition: SidebarPosition {
-        get {
-            guard let raw = defaults.string(forKey: Key.sidebarPosition),
-                  let pos = SidebarPosition(rawValue: raw) else {
-                return .leading
-            }
-            return pos
-        }
-        set {
-            defaults.set(newValue.rawValue, forKey: Key.sidebarPosition)
-            NotificationCenter.default.post(name: .sidebarPositionDidChange, object: newValue)
-        }
-    }
-
-    /// Configurable hover delay before the sidebar reveals or expands on hover.
-    /// Which buttons the bar above the page shows, and their order.
     var toolbarLayout: ToolbarLayout {
         get {
             guard let data = defaults.data(forKey: Key.toolbarLayout),
@@ -988,59 +743,6 @@ final class Settings {
         }
     }
 
-    /// A horizontal row of tabs above the page, beside or instead of the
-    /// sidebar's list.
-    var showsTabStrip: Bool {
-        get { defaults.bool(forKey: Key.showsTabStrip) }
-        set {
-            guard newValue != showsTabStrip else { return }
-            defaults.set(newValue, forKey: Key.showsTabStrip)
-            NotificationCenter.default.post(name: .tabStripDidChange, object: nil)
-        }
-    }
-
-    /// Whether the sidebar's footer carries the Task Manager button.
-    ///
-    /// Switching it off does not take the Task Manager away: it stays on the
-    /// Window menu, on Shift-Command-U, and on its own pane in Settings, which
-    /// is where the switch is. A control that could hide the only way back to
-    /// itself would be a trap.
-    var showsTaskManagerInSidebar: Bool {
-        get { defaults.bool(forKey: Key.taskManagerInSidebar) }
-        set {
-            guard newValue != showsTaskManagerInSidebar else { return }
-            defaults.set(newValue, forKey: Key.taskManagerInSidebar)
-            NotificationCenter.default.post(name: .taskManagerButtonDidChange, object: nil)
-        }
-    }
-
-    /// How tall the sidebar's rows are. Changing it rebuilds the rows.
-    var sidebarDensity: SidebarDensity {
-        get { SidebarDensity(rawValue: defaults.string(forKey: Key.sidebarDensity) ?? "") ?? .regular }
-        set {
-            guard newValue != sidebarDensity else { return }
-            defaults.set(newValue.rawValue, forKey: Key.sidebarDensity)
-            NotificationCenter.default.post(name: .sidebarDensityDidChange, object: nil)
-        }
-    }
-
-    var sidebarHoverDelay: Double {
-        get {
-            // A preset, so the pop-up that shows it can say what it is. The
-            // default used to be 200 ms, which is not one of the four the
-            // pop-up offers: it read as "Balanced (250 ms)", and the first
-            // switch anyone touched on that pane made it 250 ms for real.
-            guard defaults.object(forKey: Key.sidebarHoverDelay) != nil else {
-                return SidebarHoverDelayPreset.balanced.rawValue
-            }
-            return defaults.double(forKey: Key.sidebarHoverDelay)
-        }
-        set {
-            defaults.set(newValue, forKey: Key.sidebarHoverDelay)
-            NotificationCenter.default.post(name: .sidebarHoverDelayDidChange, object: newValue)
-        }
-    }
-
     /// Zen Mode (Hide all UI).
     var zenModeEnabled: Bool {
         get { defaults.bool(forKey: Key.zenMode) }
@@ -1050,60 +752,11 @@ final class Settings {
         }
     }
 
-    /// The compact-mode preferences as one value. Reading it applies the
-    /// system's Reduce Motion setting, which is not a preference of ours to
-    /// store -- it may change while the app is running and the stored copy
-    /// would then be wrong.
-    var compactModeConfiguration: CompactModeConfiguration {
-        get {
-            var configuration = CompactModeConfiguration()
-            configuration.hidesToolbar = defaults.bool(forKey: Key.compactHidesToolbar)
-            configuration.revealsOnHover = defaults.bool(forKey: Key.compactRevealsOnHover)
-            configuration.sidebarEdge = sidebarPosition == .trailing ? .trailing : .leading
-            configuration.iconsOnlyCollapsed = (sidebarMode == .iconsOnly)
-            configuration.hoverDebounce = sidebarHoverDelay
-            configuration.reducesMotion = NSWorkspace.shared
-                .accessibilityDisplayShouldReduceMotion
-            return configuration
-        }
-        set {
-            defaults.set(newValue.hidesToolbar, forKey: Key.compactHidesToolbar)
-            defaults.set(newValue.revealsOnHover, forKey: Key.compactRevealsOnHover)
-            defaults.set(newValue.sidebarEdge == .trailing ? SidebarPosition.trailing.rawValue : SidebarPosition.leading.rawValue, forKey: Key.sidebarPosition)
-            defaults.set(newValue.hoverDebounce, forKey: Key.sidebarHoverDelay)
-        }
-    }
-
     /// Spaces wrap at the ends of the list. A repeated shortcut that silently
     /// stops at the end is indistinguishable from one that has stopped working.
     var spaceSwitchWraps: Bool {
         get { defaults.bool(forKey: Key.spaceSwitchWraps) }
         set { defaults.set(newValue, forKey: Key.spaceSwitchWraps) }
-    }
-
-    /// Light, dark, or whatever the Mac is set to.
-    var appearance: AppearancePreference {
-        get { AppearancePreference(storedValue: defaults.string(forKey: Key.appearance)) }
-        set { defaults.set(newValue.rawValue, forKey: Key.appearance) }
-    }
-
-    /// The Settings window's own appearance, apart from the application's.
-    ///
-    /// Each space picks light or dark for its window; the Settings window is
-    /// nobody's space, so it gets a choice of its own. Automatic follows the
-    /// application, which in turn follows the Mac.
-    var settingsWindowAppearance: AppearancePreference {
-        get { AppearancePreference(storedValue: defaults.string(forKey: Key.settingsAppearance)) }
-        set { defaults.set(newValue.rawValue, forKey: Key.settingsAppearance) }
-    }
-
-    /// Applies the stored appearance to the whole application.
-    ///
-    /// Set on `NSApp` rather than on each window: panels, menus, the Settings
-    /// window and any sheet all have to agree, and one of them disagreeing is
-    /// more obvious than all of them being wrong together.
-    func applyAppearance() {
-        NSApp.appearance = appearance.appearance
     }
 
     /// Where a new tab starts: the homepage when one is set and chosen,
@@ -1116,93 +769,6 @@ final class Settings {
         case .kylmora: return StartPage.url
         case .homepage: return homepageURL ?? StartPage.url
         case .startPage: return searchEngine(isPrivate: isPrivate).homeURL
-        }
-    }
-
-    // MARK: - Sync
-
-    var syncEnabled: Bool {
-        get { defaults.bool(forKey: Key.syncEnabled) }
-        set { defaults.set(newValue, forKey: Key.syncEnabled) }
-    }
-
-    var syncOpenTabs: Bool {
-        get { defaults.bool(forKey: Key.syncOpenTabs) }
-        set { defaults.set(newValue, forKey: Key.syncOpenTabs) }
-    }
-
-    var syncBookmarks: Bool {
-        get { defaults.bool(forKey: Key.syncBookmarks) }
-        set { defaults.set(newValue, forKey: Key.syncBookmarks) }
-    }
-
-    var syncSiteSettings: Bool {
-        get { defaults.bool(forKey: Key.syncSiteSettings) }
-        set { defaults.set(newValue, forKey: Key.syncSiteSettings) }
-    }
-
-    /// Recent history travels with the archive. Off by default: where you
-    /// have been is the most personal thing the browser knows.
-    var syncHistory: Bool {
-        get { defaults.bool(forKey: Key.syncHistory) }
-        set { defaults.set(newValue, forKey: Key.syncHistory) }
-    }
-
-    /// Saved logins travel too, and only inside an archive encrypted with the
-    /// passphrase; with no passphrase the switch does nothing.
-    var syncPasswords: Bool {
-        get { defaults.bool(forKey: Key.syncPasswords) }
-        set { defaults.set(newValue, forKey: Key.syncPasswords) }
-    }
-
-    var syncCustomDirectory: String {
-        get { defaults.string(forKey: Key.syncCustomDirectory) ?? "" }
-        set { defaults.set(newValue, forKey: Key.syncCustomDirectory) }
-    }
-
-    var syncLastTimestamp: Double {
-        get { defaults.double(forKey: Key.syncLastTimestamp) }
-        set { defaults.set(newValue, forKey: Key.syncLastTimestamp) }
-    }
-
-    var syncService: SyncService {
-        get {
-            guard let raw = defaults.string(forKey: Key.syncService),
-                  let service = SyncService(rawValue: raw) else {
-                return .iCloud
-            }
-            return service
-        }
-        set {
-            defaults.set(newValue.rawValue, forKey: Key.syncService)
-        }
-    }
-
-    var syncPassphrase: String {
-        get { defaults.string(forKey: Key.syncPassphrase) ?? "" }
-        set {
-            defaults.set(newValue, forKey: Key.syncPassphrase)
-        }
-    }
-
-    var syncWebDAVURL: String {
-        get { defaults.string(forKey: Key.syncWebDAVURL) ?? "" }
-        set {
-            defaults.set(newValue, forKey: Key.syncWebDAVURL)
-        }
-    }
-
-    var syncWebDAVUsername: String {
-        get { defaults.string(forKey: Key.syncWebDAVUsername) ?? "" }
-        set {
-            defaults.set(newValue, forKey: Key.syncWebDAVUsername)
-        }
-    }
-
-    var syncWebDAVPassword: String {
-        get { defaults.string(forKey: Key.syncWebDAVPassword) ?? "" }
-        set {
-            defaults.set(newValue, forKey: Key.syncWebDAVPassword)
         }
     }
 
@@ -1249,9 +815,6 @@ final class Settings {
 
     var dohProvider: DoHProvider {
         get {
-            if let enterpriseDoH = EnterprisePolicyManager.shared.dohURL {
-                return .custom(url: enterpriseDoH.absoluteString)
-            }
             let key = defaults.string(forKey: Key.dohProvider) ?? "off"
             let customURL = defaults.string(forKey: Key.dohCustomURL) ?? ""
             return DoHProvider.from(key: key, customURL: customURL)
@@ -1356,14 +919,6 @@ final class Settings {
         }
     }
 
-    var contextMenuGlanceActions: Bool {
-        get { defaults.object(forKey: Key.contextMenuGlanceActions) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.contextMenuGlanceActions)
-            NotificationCenter.default.post(name: .contextMenuSettingsDidChange, object: nil)
-        }
-    }
-
     var contextMenuInspectElement: Bool {
         get { defaults.object(forKey: Key.contextMenuInspectElement) as? Bool ?? true }
         set {
@@ -1420,69 +975,8 @@ final class Settings {
         }
     }
 
-    // MARK: - iPhone Companion / iCloud Inbox (F-35)
-
-    var iCloudInboxEnabled: Bool {
-        get { defaults.object(forKey: Key.iCloudInboxEnabled) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.iCloudInboxEnabled)
-            NotificationCenter.default.post(name: .iCloudInboxSettingsDidChange, object: nil)
-        }
-    }
-
-    var iCloudInboxDefaultSpace: String {
-        get { defaults.string(forKey: Key.iCloudInboxDefaultSpace) ?? "Read Later" }
-        set {
-            defaults.set(newValue, forKey: Key.iCloudInboxDefaultSpace)
-            NotificationCenter.default.post(name: .iCloudInboxSettingsDidChange, object: nil)
-        }
-    }
-
-    var iCloudInboxTargetMode: String {
-        get { defaults.string(forKey: Key.iCloudInboxTargetMode) ?? "tab" }
-        set {
-            defaults.set(newValue, forKey: Key.iCloudInboxTargetMode)
-            NotificationCenter.default.post(name: .iCloudInboxSettingsDidChange, object: nil)
-        }
-    }
-
-    var iCloudInboxNotify: Bool {
-        get { defaults.object(forKey: Key.iCloudInboxNotify) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.iCloudInboxNotify)
-            NotificationCenter.default.post(name: .iCloudInboxSettingsDidChange, object: nil)
-        }
-    }
-
-    var iCloudInboxAutoCreateSpace: Bool {
-        get { defaults.object(forKey: Key.iCloudInboxAutoCreateSpace) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.iCloudInboxAutoCreateSpace)
-            NotificationCenter.default.post(name: .iCloudInboxSettingsDidChange, object: nil)
-        }
-    }
-
-    var webPanelEnabled: Bool {
-        get { defaults.object(forKey: Key.webPanelEnabled) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.webPanelEnabled)
-            NotificationCenter.default.post(name: .webPanelSettingsDidChange, object: nil)
-        }
-    }
-
-    var webPanelAlwaysOnTop: Bool {
-        get { defaults.object(forKey: Key.webPanelAlwaysOnTop) as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: Key.webPanelAlwaysOnTop)
-            NotificationCenter.default.post(name: .webPanelSettingsDidChange, object: nil)
-        }
-    }
-
     var cacheMode: CacheMode {
         get {
-            if EnterprisePolicyManager.shared.isRAMCacheOnlyForced {
-                return .ramOnly
-            }
             guard let raw = defaults.string(forKey: Key.cacheMode),
                   let mode = CacheMode(rawValue: raw) else {
                 return .standard
@@ -1529,10 +1023,6 @@ public struct CustomFilterList: Codable, Identifiable, Equatable, Sendable {
 
 extension Notification.Name {
     static let developMenuSettingDidChange = Notification.Name("developMenuSettingDidChange")
-    static let taskManagerButtonDidChange = Notification.Name("taskManagerButtonDidChange")
-    static let mouseGesturesSettingDidChange = Notification.Name("mouseGesturesSettingDidChange")
-    static let linkHintsSettingDidChange = Notification.Name("linkHintsSettingDidChange")
-    static let vimBindingsSettingDidChange = Notification.Name("vimBindingsSettingDidChange")
     static let browserLockSettingsDidChange = Notification.Name("browserLockSettingsDidChange")
     static let browserLockStateDidChange = Notification.Name("browserLockStateDidChange")
     static let dohSettingDidChange = Notification.Name("dohSettingDidChange")
@@ -1540,7 +1030,5 @@ extension Notification.Name {
     static let antiFingerprintingSettingDidChange = Notification.Name("antiFingerprintingSettingDidChange")
     static let contextMenuSettingsDidChange = Notification.Name("contextMenuSettingsDidChange")
     static let blockHostilePageBehaviourDidChange = Notification.Name("blockHostilePageBehaviourDidChange")
-    static let iCloudInboxSettingsDidChange = Notification.Name("iCloudInboxSettingsDidChange")
-    static let webPanelSettingsDidChange = Notification.Name("webPanelSettingsDidChange")
 }
 

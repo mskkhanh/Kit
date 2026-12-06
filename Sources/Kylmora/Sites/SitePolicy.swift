@@ -6,11 +6,8 @@ import WebKit
 ///
 /// WebKit has no public switch for a page's use of autoplay, notifications,
 /// geolocation, screen capture or picture in picture, and no reader. So each
-/// of those is a script Kylmora puts in the page: the behaviour scripts are
-/// added once per controller, and a one-line policy script carrying the
-/// resolved settings for the page's site is replaced on every main-frame
-/// navigation. The behaviour scripts read the policy when they are used,
-/// not when they load, so the order the two arrive in does not matter.
+/// of those is a script Kylmora puts in the page. The document-start policy
+/// is injected before the behavior scripts that read it.
 ///
 /// Notifications and geolocation are provided, not just gated: the page's
 /// calls come to Kylmora over a message handler, and Kylmora answers them with the
@@ -24,14 +21,17 @@ final class SitePolicy: NSObject {
 
     private let settings: SiteSettings
     private let centre: WebNotificationCentre
+    private let youtubeLoopRanges: YouTubeLoopRanges
     private let controllers = NSHashTable<WKUserContentController>.weakObjects()
     private let location = LocationProvider()
     /// The tab behind a web view, for reports that belong to a tab.
     var tabResolver: ((WKWebView) -> Tab?)?
 
-    init(settings: SiteSettings = .shared, centre: WebNotificationCentre = .shared) {
+    init(settings: SiteSettings = .shared, centre: WebNotificationCentre = .shared,
+         youtubeLoopRanges: YouTubeLoopRanges = YouTubeLoopRanges()) {
         self.settings = settings
         self.centre = centre
+        self.youtubeLoopRanges = youtubeLoopRanges
     }
 
     /// Adds the behaviour scripts and the message handler once.
@@ -39,6 +39,9 @@ final class SitePolicy: NSObject {
         guard !controllers.contains(controller) else { return }
         controllers.add(controller)
         controller.addScriptMessageHandler(self, contentWorld: .page, name: Self.messageName)
+        controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeTheaterMode.messageName)
+        controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeLoopButton.messageName)
+        controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeMP3Transfer.messageName)
         for script in SiteBehaviourScripts.all {
             controller.addUserScript(script)
         }
@@ -70,14 +73,17 @@ final class SitePolicy: NSObject {
             policy["blockHostileBehaviour"] = "off"
         }
         guard let data = try? JSONSerialization.data(withJSONObject: policy) else { return }
+        let host = url?.host()?.lowercased() ?? ""
+        let isYouTube = YouTubeAdBlocking.hosts.contains(host) || host == "youtu.be"
+        let blocksYouTubeAds = isYouTube && Settings.shared.contentBlocking.blocksAds && settings.blocksContent(for: url)
         let source = Self.policyPrefix + String(decoding: data, as: UTF8.self) + ";"
-        let others = controller.userScripts.filter { !$0.source.hasPrefix(Self.policyPrefix) }
-        guard others.count != controller.userScripts.count || !controller.userScripts.contains(where: { $0.source == source }) else {
-            return
-        }
+            + (blocksYouTubeAds ? "\n" + YouTubeAdBlocking.blockingScript : "")
+        let scripts = controller.userScripts
+        guard scripts.first?.source != source else { return }
+        let others = scripts.filter { !$0.source.hasPrefix(Self.policyPrefix) }
         controller.removeAllUserScripts()
-        for script in others { controller.addUserScript(script) }
         controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        for script in others { controller.addUserScript(script) }
     }
 
     // MARK: - Notifications
@@ -103,6 +109,33 @@ final class SitePolicy: NSObject {
         }
         return granted
     }
+
+    private func handleYouTubeLoopRange(_ message: WKScriptMessage) -> (Any?, String?) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, origin.protocol == "https",
+              YouTubeAdBlocking.hosts.contains(origin.host),
+              message.webView?.configuration.websiteDataStore.isPersistent == true,
+              let body = message.body as? [String: Any],
+              let videoID = body["videoID"] as? String, (1...64).contains(videoID.utf8.count),
+              videoID.allSatisfy({ character in
+                  character.isASCII && (character.isLetter || character.isNumber || character == "-" || character == "_")
+              }) else { return (nil, nil) }
+
+        switch body["operation"] as? String {
+        case "load":
+            return (youtubeLoopRanges.segment(for: videoID)?.payload, nil)
+        case "save":
+            let end = body["end"] as? Double
+            guard let start = body["start"] as? Double, body["end"] == nil || end != nil,
+                  let segment = YouTubeLoopRanges.Segment(start: start, end: end) else { return (nil, nil) }
+            youtubeLoopRanges.set(segment, for: videoID)
+        case "clear":
+            youtubeLoopRanges.set(nil, for: videoID)
+        default:
+            break
+        }
+        return (nil, nil)
+    }
 }
 
 extension SitePolicy: WKScriptMessageHandlerWithReply {
@@ -110,6 +143,34 @@ extension SitePolicy: WKScriptMessageHandlerWithReply {
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
+        if message.name == YouTubeLoopButton.messageName {
+            return handleYouTubeLoopRange(message)
+        }
+        if message.name == YouTubeMP3Transfer.messageName {
+            let origin = message.frameInfo.securityOrigin
+            guard message.frameInfo.isMainFrame, origin.protocol == "https",
+                  YouTubeMP3Transfer.hosts.contains(origin.host),
+                  let webView = message.webView, webView.url?.host() == origin.host,
+                  let videoID = message.body as? String,
+                  let source = YouTubeMP3Transfer.watchURL(from: webView.url, videoID: videoID)
+            else { return (nil, "The current YouTube video could not be identified.") }
+            guard settings.allowsDownloads(for: webView.url) else {
+                return (nil, "Downloads are disabled for this website in Kit Settings.")
+            }
+            DownloadManager.shared.downloadYouTubeMP3(from: source, title: webView.title, host: webView)
+            return (nil, nil)
+        }
+        if message.name == YouTubeTheaterMode.messageName {
+            guard message.frameInfo.isMainFrame, let enabled = message.body as? Bool,
+                  let webView = message.webView, let tab = tabResolver?(webView) else { return (nil, nil) }
+            if enabled {
+                guard let url = webView.url, url.scheme == "https", url.path == "/watch",
+                      let host = url.host(), ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host)
+                else { return (nil, nil) }
+            }
+            tab.setYouTubeTheaterMode(enabled)
+            return (nil, nil)
+        }
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else {
             return (nil, "Unrecognised message.")
         }

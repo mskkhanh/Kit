@@ -14,11 +14,13 @@ struct PinnedSite: Identifiable, Equatable, Sendable {
     var url: URL
     /// Shown as the tile's tooltip and used when a favicon is unavailable.
     var title: String
+    var websiteDataIdentity: Space.Identity?
 
-    init(id: UUID = UUID(), url: URL, title: String) {
+    init(id: UUID = UUID(), url: URL, title: String, websiteDataIdentity: Space.Identity? = nil) {
         self.id = id
         self.url = url
         self.title = title
+        self.websiteDataIdentity = websiteDataIdentity
     }
 
     /// Two pins are "the same site" when host and path match, ignoring the

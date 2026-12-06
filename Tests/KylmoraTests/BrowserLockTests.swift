@@ -10,6 +10,7 @@ struct BrowserLockTests {
     @Test("MasterPasswordStore handles setting, verifying, and removing master passwords")
     func masterPasswordStore() {
         MasterPasswordStore.testOverridePassword = "initialPassword123"
+        defer { MasterPasswordStore.testOverridePassword = nil }
         #expect(MasterPasswordStore.hasMasterPassword() == true)
         #expect(MasterPasswordStore.verifyMasterPassword("initialPassword123") == true)
         #expect(MasterPasswordStore.verifyMasterPassword("wrongPassword") == false)
@@ -25,8 +26,11 @@ struct BrowserLockTests {
 
     @Test("BrowserLockManager transitions lock state and verifies master password")
     func lockManagerTransitions() {
-        let manager = BrowserLockManager()
+        let settings = Settings(defaults: UserDefaults(suiteName: "kit.lock-test.\(UUID().uuidString)")!)
+        settings.browserLockMethod = .masterPassword
+        let manager = BrowserLockManager(settings: settings)
         MasterPasswordStore.testOverridePassword = "testPassword"
+        defer { MasterPasswordStore.testOverridePassword = nil }
 
         #expect(manager.isLocked == false)
 
@@ -40,9 +44,6 @@ struct BrowserLockTests {
         let rightResult = manager.verifyAndUnlock(with: "testPassword")
         #expect(rightResult == true)
         #expect(manager.isLocked == false)
-
-        // Reset
-        MasterPasswordStore.testOverridePassword = nil
     }
 
     @Test("LockOverlayView toggles subview layout based on lock method")
@@ -74,6 +75,8 @@ struct BrowserLockTests {
             receiver.received = true
         }
 
+        #expect(!settings.browserLockEnabled)
+        #expect(!settings.browserLockOnLaunch)
         settings.browserLockEnabled = true
         #expect(settings.browserLockEnabled == true)
         #expect(receiver.received == true)
@@ -81,8 +84,8 @@ struct BrowserLockTests {
         settings.browserLockMethod = .masterPassword
         #expect(settings.browserLockMethod == .masterPassword)
 
-        settings.browserLockOnLaunch = false
-        #expect(settings.browserLockOnLaunch == false)
+        settings.browserLockOnLaunch = true
+        #expect(settings.browserLockOnLaunch)
 
         settings.browserLockIdleTimeout = .minutes15
         #expect(settings.browserLockIdleTimeout == .minutes15)

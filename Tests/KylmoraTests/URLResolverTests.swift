@@ -211,16 +211,10 @@ struct AddressDisplayTests {
         #expect(settings.minimumFontSize == 72)
         #expect(settings.effectiveMinimumFontSize == 72)
         settings.tabFocusesLinks = true
-        settings.externalLinkPresentation = .littleArc
-        settings.compactModeShowsWindowButtons = false
         let again = Settings(defaults: defaults)
-        #expect(again.tabFocusesLinks && again.externalLinkPresentation == .littleArc && !again.compactModeShowsWindowButtons)
+        #expect(again.tabFocusesLinks)
         #expect(again.minimumFontSize == 72)
     }
 
-    @Test("Keeping the window buttons in compact mode overrides the hiding rule")
-    func windowButtons() {
-        #expect(WindowChrome.hidesWindowControls(sidebarCollapsed: true, topBarHovered: false))
-        #expect(WindowChrome.hidesWindowControls(sidebarCollapsed: true, topBarHovered: false, keepsButtons: true) == false)
-    }
+
 }

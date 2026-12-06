@@ -131,6 +131,87 @@ struct ContextMenuTests {
         }
     }
 
+    @Test("YouTube's native Loop item comes first and keeps its action and checked state", arguments: [
+        ("www.youtube.com", true), ("youtube.com.example", false), ("example.com", false)
+    ])
+    func videoLoopOrder(host: String, movesLoop: Bool) async throws {
+        let settings = makeIsolatedSettings()
+        settings.contextMenuInspectElement = false
+        settings.contextMenuCaptureScreenshot = false
+        let manager = ContextMenuManager(settings: settings)
+        let webView = WKWebView(frame: .zero)
+        let url = try #require(URL(string: "https://\(host)/watch"))
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<video controls loop></video>")
+        for _ in 0..<40 where webView.url != url {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(webView.url == url)
+
+        let event = NSEvent()
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Pause", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Mute", action: nil, keyEquivalent: "")
+        let loop = menu.addItem(withTitle: "Loop", action: #selector(NSResponder.cancelOperation(_:)), keyEquivalent: "")
+        loop.state = .on
+        loop.target = webView
+        manager.customize(menu: menu, for: webView, event: event, pendingLink: nil)
+
+        #expect(menu.items.map(\.title) == (movesLoop
+            ? ["Loop", "Pause", "Block Element…", "Mute"]
+            : ["Pause", "Mute", "Block Element…", "Loop"]))
+        #expect(menu.item(withTitle: "Loop") === loop)
+        #expect(loop.target === webView)
+        #expect(loop.action == #selector(NSResponder.cancelOperation(_:)))
+        #expect(loop.state == .on)
+
+        settings.contextMenuHiddenTitles = ["Loop"]
+        manager.customize(menu: menu, for: webView, event: event, pendingLink: nil)
+        #expect(menu.items.map(\.title) == ["Pause", "Mute", "Block Element…"])
+    }
+
+    @Test("Block Element is the third visible command and opens the picker on the clicked page")
+    func blockElementAction() async throws {
+        let manager = ContextMenuManager(settings: makeIsolatedSettings())
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let view = BrowserWebView(frame: CGRect(x: 0, y: 0, width: 640, height: 480), configuration: config)
+        let event = NSEvent()
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Back", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Forward", action: nil, keyEquivalent: "").isHidden = true
+        menu.addItem(withTitle: "Reload", action: nil, keyEquivalent: "")
+        let divider = NSMenuItem.separator()
+        menu.addItem(divider)
+        menu.addItem(withTitle: "Inspect Element", action: nil, keyEquivalent: "")
+
+        manager.customize(menu: menu, for: view, event: event, pendingLink: nil)
+        #expect(menu.item(withTitle: "Block Element…") == nil)
+
+        let url = try #require(URL(string: "https://example.com/"))
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<!doctype html><p>Pick this</p>")
+        for _ in 0..<40 where view.url != url {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(view.url == url)
+
+        manager.customize(menu: menu, for: view, event: event, pendingLink: nil)
+        manager.customize(menu: menu, for: view, event: event, pendingLink: nil)
+        let visible = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }
+        #expect(Array(visible.prefix(4).map(\.title)) == ["Back", "Reload", "Block Element…", "Inspect Element"])
+        #expect(visible.filter { $0.title == "Block Element…" }.count == 1)
+        let block = try #require(menu.item(withTitle: "Block Element…"))
+        #expect(menu.index(of: block) + 1 == menu.index(of: divider))
+        let action = try #require(block.action)
+        _ = manager.perform(action, with: block)
+
+        let pickerIsOpen = "!!document.getElementById('kylmora-element-picker-root')"
+        for _ in 0..<40 {
+            if (try? await view.evaluateJavaScript(pickerIsOpen) as? Bool) == true { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(try await view.evaluateJavaScript(pickerIsOpen) as? Bool == true)
+    }
+
     @Test("Custom filtering removes Share, Services, Speech, Print, and blacklisted items")
     func contextMenuFiltering() {
         let settings = makeIsolatedSettings()

@@ -97,7 +97,7 @@ public enum MasterPasswordStore {
     @discardableResult
     public static func removeMasterPassword() -> Bool {
         if testOverridePassword != nil {
-            testOverridePassword = nil
+            testOverridePassword = ""
             return true
         }
 

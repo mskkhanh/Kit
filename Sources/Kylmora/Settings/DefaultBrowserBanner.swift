@@ -261,15 +261,8 @@ final class DefaultBrowserBanner: SettingsPlateView {
     }
 
     private func applyAccent() {
-        let accent = settingsAccent ?? Style.Colors.kylmoraBlue
-        button.tint = accent
-        // A wash of the hue over the card's own glass. The banner has to be
-        // the first thing the eye lands on when the pane opens, and a card
-        // that looks like every other card is not that.
-        fill = Style.Colors.dynamic(
-            light: NSColor(srgbRed: 0.88, green: 0.93, blue: 1.0, alpha: 0.85),
-            dark: accent.withAlphaComponent(0.14)
-        )
-        stroke = accent.withAlphaComponent(0.28)
+        button.tint = settingsAccent ?? Style.Colors.settingsAction
+        fill = Style.Colors.settingsGlass
+        stroke = Style.Colors.settingsCardStroke
     }
 }

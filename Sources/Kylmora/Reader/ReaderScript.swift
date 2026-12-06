@@ -3,17 +3,50 @@ import Foundation
 /// Provides the Safari-grade article extraction, formatting, and interactive
 /// Reader view JavaScript injected into web pages.
 public enum ReaderScript {
+    static let canvasCSS = """
+    html, body { background: #000 !important; color-scheme: dark !important; }
+    """
+
+    // Both Reader entry points replace the contents of the root, so its old
+    // inline backgrounds and filters would otherwise still apply.
+    static let applyCanvas = """
+    (function(root) {
+      root.removeAttribute('style');
+      root.style.setProperty('background', '#000', 'important');
+      root.style.setProperty('color-scheme', 'dark', 'important');
+      root.style.setProperty('filter', 'none', 'important');
+      root.setAttribute('data-kylmora-reader', '');
+    })(document.documentElement);
+    """
+
+    static let replaceDocument = """
+    function replaceReaderDocument(markup) {
+      const theme = document.getElementById('\(SmartDarkMode.styleElementID)');
+      document.documentElement.innerHTML = markup;
+      if (theme) document.head.appendChild(theme);
+    }
+    """
+
     /// Generates the extraction and interactive reader toggle script.
     public static func toggleScript(force: Bool = true) -> String {
         return """
         (function() {
-          // If reader is already active, restore the original page
-          if (window.__kylmoraReaderActive && window.__kylmoraOriginalContent) {
-            document.documentElement.innerHTML = window.__kylmoraOriginalContent;
+          var root = document.documentElement;
+          \(replaceDocument)
+          function exitReader() {
+            var original = window.__kylmoraOriginalContent;
+            replaceReaderDocument(original.html);
+            if (original.style === null) root.removeAttribute('style');
+            else root.setAttribute('style', original.style);
+            root.removeAttribute('data-kylmora-reader');
+            delete window.__kylmoraOriginalContent;
             window.__kylmoraReaderActive = false;
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kylmoraReader) {
               window.webkit.messageHandlers.kylmoraReader.postMessage({ action: 'stateChanged', active: false });
             }
+          }
+          if (window.__kylmoraReaderActive && window.__kylmoraOriginalContent) {
+            exitReader();
             return;
           }
 
@@ -95,9 +128,10 @@ public enum ReaderScript {
           }
 
           // Save original content for clean restoration
-          if (!window.__kylmoraOriginalContent) {
-            window.__kylmoraOriginalContent = document.documentElement.innerHTML;
-          }
+          var theme = document.getElementById('\(SmartDarkMode.styleElementID)');
+          theme?.remove();
+          window.__kylmoraOriginalContent = { html: root.innerHTML, style: root.getAttribute('style') };
+          if (theme) document.head.appendChild(theme);
 
           // Clone candidate node and strip extraneous elements
           var clone = candidate.cloneNode(true);
@@ -135,58 +169,34 @@ public enum ReaderScript {
           var wordCount = candidateText.split(/\\s+/).filter(Boolean).length;
           var readMinutes = Math.max(1, Math.ceil(wordCount / 200));
 
-          // Full plain text for text-to-speech
+          // Text preview for the reading list.
           var fullText = title + '. ' + (bylineText ? 'By ' + bylineText + '. ' : '') + candidateText;
 
           var articleHTML = clone.innerHTML;
 
           var readerHTML = `
             <!DOCTYPE html>
-            <html data-theme="light" data-font="serif">
+            <html>
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
               <title>${esc(title)}</title>
               <style>
+                \(canvasCSS)
                 :root {
-                  --bg: #fdfbf7;
-                  --text: #1a1a1a;
-                  --text-muted: #737373;
-                  --border: #e5e5e5;
-                  --accent: #2563eb;
-                  --code-bg: #f1f1ef;
+                  --text: #e5e5e7;
+                  --text-muted: #a1a1aa;
+                  --border: #27272a;
+                  --accent: #93c5fd;
+                  --code-bg: #18181b;
                   --font-family: Charter, Georgia, Cambria, serif;
                   --font-size: 19px;
                   --line-height: 1.7;
                 }
-                html[data-theme="sepia"] {
-                  --bg: #f6ecd9;
-                  --text: #3c2c1d;
-                  --text-muted: #7d6b5c;
-                  --border: #dfd2be;
-                  --accent: #b45309;
-                  --code-bg: #ede2cd;
-                }
-                html[data-theme="dark"] {
-                  --bg: #1c1c1e;
-                  --text: #e5e5e7;
-                  --text-muted: #8e8e93;
-                  --border: #2c2c2e;
-                  --accent: #60a5fa;
-                  --code-bg: #2c2c2e;
-                }
-                html[data-theme="black"] {
-                  --bg: #000000;
-                  --text: #d4d4d8;
-                  --text-muted: #71717a;
-                  --border: #18181b;
-                  --accent: #93c5fd;
-                  --code-bg: #18181b;
-                }
-                html[data-font="sans"] {
+                body[data-kylmora-reader-font="sans"] {
                   --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
                 }
-                html[data-font="mono"] {
+                body[data-kylmora-reader-font="mono"] {
                   --font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
                   --font-size: 17px;
                 }
@@ -195,12 +205,10 @@ public enum ReaderScript {
                 body {
                   margin: 0;
                   padding: 0;
-                  background: var(--bg);
                   color: var(--text);
                   font-family: var(--font-family);
                   font-size: var(--font-size);
                   line-height: var(--line-height);
-                  transition: background 0.2s ease, color 0.2s ease;
                   -webkit-font-smoothing: antialiased;
                 }
 
@@ -212,13 +220,12 @@ public enum ReaderScript {
                   display: flex;
                   align-items: center;
                   gap: 6px;
-                  background: var(--bg);
+                  background: #000;
                   border: 1px solid var(--border);
                   border-radius: 20px;
                   padding: 4px 10px;
                   box-shadow: 0 4px 12px rgba(0,0,0,0.08);
                   z-index: 10000;
-                  backdrop-filter: blur(8px);
                   user-select: none;
                 }
                 .kylmora-btn {
@@ -321,8 +328,6 @@ public enum ReaderScript {
                 <button class="kylmora-btn" id="btn-font-toggle" title="Toggle Font">Aa</button>
                 <button class="kylmora-btn" id="btn-size-down" title="Smaller Font">A-</button>
                 <button class="kylmora-btn" id="btn-size-up" title="Larger Font">A+</button>
-                <button class="kylmora-btn" id="btn-theme-toggle" title="Theme">🎨</button>
-                <button class="kylmora-btn" id="btn-listen" title="Read Aloud">🔊 Listen</button>
                 <button class="kylmora-btn" id="btn-close" title="Exit Reader">✕</button>
               </aside>
 
@@ -335,81 +340,29 @@ public enum ReaderScript {
                 <div class="kylmora-body">${articleHTML}</div>
               </main>
 
-              <script>
-                (function() {
-                  var html = document.documentElement;
-                  var themes = ['light', 'sepia', 'dark', 'black'];
-                  var currentThemeIdx = 0;
-                  var fonts = ['serif', 'sans', 'mono'];
-                  var currentFontIdx = 0;
-                  var currentFontSize = 19;
-
-                  document.getElementById('btn-theme-toggle').onclick = function() {
-                    currentThemeIdx = (currentThemeIdx + 1) % themes.length;
-                    html.setAttribute('data-theme', themes[currentThemeIdx]);
-                  };
-
-                  document.getElementById('btn-font-toggle').onclick = function() {
-                    currentFontIdx = (currentFontIdx + 1) % fonts.length;
-                    html.setAttribute('data-font', fonts[currentFontIdx]);
-                  };
-
-                  document.getElementById('btn-size-up').onclick = function() {
-                    if (currentFontSize < 28) {
-                      currentFontSize += 2;
-                      document.body.style.setProperty('--font-size', currentFontSize + 'px');
-                    }
-                  };
-
-                  document.getElementById('btn-size-down').onclick = function() {
-                    if (currentFontSize > 14) {
-                      currentFontSize -= 2;
-                      document.body.style.setProperty('--font-size', currentFontSize + 'px');
-                    }
-                  };
-
-                  var isSpeaking = false;
-                  var listenBtn = document.getElementById('btn-listen');
-                  listenBtn.onclick = function() {
-                    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kylmoraReaderSpeech) {
-                      if (!isSpeaking) {
-                        isSpeaking = true;
-                        listenBtn.textContent = '⏹ Stop';
-                        listenBtn.classList.add('active');
-                        window.webkit.messageHandlers.kylmoraReaderSpeech.postMessage({
-                          action: 'speak',
-                          text: ${JSON.stringify(fullText)},
-                          title: ${JSON.stringify(title)}
-                        });
-                      } else {
-                        isSpeaking = false;
-                        listenBtn.textContent = '🔊 Listen';
-                        listenBtn.classList.remove('active');
-                        window.webkit.messageHandlers.kylmoraReaderSpeech.postMessage({ action: 'stop' });
-                      }
-                    }
-                  };
-
-                  document.getElementById('btn-close').onclick = function() {
-                    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kylmoraReaderSpeech) {
-                      window.webkit.messageHandlers.kylmoraReaderSpeech.postMessage({ action: 'stop' });
-                    }
-                    if (window.__kylmoraOriginalContent) {
-                      document.documentElement.innerHTML = window.__kylmoraOriginalContent;
-                      window.__kylmoraReaderActive = false;
-                      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kylmoraReader) {
-                        window.webkit.messageHandlers.kylmoraReader.postMessage({ action: 'stateChanged', active: false });
-                      }
-                    }
-                  };
-                })();
-              <\\/script>
             </body>
             </html>
           `;
 
-          document.documentElement.innerHTML = readerHTML;
+          replaceReaderDocument(readerHTML);
+          \(applyCanvas)
           window.__kylmoraReaderActive = true;
+
+          var hud = document.querySelector('.kylmora-hud');
+          var fonts = ['serif', 'sans', 'mono'];
+          var currentFontIdx = 0;
+          hud.querySelector('#btn-font-toggle').onclick = function() {
+            currentFontIdx = (currentFontIdx + 1) % fonts.length;
+            document.body.dataset.kylmoraReaderFont = fonts[currentFontIdx];
+          };
+          function changeFontSize(delta) {
+            var pixels = parseFloat(getComputedStyle(document.body).fontSize);
+            var size = Math.max(14, Math.min(28, pixels + delta));
+            document.body.style.setProperty('--font-size', size + 'px');
+          }
+          hud.querySelector('#btn-size-up').onclick = function() { changeFontSize(2); };
+          hud.querySelector('#btn-size-down').onclick = function() { changeFontSize(-2); };
+          hud.querySelector('#btn-close').onclick = exitReader;
 
           // Notify Kylmora of active state and article payload for reading list caching
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kylmoraReader) {

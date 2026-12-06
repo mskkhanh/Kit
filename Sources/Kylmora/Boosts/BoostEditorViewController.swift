@@ -12,7 +12,6 @@ final class BoostEditorViewController: NSViewController {
 
     private let hostLabel = NSTextField(labelWithString: "")
     private let enableSwitch = NSSwitch()
-    private let darkModeButton = NSButton()
     private let segmentedControl = NSSegmentedControl(labels: ["CSS", "JavaScript", "Presets"], trackingMode: .selectOne, target: nil, action: nil)
 
     private let containerView = NSView()
@@ -76,19 +75,12 @@ final class BoostEditorViewController: NSViewController {
         topRow.spacing = 8
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
-        // Dark Mode Quick Toggle
-        darkModeButton.title = boost.isDarkModeEnabled ? "🌙 Dark Mode: Active" : "☀️ Dark Mode: Off"
-        darkModeButton.bezelStyle = .rounded
-        darkModeButton.state = boost.isDarkModeEnabled ? .on : .off
-        darkModeButton.target = self
-        darkModeButton.action = #selector(darkModeToggled)
-
         segmentedControl.selectedSegment = 0
         segmentedControl.target = self
         segmentedControl.action = #selector(segmentChanged)
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
 
-        let controlRow = NSStackView(views: [segmentedControl, NSView(), darkModeButton])
+        let controlRow = NSStackView(views: [segmentedControl, NSView()])
         controlRow.orientation = .horizontal
         controlRow.alignment = .centerY
         controlRow.translatesAutoresizingMaskIntoConstraints = false
@@ -251,13 +243,6 @@ final class BoostEditorViewController: NSViewController {
         applyLive()
     }
 
-    @objc private func darkModeToggled() {
-        boost.isDarkModeEnabled.toggle()
-        darkModeButton.title = boost.isDarkModeEnabled ? "🌙 Dark Mode: Active" : "☀️ Dark Mode: Off"
-        darkModeButton.state = boost.isDarkModeEnabled ? .on : .off
-        applyLive()
-    }
-
     @objc private func applyLiveTapped() {
         applyLive()
     }
@@ -265,9 +250,6 @@ final class BoostEditorViewController: NSViewController {
     @objc private func resetTapped() {
         cssTextView.string = ""
         jsTextView.string = ""
-        boost.isDarkModeEnabled = false
-        darkModeButton.title = "☀️ Dark Mode: Off"
-        darkModeButton.state = .off
         applyLive()
     }
 

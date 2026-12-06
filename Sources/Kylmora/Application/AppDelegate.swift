@@ -6,7 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The browser deliberately owns a single main window. Spaces and tabs are
     /// switched inside it rather than by spawning new windows.
     private var session: BrowserSession?
-    private var syncCoordinator: SyncCoordinator?
+    private var backup: BrowserBackup?
     private var mainWindowController: BrowserWindowController?
     private var settingsWindowController: SettingsWindowController?
     private var bookmarksMenu: StoredItemsMenu?
@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         AppPaths.ensureSupportDirectory()
         // Before any window exists, so the first one is never drawn in the
         // wrong appearance and then corrected.
-        Settings.shared.applyAppearance()
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         dismissRestoredColorPanel()
 
         // History and bookmarks are a convenience, not a prerequisite. If the
@@ -61,18 +61,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         Metrics.reportLaunchIfRequested(stage: "database-open")
-        let session = BrowserSession(database: database)
+        let session = BrowserSession(database: database, usesSingleBrowsingCollection: true)
         self.session = session
         Metrics.reportLaunchIfRequested(stage: "session-restored")
 
-        let syncCoordinator = SyncCoordinator(session: session, database: database)
-        self.syncCoordinator = syncCoordinator
+        backup = BrowserBackup(session: session)
 
         let bookmarksMenu = StoredItemsMenu(kind: .bookmarks, session: session)
         let historyMenu = StoredItemsMenu(kind: .history, session: session)
         self.bookmarksMenu = bookmarksMenu
         self.historyMenu = historyMenu
-        let listMenus = [WindowListMenu.Kind.tabs, .pinnedSites, .spaces].map {
+        let listMenus = [WindowListMenu.Kind.tabs, .pinnedSites].map {
             WindowListMenu(kind: $0, session: session)
         }
         self.listMenus = listMenus
@@ -80,8 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             bookmarks: bookmarksMenu,
             history: historyMenu,
             tabs: listMenus[0],
-            pinnedSites: listMenus[1],
-            spaces: listMenus[2]
+            pinnedSites: listMenus[1]
         )
 
         Metrics.reportLaunchIfRequested(stage: "menus-built")
@@ -127,19 +125,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 "window.__kylmoraNotificationEvent && window.__kylmoraNotificationEvent(\(id), \(event))"
             ) { _, _ in }
         }
-        DownloadManager.shared.spaceResolver = { [weak session] download in
+        DownloadManager.shared.spaceResolver = { [weak session] webView in
             guard let session else { return nil }
-            if let webView = download.webView,
+            if let webView,
                let tab = session.allTabs.first(where: { $0.currentWebView === webView }) {
                 return session.spaces.first(where: { $0.tabs.contains(where: { $0 === tab }) })
             }
             return session.activeSpace
         }
         installEscapeGuard(session: session)
-        // Extensions need the window to exist: the engine asks for it first.
-        if #available(macOS 15.4, *) {
-            ExtensionManager.shared.start(session: session, window: controller)
-        }
         BrowserLockManager.shared.start()
 
         NotificationCenter.default.addObserver(
@@ -152,33 +146,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
 
-        // Web Applications (SSBs)
-        WebAppManager.shared.session = session
-        WebAppManager.shared.onOpenInBrowser = { [weak self] url in
-            self?.mainWindowController?.showWindow(nil)
-            self?.session?.newTab(url: url)
-        }
-        _ = WebAppManager.shared.handleCommandLineArguments(CommandLine.arguments)
-
         NSApplication.shared.activate(ignoringOtherApps: true)
         Metrics.reportLaunchIfRequested(stage: "window-shown")
 
         // Everything the first frame does not need waits for it: timers,
-        // sync, live folders, housekeeping and the update check start once
+        // housekeeping and the update check start once
         // the window has had a moment to draw.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.finishLaunching(session: session, controller: controller, syncCoordinator: syncCoordinator, suspender: suspender)
+            self?.finishLaunching(session: session, controller: controller, suspender: suspender)
         }
     }
 
     func rebuildMainMenu() {
-        guard let bookmarksMenu, let historyMenu, listMenus.count >= 3 else { return }
+        guard let bookmarksMenu, let historyMenu, listMenus.count >= 2 else { return }
         NSApp.mainMenu = MainMenu.build(
             bookmarks: bookmarksMenu,
             history: historyMenu,
             tabs: listMenus[0],
-            pinnedSites: listMenus[1],
-            spaces: listMenus[2]
+            pinnedSites: listMenus[1]
         )
     }
 
@@ -200,8 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if Settings.shared.warnsBeforeQuitting,
            let session,
            let message = QuitWarning.message(
-               tabs: session.allTabs.count,
-               littleArcs: mainWindowController?.openLittleArcCount ?? 0
+               tabs: session.allTabs.count
            ) {
             let alert = NSAlert()
             alert.messageText = "Quit \(AppInfo.name)?"
@@ -232,10 +216,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // A native messaging host is a program Kylmora started; quitting the
         // browser has to stop it too, or a password manager's helper outlives
         // the browser that asked for it.
-        if #available(macOS 15.4, *) {
-            NativeMessagingService.shared.disconnectAll()
-        }
-        AgentServer.shared.stop()
         if Settings.shared.clearDiskCacheOnQuit || RAMCacheManager.shared.isRAMOnly {
             RAMCacheManager.shared.clearDiskCacheDirectory()
         }
@@ -247,17 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         session?.saveNow()
     }
 
-    /// Menu items carry the preference they select, so one action serves all
-    /// three and adding a fourth would need no new method.
-    @objc func setAppearance(_ sender: Any?) {
-        guard let item = sender as? NSMenuItem,
-              let preference = AppearancePreference.fromMenuTag(item.tag) else { return }
-        Settings.shared.appearance = preference
-        Settings.shared.applyAppearance()
-    }
-
     @objc func showDownloads(_ sender: Any?) {
-        DownloadManager.shared.showList()
+        DownloadManager.shared.toggleList()
     }
 
     @objc func showSettings(_ sender: Any?) {
@@ -274,16 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         showSettings(sender, on: .importData)
     }
 
-    /// Opens Settings directly to the Sync preference pane.
-    @objc func showSyncSettings(_ sender: Any?) {
-        showSettings(sender, on: .sync)
-    }
 
-    /// Opens Settings on the Spaces pane, with the space the window is showing
-    /// already loaded in the editor. Reached from the space menu in the
-    /// sidebar.
-    /// The About pane, in place of the system's bare panel: it has the
-    /// logo and version too, and the update check besides.
+    /// Opens Kit’s About pane in Settings.
     @objc func showAbout(_ sender: Any?) {
         showSettings(sender, on: .about)
     }
@@ -358,39 +321,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         UpdateController.shared.checkForUpdates(userInitiated: true, in: mainWindowController?.window)
     }
 
-    /// Displays the Enterprise Policies sheet.
-    @objc func showEnterprisePolicies(_ sender: Any?) {
-        if let window = mainWindowController?.window {
-            let controller = EnterprisePoliciesViewController()
-            let sheetWindow = NSWindow(contentViewController: controller)
-            sheetWindow.styleMask = [.titled, .closable]
-            sheetWindow.title = "Enterprise Policies"
-            window.beginSheet(sheetWindow) { _ in }
-        } else {
-            let controller = EnterprisePoliciesViewController()
-            let sheetWindow = NSWindow(contentViewController: controller)
-            sheetWindow.styleMask = [.titled, .closable]
-            sheetWindow.title = "Enterprise Policies"
-            sheetWindow.center()
-            sheetWindow.makeKeyAndOrderFront(sender)
-        }
-    }
 
-    @objc func showSpaceSettings(_ sender: Any?) {
-        guard let controller = settingsWindow() else { return }
-        if let space = session?.activeSpace {
-            controller.showSpace(space, sender: sender)
-        } else {
-            controller.showWindow(sender, on: .spaces)
-        }
-    }
-
-    /// The Settings window needs the session for the Spaces pane, so it
+    /// The Settings window needs the browser session, so it
     /// cannot be built before `applicationDidFinishLaunching`.
     private func settingsWindow() -> SettingsWindowController? {
         if let settingsWindowController { return settingsWindowController }
         guard let session else { return nil }
-        let controller = SettingsWindowController(session: session, syncCoordinator: syncCoordinator)
+        let controller = SettingsWindowController(session: session)
         controller.currentPageURL = { [weak session] in session?.activeTab?.url }
         settingsWindowController = controller
         return controller
@@ -398,12 +335,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - Sync & Backup Actions
 
-    @objc func syncNow(_ sender: Any?) {
-        guard let syncCoordinator else { return }
-        Task {
-            try? await syncCoordinator.syncNow()
-        }
-    }
 
     @objc func exportBackup(_ sender: Any?) {
         guard let window = mainWindowController?.window else { return }
@@ -415,9 +346,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.allowedContentTypes = [.json]
 
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url, let syncCoordinator = self?.syncCoordinator else { return }
+            guard response == .OK, let url = panel.url, let backup = self?.backup else { return }
             Task { @MainActor in
-                try? await syncCoordinator.exportBackup(to: url)
+                do {
+                    try await backup.exportBackup(to: url)
+                } catch {
+                    NSAlert(error: error).beginSheetModal(for: window, completionHandler: nil)
+                }
             }
         }
     }
@@ -431,10 +366,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.canChooseDirectories = false
 
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url, let syncCoordinator = self?.syncCoordinator else { return }
+            guard response == .OK, let url = panel.url, let backup = self?.backup else { return }
             let alert = NSAlert()
             alert.messageText = "Import Backup"
-            alert.informativeText = "Do you want to merge this backup with your existing spaces and tabs, or replace everything?"
+            alert.informativeText = "Merge adds missing items and keeps your current search engine. Replace restores the backup’s tabs, spaces, and saved website and search settings. Both options import bookmarks."
             alert.addButton(withTitle: "Merge")
             alert.addButton(withTitle: "Replace")
             alert.addButton(withTitle: "Cancel")
@@ -447,59 +382,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 default: return
                 }
                 Task { @MainActor in
-                    try? await syncCoordinator.importBackup(from: url, mode: mode)
+                    do {
+                        try await backup.importBackup(from: url, mode: mode)
+                    } catch {
+                        NSAlert(error: error).beginSheetModal(for: window, completionHandler: nil)
+                    }
                 }
             }
         }
     }
 
-    @objc func importArcSidebar(_ sender: Any?) {
-        guard let window = mainWindowController?.window else { return }
-        let panel = NSOpenPanel()
-        panel.title = "Import Arc Sidebar (StorableSidebar.json)"
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
 
-        let defaultArcDir = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/Arc", directoryHint: .isDirectory)
-        if FileManager.default.fileExists(atPath: defaultArcDir.path(percentEncoded: false)) {
-            panel.directoryURL = defaultArcDir
-        }
-
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url, let syncCoordinator = self?.syncCoordinator else { return }
-            Task { @MainActor in
-                try? await syncCoordinator.importArcSidebar(from: url)
-            }
-        }
-    }
-
-    /// Links opened from other applications, and from `open -a Kylmora <url>`.
-    ///
-    /// Where each lands is the window controller's decision: a tab or a glance
-    /// in the browser window, or a Little Arc window -- so whether the browser
-    /// window comes forward is decided there too, since a Little Arc appears
-    /// where the user already is and must not raise the browser behind it.
+    /// Opens links handed over by another application.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let session else { return }
         for url in urls {
-            if WebAppManager.shared.handleURLScheme(url) {
-                continue
-            }
-            if let command = CommandURL(url: url) {
-                command.perform(in: session, window: mainWindowController)
-                continue
-            }
-            if let link = IPhoneLink.parse(urlScheme: url) {
-                IPhoneLinkReceiver.shared.receive(link: link, session: session, windowController: mainWindowController)
-                continue
-            }
+            guard !["kylmora", "kylmora-webapp"].contains(url.scheme?.lowercased() ?? "") else { continue }
             if let controller = mainWindowController {
                 controller.openExternal(url)
             } else {
                 NSApp.activate(ignoringOtherApps: true)
-                session.newTab(url: url, origin: .external)
+                session.newTab(url: url)
             }
         }
     }
@@ -508,24 +411,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func finishLaunching(
         session: BrowserSession,
         controller: BrowserWindowController,
-        syncCoordinator: SyncCoordinator,
         suspender: TabSuspender
     ) {
         Metrics.reportLaunchIfRequested(stage: "deferred-begins")
-        syncCoordinator.start()
-        Metrics.reportLaunchIfRequested(stage: "sync-started")
+
         suspender.start()
-        // Rules act on tabs from here on: page loads, idle tabs, media,
-        // downloads.
-        AutomationService.shared.start(session: session)
-        AgentServer.shared.start(session: session)
-        // Chords and custom-command keys, which the menus cannot carry.
+        // Two-stroke shortcuts cannot be represented by AppKit menus.
         ShortcutDispatcher.shared.install()
-        Metrics.reportLaunchIfRequested(stage: "rules-started")
         // Live folders poll on their own timers from here on. Started after
         // the window exists, so the first results land in a sidebar that can
         // show them.
-        Task { await session.liveFolders.start() }
         // The Privacy pane's schedules, honoured at launch: a crash report
         // from last time, cookies that were due to go, history past its
         // retention, finished downloads past theirs.
@@ -535,9 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         DownloadManager.shared.pruneCompleted(atLaunch: true)
         Metrics.reportLaunchIfRequested(stage: "housekeeping-done")
         UpdateController.shared.startBackgroundChecking()
-        TabResourceMonitor.shared.startBackgroundMonitoring(session: session)
         Metrics.reportLaunchIfRequested(stage: "monitors-started")
-        ICloudInboxCoordinator.shared.start(session: session, windowController: controller)
         // After an update, once: what version this is and where its notes are.
         WhatsNew.presentIfNeeded(on: controller.window)
         Metrics.reportLaunchIfRequested(stage: "launch-complete")
@@ -552,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // A `Bool` crosses the isolation check; the event itself stays put.
             let swallow = MainActor.assumeIsolated { () -> Bool in
                 guard event.keyCode == 53, Settings.shared.preventsEscapeExitingFullScreen,
+                      !(event.window?.windowController is SettingsWindowController),
                       let webView = session?.activeTab?.currentWebView else { return false }
                 if #available(macOS 13.0, *) { return webView.fullscreenState == .inFullscreen }
                 return false
@@ -568,22 +462,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
+    @objc func openBookmarkManager(_ sender: Any?) {
+        mainWindowController?.openBookmarkManager(sender)
+    }
+
+    @objc func openHistorySearch(_ sender: Any?) {
+        mainWindowController?.openHistorySearch(sender)
+    }
+
     @objc func lockBrowser(_ sender: Any?) {
         BrowserLockManager.shared.lock(animated: true)
     }
 
-    /// The tick beside the selected appearance. `NSMenuItemValidation` reaches
-    /// the delegate because the menu items have no explicit target and the
-    /// delegate is in the responder chain.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(lockBrowser(_:)) {
             return !BrowserLockManager.shared.isLocked
         }
-        guard menuItem.action == #selector(setAppearance(_:)),
-              let preference = AppearancePreference.fromMenuTag(menuItem.tag) else {
-            return true
-        }
-        menuItem.state = Settings.shared.appearance == preference ? .on : .off
         return true
     }
 }

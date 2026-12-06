@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Kylmora
 
-@Suite("Bookmark Tags, Search, Duplicate Cleanup & Full-Text History (F-22)")
+@Suite("Bookmark Tags, Search, Duplicate Cleanup & History")
 struct BookmarkAndHistoryTests {
 
     private func makeTemporaryDatabase() throws -> (BrowserDatabase, URL) {
@@ -11,6 +11,40 @@ struct BookmarkAndHistoryTests {
         let dbURL = tempDir.appendingPathComponent("test-browser-\(UUID().uuidString).sqlite")
         let db = try BrowserDatabase(path: dbURL)
         return (db, dbURL)
+    }
+
+    @Test("Removing a history suggestion clears its address variants")
+    func removeHistorySuggestion() async throws {
+        let (db, file) = try makeTemporaryDatabase()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let address = try #require(URL(string: "https://www.example.com/login?next=one"))
+        let variant = try #require(URL(string: "http://example.com/login?next=one"))
+        let neighbour = try #require(URL(string: "https://www.example.com/login?next=two"))
+        for url in [address, variant, neighbour] {
+            try await db.recordVisit(url: url, title: "Example", key: AddressFormatter.display(url))
+        }
+
+        try await db.deleteHistory(for: address)
+        #expect(try await db.suggestions(matching: "example").map(\.url) == [neighbour])
+        #expect(try await db.searchHistory(query: "Example").map(\.url) == [neighbour])
+    }
+
+    @Test("Clearing website history only removes that site's visits")
+    func clearWebsiteHistory() async throws {
+        let (db, file) = try makeTemporaryDatabase()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let page = try #require(URL(string: "https://www.example.com/news"))
+        let subdomain = try #require(URL(string: "https://shop.example.com:8443/orders"))
+        let other = try #require(URL(string: "https://notexample.com/example.com"))
+        for url in [page, subdomain, other] {
+            try await db.recordVisit(url: url, title: "Article", key: AddressFormatter.display(url))
+        }
+        try await db.addBookmark(url: page, title: "Saved Article")
+
+        try await db.deleteHistory(forWebsite: "example.com")
+        #expect(try await db.recentHistory().map(\.url) == [other])
+        #expect(try await db.searchHistory(query: "Article").map(\.url) == [other])
+        #expect(try await db.bookmarks().map(\.url) == [page])
     }
 
     @Test("Bookmark tags can be added, updated, listed, and queried")
@@ -122,40 +156,173 @@ struct BookmarkAndHistoryTests {
         #expect(removedAgain == 0)
     }
 
-    @Test("Full-text history indexing and search with SQLite FTS5")
-    func testFullTextHistorySearch() async throws {
+    @Test("History search matches page titles and addresses")
+    func searchHistory() async throws {
         let (db, dbURL) = try makeTemporaryDatabase()
         defer { try? FileManager.default.removeItem(at: dbURL) }
 
-        let page1 = URL(string: "https://example.com/physics")!
-        let page2 = URL(string: "https://example.com/biology")!
+        let physics = URL(string: "https://example.com/physics")!
+        let biology = URL(string: "https://example.com/biology")!
+        try await db.recordVisit(url: physics, title: "Quantum Mechanics", key: physics.absoluteString)
+        try await db.recordVisit(url: biology, title: "Cellular Mitosis", key: biology.absoluteString)
 
-        try await db.indexVisitContent(
-            url: page1,
-            title: "Quantum Mechanics & Superconductors",
-            content: "Quantum entanglement and topological superconductors exhibit anomalous thermoelectric effects."
-        )
+        #expect(try await db.searchHistory(query: "quantum").map(\.url) == [physics])
+        #expect(try await db.searchHistory(query: "/biology").map(\.url) == [biology])
+        #expect(try await db.searchHistory(query: "%").isEmpty)
 
-        try await db.indexVisitContent(
-            url: page2,
-            title: "Cellular Mitosis",
-            content: "Cell division and chromosome segregation during eukaryotic mitosis."
-        )
-
-        // Search full text by body keyword
-        let quantumMatches = try await db.searchHistoryFullText(query: "superconductors")
-        #expect(quantumMatches.count == 1)
-        #expect(quantumMatches.first?.url == page1)
-        #expect(quantumMatches.first?.snippet.contains("superconductors") == true)
-
-        let mitosisMatches = try await db.searchHistoryFullText(query: "mitosis")
-        #expect(mitosisMatches.count == 1)
-        #expect(mitosisMatches.first?.url == page2)
-
-        // Clear history also purges FTS
         try await db.clearHistory()
-        let clearedMatches = try await db.searchHistoryFullText(query: "superconductors")
-        #expect(clearedMatches.isEmpty)
+        #expect(try await db.searchHistory(query: "quantum").isEmpty)
+    }
+
+    @Test("Bookmark and History commands open the correct mode before their menus are displayed")
+    @MainActor
+    func bookmarkManagerMenu() async throws {
+        let (database, path) = try makeTemporaryDatabase()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = SessionStore(fileURL: path.appendingPathExtension("json"))
+        let defaults = try #require(UserDefaults(suiteName: "kit.history.\(UUID().uuidString)"))
+        let session = BrowserSession(database: database, sessionStore: store, settings: Settings(defaults: defaults))
+        let firstURL = try #require(URL(string: "https://history.example/first"))
+        let secondURL = try #require(URL(string: "https://history.example/second"))
+        try await database.recordVisit(url: firstURL, title: "First Visit", key: firstURL.absoluteString)
+        try await database.recordVisit(url: secondURL, title: "Second Visit", key: secondURL.absoluteString)
+        let browser = BrowserWindowController(session: session)
+        let bookmarks = StoredItemsMenu(kind: .bookmarks, session: session)
+        let history = StoredItemsMenu(kind: .history, session: session)
+        let tabs = WindowListMenu(kind: .tabs, session: session)
+        let pinnedSites = WindowListMenu(kind: .pinnedSites, session: session)
+        let menu = MainMenu.build(bookmarks: bookmarks, history: history, tabs: tabs, pinnedSites: pinnedSites)
+        let submenu = try #require(menu.item(withTitle: "Bookmarks")?.submenu)
+        let item = try #require(submenu.items.first { $0.action == #selector(BrowserWindowController.openBookmarkManager(_:)) })
+        let shortcut = try #require(ShortcutManager.shared.effectiveShortcut(for: "search-bookmarks"))
+        #expect(item.keyEquivalent == shortcut.key)
+        #expect(item.keyEquivalentModifierMask == shortcut.modifiers)
+
+        let existing = Set(NSApplication.shared.windows)
+        #expect(NSApplication.shared.sendAction(try #require(item.action), to: browser, from: item))
+        let window = try #require(NSApplication.shared.windows.first {
+            !existing.contains($0) && $0.windowController is BookmarkManagerWindowController
+        })
+        defer { window.close() }
+        let manager = try #require(window.contentViewController as? BookmarkManagerViewController)
+        #expect(window.isVisible)
+        #expect(manager.currentMode == .bookmarks)
+
+        func descendants(of view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+        let controls = descendants(of: manager.view)
+        let search = try #require(controls.compactMap { $0 as? NSSearchField }.first)
+        let table = try #require(controls.compactMap { $0 as? NSTableView }.first)
+        func expectRows(_ count: Int) async throws {
+            for _ in 0..<100 where table.numberOfRows != count {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(table.numberOfRows == count)
+        }
+
+        let historyMenu = try #require(menu.item(withTitle: "History")?.submenu)
+        let historyItem = try #require(historyMenu.items.first { $0.action == #selector(BrowserWindowController.openHistorySearch(_:)) })
+        let historyShortcut = try #require(ShortcutManager.shared.definition(for: "search-history"))
+        #expect(historyShortcut.defaultKey == "y")
+        #expect(historyShortcut.defaultModifiers == .command)
+        #expect(historyItem.keyEquivalent == "y")
+        #expect(historyItem.keyEquivalentModifierMask == .command)
+        search.stringValue = "Bookmark filter"
+        #expect(NSApplication.shared.sendAction(try #require(historyItem.action), to: browser, from: historyItem))
+        #expect(window.isVisible)
+        #expect(manager.currentMode == .history)
+        #expect(search.stringValue.isEmpty)
+        try await expectRows(2)
+        #expect(table.rowHeight == 24)
+        let historyCell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        let labels = descendants(of: historyCell).compactMap { $0 as? NSTextField }
+        #expect(labels.count == 1)
+        #expect(labels.first?.maximumNumberOfLines == 1)
+        #expect(labels.first?.lineBreakMode == .byTruncatingTail)
+        #expect([firstURL.absoluteString, secondURL.absoluteString].contains(historyCell.toolTip ?? ""))
+
+        search.stringValue = "First Visit"
+        #expect(search.sendAction(search.action, to: search.target))
+        try await expectRows(1)
+        search.stringValue = ""
+        #expect(search.sendAction(search.action, to: search.target))
+        try await expectRows(2)
+
+        window.close()
+        browser.openBookmarkManager(nil)
+        #expect(window.isVisible)
+        #expect(manager.currentMode == .bookmarks)
+        #expect(table.rowHeight == 68)
+    }
+
+    @Test("The bookmark manager keeps the delete button in view and removes the selected row with Delete")
+    @MainActor
+    func bookmarkManagerDelete() async throws {
+        let (database, path) = try makeTemporaryDatabase()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let defaults = UserDefaults(suiteName: "kit.bookmarks.\(UUID().uuidString)")!
+        let store = SessionStore(fileURL: path.appendingPathExtension("json"))
+        let session = BrowserSession(database: database, sessionStore: store, settings: Settings(defaults: defaults))
+        let url = URL(string: "https://delete.example")!
+        try await session.saveBookmark(url: url, title: String(repeating: "Long title ", count: 30), folder: "")
+        let manager = BookmarkManagerWindowController(session: session)
+        manager.present(.bookmarks)
+        let window = try #require(manager.window)
+        defer { window.close() }
+
+        func descendants(of view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+
+        window.setContentSize(window.contentMinSize)
+        let root = try #require(window.contentView)
+        root.layoutSubtreeIfNeeded()
+        let table = try #require(descendants(of: root).compactMap { $0 as? NSTableView }.first)
+        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        cell.layoutSubtreeIfNeeded()
+        let trash = try #require(descendants(of: cell).first { $0.accessibilityLabel() == "Delete Bookmark" })
+        let buttonRect = trash.convert(trash.bounds, to: table)
+        #expect(buttonRect.width >= 24)
+        #expect(table.visibleRect.contains(buttonRect),
+                "Column: \(table.tableColumns.first?.width ?? 0), cell: \(cell.frame), clip: \(String(describing: table.enclosingScrollView?.contentView.bounds))")
+
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        #expect(window.makeFirstResponder(table))
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+            charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51
+        ))
+        table.keyDown(with: event)
+        for _ in 0..<50 where !session.bookmarks.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.bookmarks.isEmpty)
+        #expect(try await database.bookmarks().isEmpty)
+    }
+
+    @Test("Escape closes the bookmark manager while its search field is focused")
+    @MainActor
+    func bookmarkManagerEscape() throws {
+        let controller = BookmarkManagerWindowController(session: TestSession.make().0)
+        let window = try #require(controller.window)
+        defer { window.close() }
+
+        for mode: BookmarkManagerViewController.Mode in [.bookmarks, .history] {
+            controller.present(mode)
+            #expect(window.isVisible)
+            let editor = try #require(window.firstResponder as? NSTextView)
+            editor.insertText("test query", replacementRange: editor.selectedRange())
+
+            let escape = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+            ))
+            window.sendEvent(escape)
+            #expect(!window.isVisible)
+        }
     }
 
     @Test("CommandCatalog and ShortcutManager include bookmarks & history search commands")
@@ -165,10 +332,10 @@ struct BookmarkAndHistoryTests {
 
         #expect(catalog.contains { $0.id == "search-bookmarks" })
         #expect(catalog.contains { $0.id == "cleanup-duplicate-bookmarks" })
-        #expect(catalog.contains { $0.id == "search-history-full-text" })
+        #expect(catalog.contains { $0.id == "search-history" })
 
         let sm = ShortcutManager()
         #expect(sm.definition(for: "search-bookmarks") != nil)
-        #expect(sm.definition(for: "search-history-full-text") != nil)
+        #expect(sm.definition(for: "search-history") != nil)
     }
 }

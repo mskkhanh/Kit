@@ -47,6 +47,24 @@ struct SiteDataRetentionTests {
         #expect(!WebsiteData.matches(host: "example.org", displayName: "example.com"))
     }
 
+    @Test("Clearing a website removes its cookies from an isolated store")
+    func clearWebsiteCookies() async throws {
+        let identity = Space.Identity.ephemeral(UUID())
+        defer { WebEnvironment.shared.releaseDataStore(for: identity) }
+        let cookies = WebEnvironment.shared.dataStore(for: identity).httpCookieStore
+        for domain in ["example.com", ".shop.example.com", "notexample.com"] {
+            let cookie = try #require(HTTPCookie(properties: [
+                .name: "kit-test", .value: "fixture", .domain: domain, .path: "/"
+            ]))
+            await cookies.setCookie(cookie)
+        }
+        #expect(await cookies.allCookies().count == 3)
+
+        await WebsiteData.removeData(forHost: "example.com", in: [identity])
+
+        #expect(await cookies.allCookies().map(\.domain) == ["notexample.com"])
+    }
+
     @Test("Settings manages quit allowlist addition, removal, and toggle")
     func settingsAllowlistManagement() {
         let (defaults, suite) = tempDefaults()
@@ -90,13 +108,9 @@ struct SiteDataRetentionTests {
         #expect(state.resolve(.forgetWhenClosed, for: otherURL) == "off")
     }
 
-    @Test("CommandCatalog includes clear-space-data command under spaces")
-    func commandCatalogIncludesClearSpaceData() {
-        let command = CommandCatalog.all.first { $0.id == "clear-space-data" }
-        #expect(command != nil)
-        #expect(command?.title.contains("Space") == true)
-        #expect(command?.keywords.contains("clear") == true)
-        #expect(command?.keywords.contains("cookies") == true)
+    @Test("Space data actions are absent from the command palette")
+    func removesSpaceDataCommand() {
+        #expect(!CommandCatalog.all.contains { $0.id == "clear-space-data" })
     }
 
     @Test("SiteSettingCategory includes forgetWhenClosed with valid options and defaults")

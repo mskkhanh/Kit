@@ -13,7 +13,6 @@ final class ContextMenuSettingsViewController: NSViewController, NSTextFieldDele
 
     // Links & Previews
     private let copyCleanLink = NSButton(checkboxWithTitle: "Show \"Copy Clean Link\" (strips tracking parameters)", target: nil, action: nil)
-    private let glanceActions = NSButton(checkboxWithTitle: "Show \"Open Link in Glance / Little Arc / Split View\"", target: nil, action: nil)
     private let captureScreenshot = NSButton(checkboxWithTitle: "Show \"Capture Screenshot\" submenu", target: nil, action: nil)
 
     // System Items
@@ -50,7 +49,7 @@ final class ContextMenuSettingsViewController: NSViewController, NSTextFieldDele
         subtitle.font = .systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
 
-        for box in [searchSelection, searchSubmenu, copyCleanLink, glanceActions,
+        for box in [searchSelection, searchSubmenu, copyCleanLink,
                     captureScreenshot, inspectElement, shareMenu, servicesMenu,
                     speechMenu, reloadPage, printPage] {
             box.target = self
@@ -63,8 +62,8 @@ final class ContextMenuSettingsViewController: NSViewController, NSTextFieldDele
         searchStack.alignment = .leading
         searchStack.spacing = 6
 
-        let linkHeading = sectionHeading("Links & Previews")
-        let linkStack = NSStackView(views: [copyCleanLink, glanceActions, captureScreenshot])
+        let linkHeading = sectionHeading("Links")
+        let linkStack = NSStackView(views: [copyCleanLink, captureScreenshot])
         linkStack.orientation = .vertical
         linkStack.alignment = .leading
         linkStack.spacing = 6
@@ -129,7 +128,6 @@ final class ContextMenuSettingsViewController: NSViewController, NSTextFieldDele
         searchSelection.state = settings.contextMenuSearchSelection ? .on : .off
         searchSubmenu.state = settings.contextMenuSearchSubmenu ? .on : .off
         copyCleanLink.state = settings.contextMenuCopyCleanLink ? .on : .off
-        glanceActions.state = settings.contextMenuGlanceActions ? .on : .off
         captureScreenshot.state = settings.contextMenuCaptureScreenshot ? .on : .off
         inspectElement.state = settings.contextMenuInspectElement ? .on : .off
         shareMenu.state = settings.contextMenuShareMenu ? .on : .off
@@ -145,7 +143,6 @@ final class ContextMenuSettingsViewController: NSViewController, NSTextFieldDele
         settings.contextMenuSearchSelection = (searchSelection.state == .on)
         settings.contextMenuSearchSubmenu = (searchSubmenu.state == .on)
         settings.contextMenuCopyCleanLink = (copyCleanLink.state == .on)
-        settings.contextMenuGlanceActions = (glanceActions.state == .on)
         settings.contextMenuCaptureScreenshot = (captureScreenshot.state == .on)
         settings.contextMenuInspectElement = (inspectElement.state == .on)
         settings.contextMenuShareMenu = (shareMenu.state == .on)

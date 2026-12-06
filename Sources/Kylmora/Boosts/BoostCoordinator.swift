@@ -10,42 +10,51 @@ final class BoostCoordinator {
 
     static let marker = "/* kylmora.boost */"
     static let styleElementID = "kylmora-boost-style"
-    static let darkModeElementID = "kylmora-boost-dark-mode"
+    static let darkModeElementID = SmartDarkMode.styleElementID
+    private static let nativeThemeDomains = ["youtube.com", "youtube-nocookie.com"]
+
+    static func usesNativeTheme(for host: String) -> Bool {
+        let host = host.lowercased()
+        return nativeThemeDomains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    private struct DarkModePolicy: Equatable {
+        let defaultOption: String
+        let sites: [String: String]
+
+        init(_ state: SiteSettingsState) {
+            defaultOption = state.defaultOption(for: .darkMode)
+            sites = state.sites[.darkMode] ?? [:]
+        }
+    }
 
     private let store: BoostStore
+    private let siteSettings: SiteSettings
+    private var darkModePolicy: DarkModePolicy
+    private let webViews = NSHashTable<WKWebView>.weakObjects()
     private let controllers = NSHashTable<WKUserContentController>.weakObjects()
 
-    init(store: BoostStore = .shared) {
+    init(store: BoostStore = .shared, siteSettings: SiteSettings = .shared) {
         self.store = store
+        self.siteSettings = siteSettings
+        darkModePolicy = DarkModePolicy(siteSettings.state)
+        siteSettings.addChangeObserver { [weak self] in self?.darkModeChanged() }
         store.onChange = { [weak self] in
             self?.boostsChanged()
         }
     }
 
-    /// Smart universal dark mode stylesheet with media preservation.
-    static let darkModeCSS = """
-    html {
-        filter: invert(90%) hue-rotate(180deg) !important;
-        min-height: 100vh !important;
-        background-color: #fff !important;
-    }
-    img, video, canvas, svg, picture, [style*="background-image"] {
-        filter: invert(100%) hue-rotate(180deg) !important;
-    }
-    img img, video video {
-        filter: none !important;
-    }
-    """
-
-    /// Shared by the initial injection and live updates. Recheck after the
-    /// site's styles load and when it changes its theme or the system theme.
+    /// Shared by the initial injection and live settings changes.
     private static let darkModeSource = """
+    \(SmartDarkMode.script)
     function setBoostDarkMode(enabled) {
         const id = "\(darkModeElementID)";
         const root = document.documentElement;
         if (!root) return;
         let style = document.getElementById(id);
-        if (!enabled) {
+        const host = location.hostname.toLowerCase();
+        const nativeThemeDomains = [\(nativeThemeDomains.map { "'\($0)'" }.joined(separator: ", "))];
+        if (!enabled || nativeThemeDomains.some(domain => host === domain || host.endsWith('.' + domain))) {
             style?.kylmoraDarkMode?.stop();
             style?.remove();
             return;
@@ -54,66 +63,30 @@ final class BoostCoordinator {
             style.kylmoraDarkMode.refresh();
             return;
         }
+        if (style) return;
 
-        const scheme = matchMedia('(prefers-color-scheme: dark)');
-        const listeners = new AbortController();
-        const points = [[0.1, 0.3], [0.9, 0.3], [0.5, 0.5], [0.1, 0.8], [0.9, 0.8]];
-        const themeAttributes = {
-            attributes: true,
-            attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme']
-        };
         style = document.createElement('style');
         style.id = id;
-        style.textContent = `\(darkModeCSS)`;
-        // The legacy Google homepage sometimes supplies an opaque wordmark.
-        // Use Google's transparent version while the fallback dark CSS is on.
-        if (location.hostname === 'www.google.com' || location.hostname === 'google.com') {
-            style.textContent += `
-                img#hplogo[src*="googlelogo_color_white_background_272x92dp.png"] {
-                    content: url("/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png");
-                }
-            `;
+        const googleSearch = ['google.com', 'www.google.com', 'google.com.vn', 'www.google.com.vn'].includes(host)
+            && ['/', '/webhp', '/search', '/imghp', '/advanced_search', '/advanced_image_search'].includes(location.pathname);
+        if (googleSearch) {
+            style.textContent = `\(GoogleSearchDarkMode.css)`;
+            (document.head || root).appendChild(style);
+            return;
         }
+        let overrides = '';
+        if (host === 'translate.google.com') {
+            overrides = `\(GoogleTranslateDarkMode.css)`;
+        } else if (host === 'genk.vn' || host.endsWith('.genk.vn')) {
+            overrides = `\(SiteDarkModeOverrides.genk)`;
+        } else if (host === 'psycnet.apa.org') {
+            overrides = `\(SiteDarkModeOverrides.psycNet)`;
+        } else if (['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'].includes(host)) {
+            overrides = `\(SiteDarkModeOverrides.x)`;
+        }
+        style.textContent = overrides + `\(SmartDarkMode.css)`;
         (document.head || root).appendChild(style);
-
-        function isDarkAt(x, y) {
-            for (const element of document.elementsFromPoint(x * innerWidth, y * innerHeight)) {
-                const background = getComputedStyle(element).backgroundColor;
-                if (!background.startsWith('rgb')) continue;
-                const channels = background.slice(background.indexOf('(') + 1, -1).split(',').map(Number);
-                const [red, green, blue, alpha = 1] = channels;
-                if (channels.length < 3 || alpha < 0.9) continue;
-                return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 96;
-            }
-            // A page can also opt into WebKit's dark canvas via color-scheme.
-            const colors = getComputedStyle(root).colorScheme.split(' ');
-            return colors.includes('dark') && (scheme.matches || !colors.includes('light'));
-        }
-
-        function refresh() {
-            if (!style.isConnected) return;
-            if (document.body) observer.observe(document.body, themeAttributes);
-            // Measure the site's unmodified colors and settle the filter in the
-            // same turn so later checks never sample our own background.
-            style.disabled = true;
-            const nativeDark = points.filter(([x, y]) => isDarkAt(x, y)).length >= 3;
-            style.disabled = nativeDark;
-        }
-
-        const observer = new MutationObserver(refresh);
-        style.kylmoraDarkMode = {
-            refresh,
-            stop() {
-                observer.disconnect();
-                listeners.abort();
-            }
-        };
-        observer.observe(root, themeAttributes);
-        const options = { signal: listeners.signal };
-        scheme.addEventListener('change', refresh, options);
-        window.addEventListener('load', refresh, { ...options, once: true });
-        window.addEventListener('pageshow', refresh, options);
-        refresh();
+        installSmartDarkMode(style);
     }
     """
 
@@ -130,7 +103,8 @@ final class BoostCoordinator {
 
         controller.addUserScript(
             WKUserScript(
-                source: Self.bootstrapSource(boosts: store.boosts),
+                source: Self.bootstrapSource(boosts: store.boosts, darkModeDefault: darkModePolicy.defaultOption,
+                                             darkModeSites: darkModePolicy.sites),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false
             )
@@ -142,10 +116,50 @@ final class BoostCoordinator {
     }
 
     func apply(to webView: WKWebView) {
-        guard let host = webView.url?.host?.lowercased() else { return }
-        if let boost = store.boost(for: host) {
+        track(webView)
+        if let boost = store.boost(for: webView.url) {
             applyLive(boost: boost, to: webView)
+        } else {
+            applyDarkMode(to: webView)
         }
+    }
+
+    func track(_ webView: WKWebView) {
+        webViews.add(webView)
+    }
+
+    func wantsDarkMode(for url: URL?) -> Bool {
+        let option = siteSettings.resolve(.darkMode, for: url)
+        if option != "automatic" { return option == "on" }
+        let boost = store.boost(for: url)
+        return boost?.isEnabled == true && boost?.isDarkModeEnabled == true
+    }
+
+    /// The site's Kit Dark Mode setting, or nil for an internal or local page.
+    func websiteDarkMode(for url: URL?) -> Bool? {
+        guard let url, let host = url.host(), !host.isEmpty,
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
+        else { return nil }
+        return wantsDarkMode(for: url)
+    }
+
+    func toggleWebsiteDarkMode(for url: URL?) {
+        guard let isOn = websiteDarkMode(for: url), let host = url?.host() else { return }
+        siteSettings.update { $0.set(isOn ? "off" : "on", for: host, in: .darkMode) }
+    }
+
+    private func applyDarkMode(to webView: WKWebView) {
+        let enabled = wantsDarkMode(for: webView.url)
+        let source = "(function() { \(Self.darkModeSource); setBoostDarkMode(\(enabled)); })();"
+        webView.evaluateJavaScript(source) { _, _ in }
+    }
+
+    private func darkModeChanged() {
+        let policy = DarkModePolicy(siteSettings.state)
+        guard policy != darkModePolicy else { return }
+        darkModePolicy = policy
+        boostsChanged()
+        for webView in webViews.allObjects { applyDarkMode(to: webView) }
     }
 
     private func boostsChanged() {
@@ -155,11 +169,17 @@ final class BoostCoordinator {
     }
 
     /// Generates script source that applies matching boosts at document start.
-    static func bootstrapSource(boosts: [Boost]) -> String {
-        let activeBoosts = boosts.filter(\.isEnabled)
-        guard !activeBoosts.isEmpty,
+    static func bootstrapSource(
+        boosts: [Boost],
+        darkModeDefault: String = "automatic",
+        darkModeSites: [String: String] = [:]
+    ) -> String {
+        let activeBoosts = boosts.filter(\.isEnabled).sorted { $0.host.count > $1.host.count }
+        guard !activeBoosts.isEmpty || darkModeDefault == "on" || !darkModeSites.isEmpty,
               let data = try? JSONEncoder().encode(activeBoosts),
-              let json = String(data: data, encoding: .utf8)
+              let json = String(data: data, encoding: .utf8),
+              let sites = try? JSONEncoder().encode(darkModeSites),
+              let sitesJSON = String(data: sites, encoding: .utf8)
         else {
             return "\(marker)\n"
         }
@@ -180,17 +200,27 @@ final class BoostCoordinator {
                     break;
                 }
             }
-            if (!match) return;
+            var darkOption = '\(darkModeDefault == "on" ? "on" : darkModeDefault == "off" ? "off" : "automatic")';
+            var longestMatch = 0;
+            var darkSites = \(sitesJSON);
+            for (var entry in darkSites) {
+                if ((host === entry || host.endsWith('.' + entry)) && entry.length > longestMatch) {
+                    darkOption = darkSites[entry];
+                    longestMatch = entry.length;
+                }
+            }
+            var darkEnabled = darkOption === 'on' || (darkOption === 'automatic' && !!match?.isDarkModeEnabled);
+            if (!match && !darkEnabled) return;
 
             \(darkModeSource)
             function applyStyles() {
                 var head = document.head || document.documentElement;
                 if (!head) return;
 
-                setBoostDarkMode(match.isDarkModeEnabled);
+                setBoostDarkMode(darkEnabled);
 
                 // Custom CSS
-                if (match.customCSS && match.customCSS.trim()) {
+                if (match?.customCSS && match.customCSS.trim()) {
                     var cssEl = document.getElementById("\(styleElementID)");
                     if (!cssEl) {
                         cssEl = document.createElement('style');
@@ -207,7 +237,7 @@ final class BoostCoordinator {
             }
 
             // Custom JS
-            if (match.customJS && match.customJS.trim()) {
+            if (match?.customJS && match.customJS.trim()) {
                 function runJS() {
                     try {
                         var fn = new Function(match.customJS);
@@ -236,13 +266,15 @@ final class BoostCoordinator {
             .flatMap { String(data: $0, encoding: .utf8) }
             .map { String($0.dropFirst().dropLast()) } ?? "\"\""
 
+        let chosen = siteSettings.resolve(.darkMode, for: webView.url)
+        let dark = chosen == "automatic" ? boost.isDarkModeEnabled && boost.isEnabled : chosen == "on"
         let jsCode = """
         (function() {
             var head = document.head || document.documentElement;
             if (!head) return;
 
             \(Self.darkModeSource)
-            setBoostDarkMode(\(boost.isDarkModeEnabled && boost.isEnabled));
+            setBoostDarkMode(\(dark));
 
             // Custom CSS
             var cssEl = document.getElementById("\(Self.styleElementID)");

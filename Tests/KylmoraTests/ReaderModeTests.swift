@@ -9,7 +9,7 @@ private final class TestBox<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
 }
 
-@Suite("Reader Mode, Speech & Reading List (F-21)")
+@Suite("Reader Mode & Reading List (F-21)")
 @MainActor
 struct ReaderModeTests {
 
@@ -95,15 +95,14 @@ struct ReaderModeTests {
         #expect(store2.items.first?.previewText == "Cupertino updates")
     }
 
-    @Test("ReaderScript produces valid JavaScript containing themes and controls")
+    @Test("ReaderScript uses a black canvas and includes its reading controls")
     func testReaderScriptGeneration() {
         let toggleOnScript = ReaderScript.toggleScript(force: true)
         #expect(toggleOnScript.contains("kylmora-hud"))
         #expect(toggleOnScript.contains("kylmora-article"))
         #expect(toggleOnScript.contains("kylmoraReader"))
-        #expect(toggleOnScript.contains("kylmoraReaderSpeech"))
-        #expect(toggleOnScript.contains("data-theme=\"sepia\""))
-        #expect(toggleOnScript.contains("data-theme=\"dark\""))
+        #expect(toggleOnScript.contains("background: #000 !important"))
+        #expect(!toggleOnScript.contains("btn-theme-toggle"))
         #expect(toggleOnScript.contains("var force = true;"))
 
         let toggleOffScript = ReaderScript.toggleScript(force: false)
@@ -111,15 +110,6 @@ struct ReaderModeTests {
         #expect(toggleOffScript.contains("var force = false;"))
     }
 
-    @Test("ReaderSpeechService manages playback state")
-    func testReaderSpeechService() {
-        let speech = ReaderSpeechService.shared
-        #expect(speech.isSpeaking == false)
-        #expect(speech.isPaused == false)
-
-        speech.stop()
-        #expect(speech.isSpeaking == false)
-    }
 
     @Test("ReaderModeController registers WKScriptMessageHandler endpoints")
     func testReaderModeControllerRegistration() {
@@ -128,7 +118,6 @@ struct ReaderModeTests {
 
         controller.attach(ucc)
         #expect(ReaderModeController.readerHandlerName == "kylmoraReader")
-        #expect(ReaderModeController.speechHandlerName == "kylmoraReaderSpeech")
     }
 
     @Test("CommandCatalog and ShortcutManager include Reader Mode commands")
@@ -139,12 +128,10 @@ struct ReaderModeTests {
         #expect(commands.contains { $0.id == "always-use-reader-on-domain" })
         #expect(commands.contains { $0.id == "add-to-reading-list" })
         #expect(commands.contains { $0.id == "show-reading-list" })
-        #expect(commands.contains { $0.id == "read-aloud" })
 
         let sm = ShortcutManager()
         #expect(sm.definition(for: "toggle-reader-mode") != nil)
         #expect(sm.definition(for: "add-to-reading-list") != nil)
         #expect(sm.definition(for: "show-reading-list") != nil)
-        #expect(sm.definition(for: "read-aloud") != nil)
     }
 }

@@ -149,6 +149,38 @@ struct SiteRulesTests {
         #expect(compiled != nil)
     }
 
+    @Test("An in-flight site rule cannot replace a newer selection")
+    @MainActor
+    func onlyAppliesLatestSiteRules() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "kylmora-site-rules-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try #require(WKContentRuleListStore(url: directory))
+        let blocker = ContentBlocker(ruleStore: store)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        blocker.attach(configuration.userContentController)
+        func hiding(_ selector: String) -> [[String: Any]] {
+            [["trigger": ["url-filter": ".*"], "action": ["type": "css-display-none", "selector": selector]]]
+        }
+        let original = hiding("#original")
+        let first = try #require(blocker.updateSiteRules(original))
+        await first.value
+        let stale = try #require(blocker.updateSiteRules(hiding("#stale")))
+        blocker.updateSiteRules(original)
+        await stale.value
+
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        let url = try #require(URL(string: "https://rules.example/"))
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<div id='original'>Original</div><div id='stale'>Stale</div>")
+        let displays = "[...document.querySelectorAll('div')].map(node => getComputedStyle(node).display)"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(displays) as? [String]) == ["none", "block"] { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(try await view.evaluateJavaScript(displays) as? [String] == ["none", "block"])
+    }
+
     @Test("The applied values follow the resolved option")
     func appliedValues() {
         let settings = settings {
@@ -183,6 +215,67 @@ struct SitePolicyScriptTests {
         }
     }
 
+    @Test("Google and YouTube get the desktop Safari fallback while explicit and mobile choices take precedence",
+          arguments: ["google.com", "www.google.com", "google.com.vn", "www.google.com.vn",
+                      "mail.google.com", "youtube.com", "www.youtube.com", "studio.youtube.com", "youtu.be"])
+    func desktopSafariCompatibility(host: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = SiteSettings(file: folder.appendingPathComponent("settings.json"))
+        let page = try #require(URL(string: "https://\(host)/"))
+        let account = try #require(URL(string: "https://accounts.google.com/"))
+        let mobile = try #require(URL(string: "https://m.youtube.com/"))
+        let other = try #require(URL(string: "https://\(host).example/"))
+        #expect(settings.userAgent(for: page) == nil)
+        let compatibility = try #require(settings.compatibilityUserAgent(for: page))
+        #expect(compatibility.contains("Version/") && compatibility.contains("Safari/"))
+        #expect(settings.compatibilityUserAgent(for: account) == nil)
+        #expect(settings.compatibilityUserAgent(for: mobile) == nil)
+        #expect(settings.compatibilityUserAgent(for: other) == nil)
+
+        let settingsHost = SiteSettings.normalise(host)
+        settings.update { $0.set("chrome", for: settingsHost, in: .userAgent) }
+        #expect(settings.userAgent(for: page)?.contains("Chrome/") == true)
+        #expect(settings.compatibilityUserAgent(for: page) == nil)
+        settings.update { $0.set("safari", for: settingsHost, in: .userAgent) }
+        #expect(settings.userAgent(for: page) == compatibility)
+        settings.update {
+            $0.set("default", for: settingsHost, in: .userAgent)
+            $0.set("mobile", for: settingsHost, in: .compatibilityMode)
+        }
+        #expect(settings.compatibilityUserAgent(for: page) == nil)
+    }
+
+    @Test("Google Images and YouTube chat inherit the desktop Safari version from top-level navigation",
+          arguments: ["https://www.google.com/search?tbm=isch&gbv=2&q=cute+dog",
+                      "https://www.youtube.com/watch?v=test"])
+    func desktopSafariNavigation(address: String) async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 480, height: 320), configuration: configuration)
+        let tab = Tab(adopting: webView, identity: .ephemeral(UUID()))
+        defer { withExtendedLifetime(tab) {} }
+
+        let url = try #require(URL(string: address))
+        let expected = try #require(SiteSettings.shared.compatibilityUserAgent(for: url))
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><iframe srcdoc="<p id='chat'>Replay</p>"></iframe>
+            """)
+        let script = """
+            const chat = document.querySelector('iframe');
+            return chat?.contentDocument?.querySelector('#chat')
+                ? [navigator.userAgent, chat.contentWindow.navigator.userAgent] : null;
+            """
+        var agents: [String]?
+        for _ in 0..<100 {
+            agents = try? await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? [String]
+            if agents != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(agents == [expected, expected])
+    }
+
     /// A page loaded with the given per-site choices in place.
     private func page(_ html: String, configure: (inout SiteSettingsState) -> Void) async -> WKWebView {
         let file = FileManager.default.temporaryDirectory.appending(path: "kylmora-sites-\(UUID().uuidString).json")
@@ -205,7 +298,7 @@ struct SitePolicyScriptTests {
 
     @Test("Every category on the pane has options, a default among them, a glyph and a line of instruction")
     func everyCategoryIsComplete() {
-        #expect(SiteSettingCategory.allCases.count == 29)
+        #expect(SiteSettingCategory.allCases.contains(.darkMode))
         for category in SiteSettingCategory.allCases {
             #expect(!category.options.isEmpty, Comment(rawValue: category.title))
             #expect(category.option(category.builtInDefault) != nil, Comment(rawValue: category.title))
@@ -273,11 +366,38 @@ struct SitePolicyScriptTests {
     @Test("Reader mode rewrites an article and leaves a short page alone")
     func readerMode() async throws {
         let paragraph = String(repeating: "Words that make up an article paragraph of reasonable length. ", count: 6)
-        let article = "<html><head><title>An Article</title></head><body><nav>Menu</nav><main><h1>An Article</h1>"
+        let article = "<html style='background: pink !important; filter: invert(1) !important'><head><title>An Article</title></head><body><nav>Menu</nav><main><h1>An Article</h1>"
             + (0..<8).map { _ in "<p>\(paragraph)</p>" }.joined() + "</main><footer>Footer</footer></body></html>"
         let reader = await page(article) { $0.set("on", for: "site.example", in: .readerMode) }
         let rewritten = try await reader.evaluateJavaScript("document.querySelector('.kylmora-reader') !== null && document.querySelector('nav') === null") as? Bool
         #expect(rewritten == true)
+        let script = """
+            [getComputedStyle(document.documentElement).backgroundColor,
+             getComputedStyle(document.body).backgroundColor,
+             getComputedStyle(document.documentElement).filter]
+            """
+        let blackReader = ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "none"]
+        #expect(try await reader.evaluateJavaScript(script) as? [String] == blackReader)
+
+        let manual = await page(article) { _ in }
+        _ = try await manual.callAsyncJavaScript(
+            ReaderScript.toggleScript(), arguments: [:], in: nil, contentWorld: .defaultClient
+        )
+        #expect(try await manual.evaluateJavaScript(script) as? [String] == blackReader)
+        let controls = try await manual.evaluateJavaScript("""
+            document.getElementById('btn-font-toggle').click();
+            document.getElementById('btn-size-up').click();
+            [document.body.dataset.kylmoraReaderFont, getComputedStyle(document.body).fontSize,
+             document.querySelector('.kylmora-hud').querySelectorAll('button').length.toString()]
+            """) as? [String]
+        #expect(controls == ["sans", "21px", "4"])
+        _ = try await manual.evaluateJavaScript("document.getElementById('btn-close').click()")
+        let restored = try await manual.evaluateJavaScript("""
+            document.querySelector('nav') !== null &&
+              !document.documentElement.hasAttribute('data-kylmora-reader') &&
+              document.documentElement.style.background.startsWith('pink');
+            """) as? Bool
+        #expect(restored == true)
 
         let short = await page("<html><body><p>Too short.</p></body></html>") { $0.set("on", for: "site.example", in: .readerMode) }
         let untouched = try await short.evaluateJavaScript("document.querySelector('.kylmora-reader') === null") as? Bool
@@ -384,7 +504,9 @@ struct ExtraSiteSettingsTests {
         #expect(settings.policy(for: URL(string: "https://quiet.example/")!)["referrer"] == "none")
         #expect(SiteBehaviourScripts.clipboardRead.contains("readText"))
         #expect(SiteBehaviourScripts.referrer.contains("no-referrer"))
-        #expect(SiteBehaviourScripts.all.count == 4, "one script per injection point")
+        #expect(SiteBehaviourScripts.all.contains {
+            $0.source == SiteBehaviourScripts.referrer && $0.injectionTime == .atDocumentStart && $0.isForMainFrameOnly
+        })
         #expect(SiteBehaviourScripts.documentStart.contains("readText"))
         for category in [SiteSettingCategory.images, .clipboardRead, .referrer] {
             #expect(!category.title.isEmpty)

@@ -14,9 +14,7 @@ struct Bookmark: Sendable, Equatable, Identifiable, Codable {
     let url: URL
     let title: String
     let created: Date
-    /// The `/`-joined folder path the bookmark lives under, empty at the top
-    /// level. Set when a bookmark is imported from another browser that kept
-    /// folders; manually added bookmarks are always top level.
+    /// The `/`-joined folder path, empty for bookmarks at the top level.
     var folder: String = ""
     /// User-assigned tags for categorization and search.
     var tags: [String] = []
@@ -28,6 +26,19 @@ struct Bookmark: Sendable, Equatable, Identifiable, Codable {
         self.created = created
         self.folder = folder
         self.tags = tags
+    }
+
+    static func search(_ bookmarks: [Bookmark], query: String, tag: String?) -> [Bookmark] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tag = tag?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return bookmarks.filter { bookmark in
+            let matchesTag = tag.isEmpty || bookmark.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            return matchesTag && (needle.isEmpty
+                || bookmark.title.localizedCaseInsensitiveContains(needle)
+                || bookmark.url.absoluteString.localizedCaseInsensitiveContains(needle)
+                || bookmark.folder.localizedCaseInsensitiveContains(needle)
+                || bookmark.tags.contains { $0.localizedCaseInsensitiveContains(needle) })
+        }
     }
 }
 
@@ -71,6 +82,10 @@ actor BrowserDatabase {
                 title      TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
                 folder     TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS bookmark_folders (
+                path TEXT PRIMARY KEY NOT NULL
             );
             """)
         // Databases made before folders existed have the table but not the
@@ -191,11 +206,25 @@ actor BrowserDatabase {
     /// recently the page was visited. That ordering is what makes one or two
     /// typed characters land on the right site.
     func suggestions(matching prefix: String, limit: Int = 8) throws -> [HistoryEntry] {
-        let needle = prefix.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !needle.isEmpty else { return [] }
+        let typed = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = AddressFormatter.matchingAddress(typed)
+        guard !needle.isEmpty, limit > 0 else { return [] }
+        // Existing history keeps the displayed address, including www. and
+        // sometimes the scheme. Try each stored form before applying the limit.
+        let forms = ["", "www.", "http://", "http://www.", "https://", "https://www."]
+            .map { $0 + needle }
+        let prefixes = forms.contains(typed) ? forms : forms + [typed]
+        let condition = prefixes.map { _ in "key LIKE ? ESCAPE '\\'" }.joined(separator: " OR ")
+        let parameters: [SQLiteDatabase.Value] = prefixes.map { .text(escapeLike($0) + "%") }
+        return try group(where: condition, parameters: parameters + [.integer(Int64(limit))])
+    }
+
+    func searchHistory(query: String, limit: Int = 50) throws -> [HistoryEntry] {
+        let term = "%" + escapeLike(query) + "%"
         return try group(
-            where: "key LIKE ? ESCAPE '\\'",
-            parameters: [.text(escapeLike(needle) + "%"), .integer(Int64(limit))]
+            where: "title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'",
+            parameters: [.text(term), .text(term), .integer(Int64(limit))],
+            orderByRecency: true
         )
     }
 
@@ -208,15 +237,44 @@ actor BrowserDatabase {
         try group(where: "1 = 1", parameters: [.integer(Int64(limit))], orderByRecency: true)
     }
 
-    /// Forgets every visit, and the search index with it.
-    ///
-    /// The index delete is deliberately not best-effort. Full-text search reads
-    /// `history_fts` directly rather than joining `visits`, so a row left
-    /// behind is a page the user deleted that search still hands back. A
-    /// failure here is reported to the caller instead of swallowed.
+    /// Forgets visits and any page text indexed by older versions.
     func clearHistory() throws {
         try database.run("DELETE FROM visits;")
         try database.run("DELETE FROM history_fts;")
+    }
+
+    func deleteHistory(for url: URL) throws {
+        let key = AddressFormatter.suggestionKey(url)
+        try deleteHistory { AddressFormatter.suggestionKey($0) == key }
+    }
+
+    func deleteHistory(forWebsite host: String) throws {
+        try deleteHistory { WebsiteData.contains($0, within: host) }
+    }
+
+    /// Removes matching visits and full-text rows together, including old
+    /// index rows that have no corresponding visit.
+    private func deleteHistory(matching includes: (URL) -> Bool) throws {
+        let candidates = try database.query("SELECT url FROM visits UNION SELECT url FROM history_fts;") { $0.text(0) }
+        let urls = candidates.compactMap { value -> String? in
+            guard let value, let url = URL(string: value), includes(url) else { return nil }
+            return value
+        }
+        guard !urls.isEmpty else { return }
+
+        try database.execute("BEGIN;")
+        do {
+            try database.execute("CREATE TEMP TABLE history_urls_to_delete (url TEXT PRIMARY KEY);")
+            for url in urls {
+                try database.run("INSERT INTO history_urls_to_delete VALUES (?);", [.text(url)])
+            }
+            try database.run("DELETE FROM visits WHERE url IN (SELECT url FROM history_urls_to_delete);")
+            try database.run("DELETE FROM history_fts WHERE url IN (SELECT url FROM history_urls_to_delete);")
+            try database.execute("DROP TABLE history_urls_to_delete; COMMIT;")
+        } catch {
+            try? database.execute("ROLLBACK;")
+            throw error
+        }
     }
 
     /// Forgets everything visited before a moment.
@@ -225,47 +283,7 @@ actor BrowserDatabase {
         try database.run("DELETE FROM history_fts WHERE url NOT IN (SELECT url FROM visits);")
     }
 
-    /// Indexes page text content for on-device full-text search.
-    func indexVisitContent(url: URL, title: String, content: String) throws {
-        let clean = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        let capped = clean.count > 65536 ? String(clean.prefix(65536)) : clean
-        try database.run("DELETE FROM history_fts WHERE url = ?;", [.text(url.absoluteString)])
-        try database.run(
-            "INSERT INTO history_fts (url, title, content) VALUES (?, ?, ?);",
-            [.text(url.absoluteString), .text(title), .text(capped)]
-        )
-    }
 
-    /// Searches visited pages by full-text content using SQLite FTS5.
-    func searchHistoryFullText(query: String, limit: Int = 50) throws -> [FullTextHistoryResult] {
-        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return [] }
-
-        let sanitized = clean
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        guard !sanitized.isEmpty else { return [] }
-
-        let matchExpr = sanitized.split(separator: " ").map { "\($0)*" }.joined(separator: " ")
-        let sql = """
-            SELECT url, title, snippet(history_fts, 2, '<mark>', '</mark>', '…', 24) AS snip, rank
-            FROM history_fts
-            WHERE history_fts MATCH ?
-            ORDER BY rank
-            LIMIT ?;
-            """
-        return try database.query(sql, [.text(matchExpr), .integer(Int64(limit))]) { row in
-            FullTextHistoryResult(
-                url: URL(string: row.text(0) ?? "") ?? URL(string: "about:blank")!,
-                title: row.text(1) ?? "",
-                snippet: row.text(2) ?? "",
-                rank: row.double(3),
-                lastVisited: nil
-            )
-        }
-    }
 
     private func group(
         where condition: String,
@@ -302,9 +320,7 @@ actor BrowserDatabase {
 
     // MARK: - Bookmarks
 
-    /// A manually made bookmark, always at the top level. A page bookmarked
-    /// again keeps whatever folder it already had (an import may have filed it),
-    /// so re-bookmarking never quietly moves it to the root.
+    /// A blank folder or tag list preserves the existing value on an implicit save.
     func addBookmark(url: URL, title: String, folder: String = "", tags: [String] = [], at date: Date = .now) throws {
         let tagString = tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
         try database.run(
@@ -316,6 +332,32 @@ actor BrowserDatabase {
             """,
             [.text(url.absoluteString), .text(title), .double(date.timeIntervalSince1970), .text(folder), .text(tagString)]
         )
+    }
+
+    /// Saving from the editor applies the chosen destination, including the root.
+    func saveBookmark(url: URL, title: String, folder: String) throws {
+        try database.run(
+            """
+            INSERT INTO bookmarks (url, title, created_at, folder) VALUES (?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET title = excluded.title, folder = excluded.folder;
+            """,
+            [.text(url.absoluteString), .text(title), .double(Date.now.timeIntervalSince1970), .text(folder)]
+        )
+    }
+
+    func createBookmarkFolder(_ path: String) throws {
+        try database.run("INSERT OR IGNORE INTO bookmark_folders (path) VALUES (?);", [.text(path)])
+    }
+
+    func bookmarkLibrary() throws -> (bookmarks: [Bookmark], folders: [String]) {
+        let bookmarks = try bookmarks()
+        let explicitFolders = try database.query("SELECT path FROM bookmark_folders;") { $0.text(0) }.compactMap { $0 }
+        let paths = Set(explicitFolders).union(bookmarks.map(\.folder))
+        let folders = Set(paths.flatMap { path in
+            let components = path.split(separator: "/")
+            return components.indices.map { components[...$0].joined(separator: "/") }
+        })
+        return (bookmarks, folders.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
     }
 
     /// Updates existing bookmark attributes (folder, tags, title).
@@ -359,22 +401,7 @@ actor BrowserDatabase {
     }
 
     func searchBookmarks(query: String, tag: String? = nil) throws -> [Bookmark] {
-        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let tagFilter = tag?.trimmingCharacters(in: .whitespaces).lowercased()
-        var all = try bookmarks()
-
-        if let tagFilter, !tagFilter.isEmpty {
-            all = all.filter { bm in bm.tags.contains { $0.lowercased() == tagFilter } }
-        }
-
-        guard !needle.isEmpty else { return all }
-
-        return all.filter { bm in
-            bm.title.localizedCaseInsensitiveContains(needle) ||
-            bm.url.absoluteString.localizedCaseInsensitiveContains(needle) ||
-            bm.folder.localizedCaseInsensitiveContains(needle) ||
-            bm.tags.contains { $0.localizedCaseInsensitiveContains(needle) }
-        }
+        try Bookmark.search(bookmarks(), query: query, tag: tag)
     }
 
     /// Strips tracking parameters, trailing slashes, default ports and fragments for canonical comparison.

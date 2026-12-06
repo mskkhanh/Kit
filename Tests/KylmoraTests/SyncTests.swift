@@ -61,6 +61,34 @@ struct SyncArchiveTests {
     }
 }
 
+@Suite("Kit backup import")
+@MainActor
+struct BrowserBackupTests {
+    @Test("Backup restores custom search with Replace and adds it with Merge",
+          arguments: [SyncMergePolicy.MergeMode.replace, .merge])
+    func restoresCustomSearch(mode: SyncMergePolicy.MergeMode) async throws {
+        let session = TestSession.make().0
+        let suite = "kylmora.backup.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults)
+        settings.searchEngine = .google
+        let url = try #require(URL(string: "https://search.example/"))
+        let engine = SearchEngine(id: "test-custom", name: "Search", queryTemplate: "https://search.example/?q={query}", homeURL: url)
+        let archive = SyncArchive(session: session.snapshot(), customSearchEngines: [engine], defaultSearchEngineID: engine.id)
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backupURL = directory.appending(path: "backup.json")
+        try JSONEncoder().encode(archive).write(to: backupURL)
+
+        try await BrowserBackup(session: session, settings: settings).importBackup(from: backupURL, mode: mode)
+
+        #expect(settings.customSearchEngines == [engine])
+        let expectedDefault = mode == .replace ? engine : .google
+        #expect(settings.searchEngine == expectedDefault)
+    }
+}
+
 @Suite("Sync Merging Policy")
 struct SyncMergePolicyTests {
     @Test("Merging adds missing spaces and unifies pinned sites and folders")
@@ -150,255 +178,5 @@ struct SyncMergePolicyTests {
 
         let research = merged.session.spaces.first { $0.name == "Research" }!
         #expect(research.tabs.isEmpty)
-    }
-}
-
-@Suite("Arc Sidebar Importer")
-struct ArcSidebarImporterTests {
-    @Test("Parses Arc StorableSidebar JSON format into spaces, folders, and tabs")
-    func parseArcJson() throws {
-        let arcJson = """
-        {
-            "version": 1,
-            "sidebar": {
-                "containers": [
-                    {
-                        "spaces": [
-                            {
-                                "id": "space-uuid-1",
-                                "title": "Development",
-                                "customInfo": {
-                                    "windowTheme": {
-                                        "singleColor": { "r": 0.1, "g": 0.5, "b": 0.9 }
-                                    }
-                                }
-                            }
-                        ],
-                        "items": [
-                            {
-                                "id": "folder-1",
-                                "parentID": "space-uuid-1",
-                                "title": "Tools",
-                                "data": { "itemContainer": {} }
-                            },
-                            {
-                                "id": "tab-1",
-                                "parentID": "folder-1",
-                                "title": "GitHub",
-                                "data": {
-                                    "tab": { "savedURL": "https://github.com", "savedTitle": "GitHub" }
-                                }
-                            },
-                            {
-                                "id": "pin-1",
-                                "parentID": "space-uuid-1",
-                                "title": "Kylmora",
-                                "pinned": true,
-                                "data": {
-                                    "tab": { "savedURL": "https://kylmora.org", "savedTitle": "Kylmora" }
-                                }
-                            }
-                        ]
-                    }
-                ]
-            }
-        }
-        """
-
-        let data = arcJson.data(using: .utf8)!
-        let snapshot = try ArcSidebarImporter.importSidebar(from: data)
-
-        #expect(snapshot.spaces.count == 1)
-        let space = snapshot.spaces[0]
-        #expect(space.name == "Development")
-        #expect(space.groups?.count == 1)
-        #expect(space.groups?.first?.name == "Tools")
-        #expect(space.pinnedSites?.count == 1)
-        #expect(space.pinnedSites?.first?.url == URL(string: "https://kylmora.org")!)
-        #expect(space.tabs.count == 1)
-        #expect(space.tabs.first?.url == URL(string: "https://github.com")!)
-    }
-}
-
-@Suite("File-Based Ubiquity Sync Provider")
-struct FileUbiquitySyncProviderTests {
-    @Test("Saves local device archive and fetches remote peer archives")
-    func saveAndFetch() async throws {
-        let dir = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let provider = FileUbiquitySyncProvider(syncDirectory: dir)
-
-        let device1ID = UUID()
-        let archive1 = SyncArchive(
-            deviceID: device1ID,
-            deviceName: "Device 1",
-            session: SessionSnapshot(spaces: [SessionSnapshot.Space(name: "Space 1", tabs: [])], activeSpaceIndex: 0)
-        )
-
-        let device2ID = UUID()
-        let archive2 = SyncArchive(
-            deviceID: device2ID,
-            deviceName: "Device 2",
-            session: SessionSnapshot(spaces: [SessionSnapshot.Space(name: "Space 2", tabs: [])], activeSpaceIndex: 0)
-        )
-
-        try await provider.saveLocalArchive(archive1)
-        try await provider.saveLocalArchive(archive2)
-
-        let manifest = await provider.loadManifest()
-        #expect(manifest.devices.count == 2)
-        #expect(manifest.devices[device1ID.uuidString]?.name == "Device 1")
-        #expect(manifest.devices[device2ID.uuidString]?.name == "Device 2")
-
-        let remoteForDevice1 = await provider.fetchRemoteArchives(excludingDeviceID: device1ID)
-        #expect(remoteForDevice1.count == 1)
-        #expect(remoteForDevice1.first?.deviceID == device2ID)
-        #expect(remoteForDevice1.first?.deviceName == "Device 2")
-
-        let remoteForDevice2 = await provider.fetchRemoteArchives(excludingDeviceID: device2ID)
-        #expect(remoteForDevice2.count == 1)
-        #expect(remoteForDevice2.first?.deviceID == device1ID)
-    }
-}
-
-@Suite("Sync Settings and Defaults")
-struct SyncSettingsTests {
-    @Test("Settings has sync keys registered with expected defaults")
-    @MainActor
-    func defaults() {
-        let suiteName = "test.kylmora.sync.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settings = Settings(defaults: defaults)
-        #expect(settings.syncEnabled == false)
-        #expect(settings.syncOpenTabs == true)
-        #expect(settings.syncBookmarks == true)
-        #expect(settings.syncSiteSettings == true)
-        #expect(settings.syncCustomDirectory == "")
-        #expect(settings.syncLastTimestamp == 0.0)
-
-        settings.syncEnabled = true
-        settings.syncOpenTabs = false
-        settings.syncCustomDirectory = "/tmp/sync"
-        settings.syncLastTimestamp = 12345.67
-
-        let again = Settings(defaults: defaults)
-        #expect(again.syncEnabled == true)
-        #expect(again.syncOpenTabs == false)
-        #expect(again.syncCustomDirectory == "/tmp/sync")
-        #expect(again.syncLastTimestamp == 12345.67)
-        #expect(again.syncService == .iCloud)
-
-        settings.syncService = .googleDrive
-        settings.syncPassphrase = "my-secret-passphrase"
-        settings.syncWebDAVURL = "https://cloud.example.com/remote.php/dav/files/user/Kylmora"
-
-        let third = Settings(defaults: defaults)
-        #expect(third.syncService == .googleDrive)
-        #expect(third.syncPassphrase == "my-secret-passphrase")
-        #expect(third.syncWebDAVURL == "https://cloud.example.com/remote.php/dav/files/user/Kylmora")
-    }
-}
-
-@Suite("End-to-End Sync Encryption (AES-256-GCM)")
-struct SyncCryptoTests {
-    @Test("Encrypts and decrypts payload seamlessly with passphrase")
-    func encryptDecryptRoundTrip() throws {
-        let originalText = "Kylmora cross-device sync payload with open tabs & bookmarks"
-        let rawData = originalText.data(using: .utf8)!
-        let passphrase = "correct-horse-battery-staple"
-
-        let encrypted = try SyncCrypto.encrypt(rawData, passphrase: passphrase)
-        #expect(SyncCrypto.isEncrypted(encrypted) == true)
-        #expect(encrypted != rawData)
-
-        let decrypted = try SyncCrypto.decrypt(encrypted, passphrase: passphrase)
-        #expect(decrypted == rawData)
-        #expect(String(data: decrypted, encoding: .utf8) == originalText)
-    }
-
-    @Test("Throws error when decrypting with wrong passphrase")
-    func wrongPassphraseThrows() throws {
-        let rawData = "Confidential data".data(using: .utf8)!
-        let encrypted = try SyncCrypto.encrypt(rawData, passphrase: "password-1")
-
-        #expect(throws: SyncCrypto.CryptoError.self) {
-            _ = try SyncCrypto.decrypt(encrypted, passphrase: "wrong-password")
-        }
-    }
-
-    @Test("Throws error when decrypting encrypted data without passphrase")
-    func missingPassphraseThrows() throws {
-        let rawData = "Confidential data".data(using: .utf8)!
-        let encrypted = try SyncCrypto.encrypt(rawData, passphrase: "password-1")
-
-        #expect(throws: SyncCrypto.CryptoError.self) {
-            _ = try SyncCrypto.decrypt(encrypted, passphrase: nil)
-        }
-    }
-
-    @Test("Passes through unencrypted plaintext payloads transparently")
-    func plainDataPassthrough() throws {
-        let rawData = "{\"version\": 1, \"devices\": {}}".data(using: .utf8)!
-        #expect(SyncCrypto.isEncrypted(rawData) == false)
-
-        let result = try SyncCrypto.decrypt(rawData, passphrase: nil)
-        #expect(result == rawData)
-    }
-}
-
-@Suite("Encrypted File Ubiquity Sync Provider")
-struct EncryptedSyncProviderTests {
-    @Test("Saves encrypted archive and reads it back successfully with passphrase")
-    func encryptedLocalSync() async throws {
-        let dir = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let provider = FileUbiquitySyncProvider(syncDirectory: dir)
-        let deviceID = UUID()
-        let archive = SyncArchive(
-            deviceID: deviceID,
-            deviceName: "Secure Mac",
-            session: SessionSnapshot(spaces: [SessionSnapshot.Space(name: "Private Space", tabs: [])], activeSpaceIndex: 0)
-        )
-
-        let passphrase = "e2ee-secret-key"
-        try await provider.saveLocalArchive(archive, passphrase: passphrase)
-
-        // Verify file is actually encrypted on disk
-        let fileURL = dir.appending(path: "devices/device-\(deviceID.uuidString).json")
-        let fileData = try Data(contentsOf: fileURL)
-        #expect(SyncCrypto.isEncrypted(fileData) == true)
-
-        // Fetch using correct passphrase
-        let remotes = await provider.fetchRemoteArchives(excludingDeviceID: UUID(), passphrase: passphrase)
-        #expect(remotes.count == 1)
-        #expect(remotes.first?.deviceName == "Secure Mac")
-        #expect(remotes.first?.session.spaces.first?.name == "Private Space")
-
-        // Fetch with wrong passphrase yields empty (skips corrupted/unreadable)
-        let remotesWrong = await provider.fetchRemoteArchives(excludingDeviceID: UUID(), passphrase: "wrong")
-        #expect(remotesWrong.isEmpty)
-    }
-}
-
-@Suite("Cloud Storage Path Resolution")
-struct CloudStorageDetectorTests {
-    @Test("Resolves custom paths and provides proper labels")
-    func customPathResolution() {
-        let (url, isAuto, label) = CloudStorageDetector.resolveFolder(for: .googleDrive, customPath: "/tmp/custom-gdrive")
-        #expect(url?.path == "/tmp/custom-gdrive")
-        #expect(isAuto == false)
-        #expect(label == "/tmp/custom-gdrive")
-    }
-
-    @Test("Resolves default iCloud drive folder")
-    func defaultICloudResolution() {
-        let (url, isAuto, label) = CloudStorageDetector.resolveFolder(for: .iCloud, customPath: nil)
-        #expect(url != nil)
-        #expect(isAuto == true)
-        #expect(label.contains("iCloud"))
     }
 }

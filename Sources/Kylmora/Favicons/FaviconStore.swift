@@ -115,6 +115,7 @@ actor FaviconStore {
     }
 
     private func download(_ url: URL) async -> Data? {
+        guard !(await WebsiteBlocks.shared.contains(url)) else { return nil }
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData

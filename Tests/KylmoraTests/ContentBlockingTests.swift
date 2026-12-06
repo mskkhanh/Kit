@@ -214,6 +214,223 @@ struct WebKitCompilationTests {
     }
 }
 
+@Suite("Built-in site ad filtering")
+@MainActor
+struct SponsoredFeedAdFilteringTests {
+    private func withContentRules(_ check: (WKWebView) async throws -> Void) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try #require(WKContentRuleListStore(url: directory))
+        let data = try JSONSerialization.data(withJSONObject: ContentBlocker.siteAdRules.map(\.json))
+        let list = try await store.compileContentRuleList(forIdentifier: "feed-fixture", encodedContentRuleList: String(decoding: data, as: UTF8.self))
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(try #require(list))
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        try await check(webView)
+    }
+
+    private func load(_ html: String, on host: String, in webView: WKWebView) async throws {
+        let url = try #require(URL(string: "https://\(host)/home"))
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: html)
+        let ready = "location.hostname === '\(host)' && document.readyState === 'complete'"
+        for _ in 0..<100 {
+            if (try? await webView.evaluateJavaScript(ready) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(try await webView.evaluateJavaScript(ready) as? Bool == true)
+    }
+
+    @Test("Movy's floating verification ad collapses without hiding forms or the video")
+    func hidesMovyVerificationAd() async throws {
+        let message = "<h2>Enter the code from the email</h2><p>Your verification code: ••••</p><p>Confirm you are not a robot</p>"
+        let html = """
+            <!doctype html>
+            <div id="ad"><iframe id="ad-frame" sandbox="allow-scripts allow-popups allow-modals" srcdoc="\(message)"></iframe></div>
+            <div id="form"><iframe sandbox="allow-popups" srcdoc="\(message)<form><input></form>"></iframe></div>
+            <iframe id="other" sandbox="allow-popups" srcdoc="<p>Video help</p>"></iframe>
+            <video id="player" controls></video>
+            """
+        try await withContentRules { webView in
+            for (host, blocked) in [("www.movy.sx", true), ("movy.sx", true), ("movy.sx.example", false)] {
+                try await load(html, on: host, in: webView)
+                let cells = try await webView.evaluateJavaScript("""
+                    ['ad', 'ad-frame', 'form', 'other', 'player']
+                      .map(id => getComputedStyle(document.getElementById(id)).display !== 'none')
+                    """) as? [Bool]
+                #expect(cells == [!blocked, !blocked, true, true, true])
+            }
+        }
+    }
+
+    @Test("16k.club collapses the ad slots without hiding the navigation, article, or comments")
+    func collapsesSixteenKAdSlots() async throws {
+        let html = """
+            <!doctype html>
+            <article id="post"><figure>Article image</figure></article>
+            <nav id="navigation">Prev · Rand · Next</nav>
+            <div id="custad">Affiliate banner</div>
+            <div id="banner" style="overflow: scroll"><ins id="1038233" data-width="468" data-height="72"></ins></div>
+            <div id="billboard" style="overflow: scroll"><ins id="1038337" data-width="908" data-height="270"></ins></div>
+            <iframe id="unrelated" srcdoc="Article notes"></iframe>
+            <div id="Comments"><form><textarea></textarea></form></div>
+            """
+        try await withContentRules { webView in
+            for (host, blocked) in [("16k.club", true), ("www.16k.club", true), ("16k.club.example", false)] {
+                try await load(html, on: host, in: webView)
+                let visible = try await webView.evaluateJavaScript("""
+                    ['custad', 'banner', 'billboard', 'post', 'navigation', 'unrelated', 'Comments']
+                        .map(id => document.getElementById(id).getClientRects().length > 0)
+                    """) as? [Bool]
+                #expect(visible == [!blocked, !blocked, !blocked, true, true, true, true])
+            }
+        }
+    }
+
+    @Test("Gallery ad banners collapse while the image count, thumbnails, and comments stay visible")
+    func collapsesGalleryAdSlots() async throws {
+        let loader = #"<script type="application/json" src="https://adserver.juicyads.com/js/jads.js"></script>"#
+        let html = """
+            <!doctype html>
+            <div id="details">Gallery details</div>
+            <div id="asm" style="height:90px">\(loader)<ins data-width="728" data-height="90">Banner</ins></div>
+            <div id="count">Image count</div>
+            <div id="gdt"><img id="thumb" alt="Thumbnail"></div>
+            <nav id="pages">Page 1 · Page 2</nav>
+            \(loader)<ins id="footer-ad" data-width="728" data-height="90">Banner</ins>
+            <div id="cdiv">Comments</div>
+            <div id="mixed">Page notes<span>Visible content</span>\(loader)<ins data-width="728" data-height="90">Banner</ins></div>
+            <ins id="other" data-width="728" data-height="90">Editorial addition</ins>
+            """
+        try await withContentRules { webView in
+            for (host, blocked) in [("e-hentai.org", true), ("www.e-hentai.org", true), ("e-hentai.org.example", false)] {
+                try await load(html, on: host, in: webView)
+                let visible = try await webView.evaluateJavaScript("""
+                    ['asm', 'footer-ad', 'details', 'count', 'thumb', 'pages', 'cdiv', 'mixed', 'other']
+                        .map(id => document.getElementById(id).getClientRects().length > 0)
+                    """) as? [Bool]
+                #expect(visible == [!blocked, !blocked, true, true, true, true, true, true, true])
+            }
+        }
+    }
+
+    @Test("GenK ad slots collapse around the article and preserve its media and related links")
+    func collapsesGenKAdSlots() async throws {
+        let html = """
+            <!doctype html>
+            <div id="admWrapsite">
+            <header><div class="khw-ads-wrapper" id="mastheadAd"></div></header>
+            <article id="ContentDetail">
+              <p id="text">Article paragraph</p>
+              <div id="admzone480457" style="height: 280px"></div>
+              <figure id="media"><img alt="Editorial image"></figure>
+              <div id="sponsor" class="ads_detail"><zone id="native-card">Tài trợ</zone></div>
+            </article>
+            <aside id="RightDetail1"><div id="divRight"><zone id="banner" style="display:block">Banner</zone></div></aside>
+            <div id="adhtm2" style="min-height: 250px"><zone id="footer-banner">Banner</zone></div>
+            <section id="related">Tin cùng chuyên mục</section>
+            </div>
+            """
+        try await withContentRules { webView in
+            for (host, blocked) in [("genk.vn", true), ("www.genk.vn", true), ("genk.vn.example", false)] {
+                try await load(html, on: host, in: webView)
+                let visible = try await webView.evaluateJavaScript("""
+                    ['mastheadAd', 'admzone480457', 'sponsor', 'banner', 'adhtm2', 'text', 'media', 'related']
+                        .map(id => document.getElementById(id).getClientRects().length > 0)
+                    """) as? [Bool]
+                #expect(visible == [!blocked, !blocked, !blocked, !blocked, !blocked, true, true, true])
+                let inserted = try await webView.evaluateJavaScript("""
+                    const slot = document.createElement('div');
+                    slot.id = 'admzoneLate';
+                    slot.style.height = '250px';
+                    document.getElementById('ContentDetail').append(slot);
+                    slot.getBoundingClientRect().height;
+                    """) as? Int
+                #expect(inserted == (blocked ? 0 : 250))
+            }
+        }
+    }
+
+    @Test("WebKit hides promoted rows in X and keeps ordinary posts and videos")
+    func hidesOnlyPromotedRows() async throws {
+        let html = """
+            <!doctype html>
+            <div id="promoted" data-testid="cellInnerDiv">
+              <div data-testid="placementTracking"><article data-testid="tweet">Ad from starlink.com</article></div>
+            </div>
+            <div id="post" data-testid="cellInnerDiv">
+              <article data-testid="tweet">A discussion about the words Ad from starlink.com</article>
+            </div>
+            <div id="video" data-testid="cellInnerDiv">
+              <article data-testid="tweet"><div data-testid="placementTracking"><video></video></div></article>
+            </div>
+            <div id="quote" data-testid="cellInnerDiv">
+              <article data-testid="tweet">
+                <div data-testid="placementTracking"><article data-testid="tweet">Quoted content</article></div>
+              </article>
+            </div>
+            """
+        try await withContentRules { webView in
+            for (host, hidden) in [("x.com", true), ("twitter.com", true), ("x.com.example", false)] {
+                try await load(html, on: host, in: webView)
+                let display = try await webView.evaluateJavaScript("""
+                    ['promoted', 'post', 'video', 'quote'].map(id => getComputedStyle(document.getElementById(id)).display)
+                    """) as? [String]
+                #expect(display == [hidden ? "none" : "block", "block", "block", "block"])
+                let inserted = try await webView.evaluateJavaScript("""
+                    const later = document.getElementById('promoted').cloneNode(true);
+                    later.id = 'later';
+                    document.body.append(later);
+                    getComputedStyle(later).display;
+                    """) as? String
+                #expect(inserted == (hidden ? "none" : "block"))
+            }
+        }
+    }
+
+    @Test("Facebook sponsorship labels and disclosure links hide only sponsored feed posts")
+    func hidesFacebookSponsoredPosts() async throws {
+        let html = """
+            <!doctype html>
+            <div id="feed" role="feed">
+              <div id="sponsored" data-pagelet="FeedUnit_1"><div role="article">
+                  <header><h3>ElevenLabs</h3><a aria-label="Được tài trợ" href="#">Được tài trợ</a></header>
+                  <div data-ad-comet-preview="message">Black Friday</div>
+              </div></div>
+              <div id="disclosed" role="article"><header><a href="/ads/about/?ad_id=1">Info</a></header></div>
+              <div id="regular" data-pagelet="FeedUnit_2"><div role="article">
+                  <header>ElevenLabs</header>
+                  <div data-ad-preview="message">
+                    Read about posts marked <a href="/ads/about/?ad_id=2" aria-label="Sponsored">Sponsored</a>.
+                    <video></video>
+                  </div>
+              </div></div>
+              <article id="shared"><article><a aria-label="Sponsored" href="#">Shared link</a></article></article>
+            </div>
+            <article id="outside"><a href="/ads/about/?ad_id=3">About ads</a></article>
+            """
+        try await withContentRules { webView in
+            for (host, hidden) in [("www.facebook.com", true), ("facebook.com.example", false)] {
+                try await load(html, on: host, in: webView)
+                let boxes = try await webView.evaluateJavaScript("""
+                    ['sponsored', 'disclosed', 'regular', 'shared', 'outside']
+                      .map(id => document.getElementById(id).getClientRects().length > 0)
+                    """) as? [Bool]
+                #expect(boxes == [!hidden, !hidden, true, true, true])
+                let inserted = try await webView.evaluateJavaScript("""
+                    const later = document.createElement('div');
+                    later.setAttribute('role', 'article');
+                    later.innerHTML = '<header><span aria-label="Sponsored">Sponsored</span></header>';
+                    document.getElementById('feed').append(later);
+                    getComputedStyle(later).display;
+                    """) as? String
+                #expect(inserted == (hidden ? "none" : "block"))
+            }
+        }
+    }
+}
+
 @Suite("General settings")
 @MainActor
 struct GeneralSettingsTests {
@@ -319,13 +536,10 @@ struct JSONFormattingTests {
     func advancedSwitchesPersist() {
         let defaults = UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!
         let settings = Settings(defaults: defaults)
-        #expect(settings.formatsJSON && settings.allowsChromeExtensions && settings.allowsFirefoxExtensions)
+        #expect(settings.formatsJSON)
         settings.formatsJSON = false
-        settings.allowsFirefoxExtensions = false
         let again = Settings(defaults: defaults)
         #expect(again.formatsJSON == false)
-        #expect(again.allowsChromeExtensions)
-        #expect(again.allowsFirefoxExtensions == false)
     }
 }
 

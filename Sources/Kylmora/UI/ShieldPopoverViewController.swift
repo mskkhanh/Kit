@@ -13,6 +13,7 @@ final class ShieldPopoverViewController: NSViewController {
     private weak var webView: WKWebView?
     private let onReload: () -> Void
     private let onBlockElement: () -> Void
+    private let onShowHiddenElements: () -> Void
     private let onOpenSettings: () -> Void
 
     private var host: String {
@@ -31,12 +32,14 @@ final class ShieldPopoverViewController: NSViewController {
         webView: WKWebView?,
         onReload: @escaping () -> Void,
         onBlockElement: @escaping () -> Void,
+        onShowHiddenElements: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
         self.url = url
         self.webView = webView
         self.onReload = onReload
         self.onBlockElement = onBlockElement
+        self.onShowHiddenElements = onShowHiddenElements
         self.onOpenSettings = onOpenSettings
         super.init(nibName: nil, bundle: nil)
     }
@@ -141,6 +144,16 @@ final class ShieldPopoverViewController: NSViewController {
         blockElementButton.image = NSImage(systemSymbolName: "target", accessibilityDescription: "Block Element")
         blockElementButton.imagePosition = .imageLeading
 
+        let hiddenElementsButton = NSButton(
+            title: "Hidden Elements\u{2026}",
+            target: self,
+            action: #selector(hiddenElementsTapped)
+        )
+        hiddenElementsButton.bezelStyle = .rounded
+        hiddenElementsButton.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)
+        hiddenElementsButton.imagePosition = .imageLeading
+        hiddenElementsButton.isEnabled = url?.scheme == "https" || url?.scheme == "http"
+
         let settingsButton = NSButton(
             title: "Filter Lists & My Rules\u{2026}",
             target: self,
@@ -150,7 +163,7 @@ final class ShieldPopoverViewController: NSViewController {
         settingsButton.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Rules")
         settingsButton.imagePosition = .imageLeading
 
-        let actionsStack = NSStackView(views: [blockElementButton, settingsButton])
+        let actionsStack = NSStackView(views: [blockElementButton, hiddenElementsButton, settingsButton])
         actionsStack.orientation = .vertical
         actionsStack.alignment = .leading
         actionsStack.spacing = 6
@@ -190,6 +203,7 @@ final class ShieldPopoverViewController: NSViewController {
             statsBox.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             actionsStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             blockElementButton.widthAnchor.constraint(equalTo: actionsStack.widthAnchor),
+            hiddenElementsButton.widthAnchor.constraint(equalTo: actionsStack.widthAnchor),
             settingsButton.widthAnchor.constraint(equalTo: actionsStack.widthAnchor),
 
             statsStack.topAnchor.constraint(equalTo: statsBox.topAnchor, constant: 8),
@@ -233,6 +247,10 @@ final class ShieldPopoverViewController: NSViewController {
     @objc private func blockElementTapped() {
         dismiss(nil)
         onBlockElement()
+    }
+
+    @objc private func hiddenElementsTapped() {
+        onShowHiddenElements()
     }
 
     @objc private func settingsTapped() {

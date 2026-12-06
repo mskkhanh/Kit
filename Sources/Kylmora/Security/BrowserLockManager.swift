@@ -13,9 +13,15 @@ public final class BrowserLockManager: NSObject {
     private var idleTimer: Timer?
     private var localEventMonitor: Any?
     private var overlays: [NSWindow: LockOverlayView] = [:]
-    private let settings = Settings.shared
+    private let settings: Settings
+    private var isAuthenticating = false
 
-    public override init() {
+    public override convenience init() {
+        self.init(settings: .shared)
+    }
+
+    init(settings: Settings) {
+        self.settings = settings
         super.init()
     }
 
@@ -40,12 +46,6 @@ public final class BrowserLockManager: NSObject {
 
         for window in NSApp?.windows ?? [] where shouldWindowBeLocked(window) {
             presentOverlay(on: window, animated: animated)
-        }
-
-        if settings.browserLockMethod == .touchIDOrPasscode {
-            Task {
-                await authenticateWithBiometrics()
-            }
         }
     }
 
@@ -129,6 +129,9 @@ public final class BrowserLockManager: NSObject {
     /// Evaluates Touch ID or local machine password via LocalAuthentication.
     @discardableResult
     public func authenticateWithBiometrics() async -> Bool {
+        guard isLocked, settings.browserLockMethod == .touchIDOrPasscode, !isAuthenticating else { return false }
+        isAuthenticating = true
+        defer { isAuthenticating = false }
         let context = LAContext()
         context.localizedFallbackTitle = "Enter Password"
         var error: NSError?

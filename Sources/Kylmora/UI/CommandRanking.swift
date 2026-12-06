@@ -95,6 +95,7 @@ struct CommandResult: Equatable, Sendable, Identifiable {
         case command
         case history
         case bookmark
+        case blockedWebsite
         case search
     }
 
@@ -108,8 +109,9 @@ struct CommandResult: Equatable, Sendable, Identifiable {
     let action: CommandAction
     /// Exposed because the ordering is the interesting part of this type and a
     /// test that could not see the score could only assert on the order.
-    let score: Int
+    var score: Int
     var shortcut: String? = nil
+    var completionAddress: String? = nil
 }
 
 /// Turns a query plus open tabs, spaces, commands, history and bookmarks
@@ -166,20 +168,27 @@ enum CommandRanker {
         bookmarks: [BookmarkCandidate] = [],
         search: SearchCandidate? = nil,
         sources: CommandSources = CommandSources(),
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        blockedWebsiteHosts: Set<String> = []
     ) -> [CommandResult] {
         let normalisedQuery = matchKey(query)
         guard !normalisedQuery.isEmpty, limit > 0 else { return [] }
 
         var results: [CommandResult] = []
         var claimed: Set<String> = []
+        var tabURLs: [UUID: URL] = [:]
+
+        func siteSymbol(for url: URL, otherwise symbol: String) -> String {
+            WebsiteBlocks.isBlocked(url, by: blockedWebsiteHosts) ? "lock.fill" : symbol
+        }
 
         // 1. Open tabs
         for tab in tabs where !tab.isActive && sources.openTabs {
             guard let score = score(query: normalisedQuery, title: tab.title, address: tab.address) else {
                 continue
             }
-            claimed.insert(destinationKey(tab.url))
+            claimed.insert(AddressFormatter.suggestionKey(tab.url))
+            tabURLs[tab.id] = tab.url
             let subtitle: String
             if let space = tab.spaceName, !space.isEmpty {
                 subtitle = "\(space) • \(tab.address)"
@@ -191,7 +200,7 @@ enum CommandRanker {
                 kind: .openTab,
                 title: tab.title,
                 subtitle: subtitle,
-                symbolName: "macwindow",
+                symbolName: siteSymbol(for: tab.url, otherwise: "macwindow"),
                 action: .switchToTab(tab.id),
                 score: score + openTabBonus,
                 shortcut: "Jump"
@@ -242,7 +251,7 @@ enum CommandRanker {
         for entry in history where sources.history {
             // A history row for a page that is already open is the same
             // destination said twice; the tab is the better half of the pair.
-            let key = destinationKey(entry.url)
+            let key = AddressFormatter.suggestionKey(entry.url)
             guard !claimed.contains(key) else { continue }
             guard let score = score(query: normalisedQuery, title: entry.title, address: entry.key) else {
                 continue
@@ -253,7 +262,7 @@ enum CommandRanker {
                 kind: .history,
                 title: entry.title.isEmpty ? entry.key : entry.title,
                 subtitle: entry.key,
-                symbolName: "clock",
+                symbolName: siteSymbol(for: entry.url, otherwise: "clock"),
                 action: .openURL(entry.url),
                 score: score + min(max(entry.visitCount, 0), maximumFrequencyBonus)
             ))
@@ -261,7 +270,7 @@ enum CommandRanker {
 
         // 5. Bookmarks
         for bookmark in bookmarks where sources.bookmarks {
-            let key = destinationKey(bookmark.url)
+            let key = AddressFormatter.suggestionKey(bookmark.url)
             guard !claimed.contains(key) else { continue }
             guard let score = score(query: normalisedQuery, title: bookmark.title, address: bookmark.key) else {
                 continue
@@ -272,8 +281,23 @@ enum CommandRanker {
                 kind: .bookmark,
                 title: bookmark.title.isEmpty ? bookmark.key : bookmark.title,
                 subtitle: bookmark.key,
-                symbolName: "bookmark",
+                symbolName: siteSymbol(for: bookmark.url, otherwise: "bookmark"),
                 action: .openURL(bookmark.url),
+                score: score
+            ))
+        }
+
+        for host in blockedWebsiteHosts {
+            guard let url = URL(string: "https://\(host)/"),
+                  !claimed.contains(AddressFormatter.suggestionKey(url)),
+                  let score = score(query: normalisedQuery, title: host, address: host) else { continue }
+            results.append(CommandResult(
+                id: "blockedWebsite:\(host)",
+                kind: .blockedWebsite,
+                title: host,
+                subtitle: host,
+                symbolName: "lock.fill",
+                action: .openURL(url),
                 score: score
             ))
         }
@@ -283,20 +307,25 @@ enum CommandRanker {
         // tabs are candidates too, so a tab already on the site stays the
         // answer -- switching still beats reloading.
         if sources.topHits {
-            let prefixed = results.enumerated().filter { matchKey($0.element.subtitle).hasPrefix(normalisedQuery) }
+            let prefixed = results.enumerated().compactMap { index, row -> (index: Int, row: CommandResult, address: String, url: URL)? in
+                let destination: URL? = switch row.action {
+                case .openURL(let url): url
+                case .switchToTab(let id): tabURLs[id]
+                default: nil
+                }
+                guard let destination else { return nil }
+                let address = matchKey(AddressFormatter.display(destination))
+                guard address.hasPrefix(normalisedQuery) else { return nil }
+                return (index, row, address, destination)
+            }
             // Ties broken the same way the final order is, so the choice
             // never depends on the order candidates were gathered in.
             if let top = prefixed.min(by: {
-                if $0.element.subtitle.count != $1.element.subtitle.count { return $0.element.subtitle.count < $1.element.subtitle.count }
-                if $0.element.subtitle != $1.element.subtitle { return $0.element.subtitle < $1.element.subtitle }
-                return $0.element.id < $1.element.id
+                if $0.address.count != $1.address.count { return $0.address.count < $1.address.count }
+                return isOrderedBefore($0.row, $1.row)
             }) {
-                let row = top.element
-                results[top.offset] = CommandResult(
-                    id: row.id, kind: row.kind, title: row.title, subtitle: row.subtitle,
-                    symbolName: row.symbolName, action: row.action, score: row.score + topHitBonus,
-                    shortcut: row.shortcut
-                )
+                results[top.index].score += topHitBonus
+                results[top.index].completionAddress = AddressFormatter.completion(for: top.url, matching: query)
             }
         }
 
@@ -311,7 +340,7 @@ enum CommandRanker {
                 kind: .search,
                 title: "Search \(search.engineName) for \u{201c}\(trimmed)\u{201d}",
                 subtitle: search.url.host() ?? search.engineName,
-                symbolName: "magnifyingglass",
+                symbolName: siteSymbol(for: search.url, otherwise: "magnifyingglass"),
                 action: .openURL(search.url),
                 score: -1
             ))
@@ -340,7 +369,8 @@ enum CommandRanker {
         case .command: return 2
         case .bookmark: return 3
         case .history: return 4
-        case .search: return 5
+        case .blockedWebsite: return 5
+        case .search: return 6
         }
     }
 
@@ -406,22 +436,7 @@ enum CommandRanker {
     /// matching: the scheme and `www.`. Without this, pasting a full URL back
     /// into the bar would fail to match the history row it came from.
     static func matchKey(_ text: String) -> String {
-        var key = normalise(text)
-        if let separator = key.range(of: "://") {
-            key = String(key[separator.upperBound...])
-        }
-        if key.hasPrefix("www.") {
-            key = String(key.dropFirst(4))
-        }
-        return key
-    }
-
-    /// Two URLs are the same destination when they differ only by scheme,
-    /// `www.` or a trailing slash -- which is exactly how the same page tends
-    /// to arrive from a tab and from history.
-    private static func destinationKey(_ url: URL) -> String {
-        let key = matchKey(url.absoluteString)
-        return key.hasSuffix("/") ? String(key.dropLast()) : key
+        AddressFormatter.matchingAddress(normalise(text))
     }
 
     /// Whether the query begins a word. Words are split on the punctuation that

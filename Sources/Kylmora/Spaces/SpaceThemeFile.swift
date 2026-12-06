@@ -57,43 +57,6 @@ struct SpaceThemeFile: Codable, Equatable {
     }
 }
 
-/// How tall the sidebar's rows are.
-enum SidebarDensity: String, CaseIterable, Codable, Sendable {
-    case compact, regular, roomy
-
-    var title: String {
-        switch self {
-        case .compact: return "Compact"
-        case .regular: return "Regular"
-        case .roomy: return "Roomy"
-        }
-    }
-
-    /// The full row, and the pill drawn inside it.
-    var rowHeight: CGFloat {
-        switch self {
-        case .compact: return 28
-        // Two points taller than it was, which is a point at the top and a
-        // point at the bottom of the pill drawn inside it -- the two device
-        // pixels each way that the selected row was asked for. The row grows
-        // with the pill rather than the pill eating into the row, so the
-        // clear material between one pill and the next is untouched.
-        case .regular: return 34
-        case .roomy: return 38
-        }
-    }
-
-    /// Three points of clear material above and below every pill, not two.
-    ///
-    /// A pill with a two-point margin nearly touches the pills above and below
-    /// it, so a list of them reads as one segmented bar rather than as separate
-    /// rows -- and the selected one, which now casts a shadow, had nowhere to
-    /// cast it. Six points off the row is the largest margin a 28-point row can
-    /// give and still leave a pill tall enough for a 16-point favicon.
-    var pillHeight: CGFloat { rowHeight - 6 }
-}
-
 extension Notification.Name {
-    static let sidebarDensityDidChange = Notification.Name("sidebarDensityDidChange")
-    static let tabStripDidChange = Notification.Name("tabStripDidChange")
+    static let zenModeDidChange = Notification.Name("com.kylmora.Kylmora.zenModeDidChange")
 }

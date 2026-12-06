@@ -156,23 +156,10 @@ struct AutoUpdateTests {
         #expect(definition?.category == .tools)
     }
 
-    @Test("AboutSettingsViewController includes update checkboxes and security messaging")
-    func aboutPaneSettings() {
-        let pane = AboutSettingsViewController()
-        _ = pane.view
-
-        #expect(pane.isAutoCheckEnabled == Settings.shared.automaticallyCheckForUpdates)
-        #expect(pane.isAutoDownloadEnabled == Settings.shared.automaticallyDownloadUpdates)
-    }
-
     @Test("A check the user asked for always does something")
     @MainActor
     func userInitiatedCheckIsNeverSwallowed() async {
-        // The menu item and the Settings button take different routes to the
-        // same check, and only one of them was guarded by the controller's
-        // state. So after any check that found an update, the menu item did
-        // nothing at all: no window, no alert, no request. Settings kept
-        // working, which is what made it look like the menu was broken.
+        // A previous successful check must not suppress a later manual check.
         let controller = UpdateController()
         // No modal: `runModal()` waits for a click that never comes in a test.
         controller.presentAlert = { _, _ in }

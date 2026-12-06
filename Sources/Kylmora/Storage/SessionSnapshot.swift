@@ -45,6 +45,8 @@ struct SessionSnapshot: Codable, Equatable {
         var autoReloadSeconds: Int?
         /// An emoji in place of the favicon. Absent when there is none.
         var emoji: String?
+        /// The existing WebKit store when this tab came from another collection.
+        var websiteDataIdentity: Kylmora.Space.Identity?
     }
 
     struct Space: Codable, Equatable {
@@ -190,6 +192,7 @@ struct SessionSnapshot: Codable, Equatable {
         var id: UUID
         var url: URL
         var title: String
+        var websiteDataIdentity: Kylmora.Space.Identity?
     }
 
     /// A profile, from sessions written while profiles were a separate thing
@@ -213,6 +216,7 @@ struct SessionSnapshot: Codable, Equatable {
     var activeSpaceIndex: Int
     /// Present only in sessions written while profiles existed.
     var profiles: [Profile]?
+    var retainedWebsiteDataIdentities: [Kylmora.Space.Identity]?
 }
 
 extension NSColor {

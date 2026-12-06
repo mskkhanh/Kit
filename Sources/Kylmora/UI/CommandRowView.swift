@@ -3,20 +3,34 @@ import AppKit
 /// One row of the command bar's result list: symbol, primary label, secondary
 /// label.
 ///
-/// Hovering a row *moves the keyboard selection* onto it rather than drawing a
-/// second highlight of its own. A launcher has exactly one "this is what Return
-/// does" indicator, and two highlights competing to be it is how a list ends up
-/// opening something the user was not pointing at.
+/// The blue selection shows what Return opens. The address prompt gives
+/// pointer hover a quieter highlight while keeping that selection in place.
 @MainActor
 final class CommandRowView: NSView {
     var onClick: (() -> Void)?
     /// Called when the pointer enters the row; the bar answers by selecting it.
     var onHover: (() -> Void)?
+    var onRemove: (() -> Void)? {
+        didSet {
+            shortcutAtEdge.isActive = false
+            shortcutBeforeRemove.isActive = false
+            (onRemove == nil ? shortcutAtEdge : shortcutBeforeRemove).isActive = true
+            updateRemoveButton()
+        }
+    }
 
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
+    private let removeButton = IconButton(symbolName: "xmark", label: "Remove from History", side: 28)
+    private lazy var shortcutAtEdge = shortcutLabel.trailingAnchor.constraint(
+        equalTo: trailingAnchor, constant: -CommandBarMetrics.rowInset
+    )
+    private lazy var shortcutBeforeRemove = shortcutLabel.trailingAnchor.constraint(
+        equalTo: removeButton.leadingAnchor, constant: -4
+    )
+    private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
     var isSelected = false {
@@ -64,6 +78,9 @@ final class CommandRowView: NSView {
         addSubview(iconView)
         addSubview(labels)
         addSubview(shortcutLabel)
+        removeButton.isHidden = true
+        removeButton.setClickHandler { [weak self] in self?.onRemove?() }
+        addSubview(removeButton)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: CommandBarMetrics.rowHeight),
@@ -79,15 +96,10 @@ final class CommandRowView: NSView {
                 constant: Style.Metrics.rowContentSpacing
             ),
             labels.centerYAnchor.constraint(equalTo: centerYAnchor),
-            shortcutLabel.trailingAnchor.constraint(
-                equalTo: trailingAnchor,
-                constant: -CommandBarMetrics.rowInset
-            ),
+            removeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            removeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            shortcutAtEdge,
             shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            shortcutLabel.leadingAnchor.constraint(
-                greaterThanOrEqualTo: labels.trailingAnchor,
-                constant: Style.Metrics.rowContentSpacing
-            ),
             labels.trailingAnchor.constraint(
                 lessThanOrEqualTo: shortcutLabel.leadingAnchor,
                 constant: -Style.Metrics.rowContentSpacing
@@ -106,14 +118,17 @@ final class CommandRowView: NSView {
         iconView.image = NSImage(systemSymbolName: result.symbolName, accessibilityDescription: nil)
         titleLabel.stringValue = result.title
         subtitleLabel.stringValue = result.subtitle
+        let accessibilityLabel = result.symbolName == "lock.fill"
+            ? "\(result.title), \(result.subtitle), website blocked"
+            : "\(result.title), \(result.subtitle)"
         if let shortcut = result.shortcut, !shortcut.isEmpty {
             shortcutLabel.stringValue = shortcut
             shortcutLabel.isHidden = false
-            setAccessibilityLabel("\(result.title), \(result.subtitle), shortcut \(shortcut)")
+            setAccessibilityLabel("\(accessibilityLabel), shortcut \(shortcut)")
         } else {
             shortcutLabel.stringValue = ""
             shortcutLabel.isHidden = true
-            setAccessibilityLabel("\(result.title), \(result.subtitle)")
+            setAccessibilityLabel(accessibilityLabel)
         }
     }
 
@@ -125,11 +140,13 @@ final class CommandRowView: NSView {
         subtitleLabel.textColor = isSelected ? .alternateSelectedControlTextColor : Style.Colors.secondaryText
         shortcutLabel.textColor = isSelected ? .alternateSelectedControlTextColor : Style.Colors.tertiaryText
         iconView.contentTintColor = isSelected ? .alternateSelectedControlTextColor : Style.Colors.secondaryText
+        removeButton.contentTintColor = iconView.contentTintColor
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isSelected else { return }
-        NSColor.selectedContentBackgroundColor.setFill()
+        guard isSelected || (isHovered && onHover == nil) else { return }
+        let fill = isSelected ? NSColor.selectedContentBackgroundColor : NSColor.white.withAlphaComponent(0.08)
+        fill.setFill()
         NSBezierPath(
             roundedRect: bounds,
             xRadius: CommandBarMetrics.rowCornerRadius,
@@ -143,7 +160,20 @@ final class CommandRowView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateRemoveButton()
         onHover?()
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateRemoveButton()
+        needsDisplay = true
+    }
+
+    private func updateRemoveButton() {
+        removeButton.isHidden = onRemove == nil || !isHovered
     }
 
     /// The squeeze the row gives under a click. See `SpringPress`.

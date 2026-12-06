@@ -13,13 +13,13 @@ enum MainMenu {
         history: NSMenuDelegate,
         tabs: NSMenuDelegate,
         pinnedSites: NSMenuDelegate,
-        spaces: NSMenuDelegate
+        spaces _: NSMenuDelegate? = nil
     ) -> NSMenu {
         let root = NSMenu()
         root.addItem(appMenuItem())
         root.addItem(fileMenuItem())
         root.addItem(editMenuItem())
-        root.addItem(viewMenuItem(tabs: tabs, pinnedSites: pinnedSites, spaces: spaces))
+        root.addItem(viewMenuItem(tabs: tabs, pinnedSites: pinnedSites))
         if Settings.shared.showDevelopMenu {
             root.addItem(developMenuItem())
         }
@@ -49,9 +49,12 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)
         menu.delegate = delegate
-        // A menu with no items is not shown at all, so seed one placeholder that
-        // the delegate replaces the instant the menu is opened.
-        menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        if let storedItems = delegate as? StoredItemsMenu {
+            // Install shortcuts before the first opening of the submenu.
+            storedItems.addCommands(to: menu)
+        } else {
+            menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        }
         item.submenu = menu
         return item
     }
@@ -97,7 +100,6 @@ enum MainMenu {
         submenu(appName, [
             item("About \(appName)", #selector(AppDelegate.showAbout(_:))),
             item("Check for Updates\u{2026}", #selector(AppDelegate.checkForUpdates(_:))),
-            item("Enterprise Policies\u{2026}", #selector(BrowserWindowController.showEnterprisePolicies(_:))),
             .separator(),
             item("Settings\u{2026}", #selector(AppDelegate.showSettings(_:)), ","),
             .separator(),
@@ -116,8 +118,6 @@ enum MainMenu {
     private static func fileMenuItem() -> NSMenuItem {
         submenu("File", [
             item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t"),
-            item("New Little Arc Window\u{2026}", #selector(BrowserWindowController.openLittleArcWindow(_:)), "n",
-                 modifiers: [.command, .option]),
             item("Pin / Unpin Tab", #selector(BrowserWindowController.togglePinActiveTab(_:)), "p",
                  modifiers: [.command, .shift]),
             item("Duplicate Tab", #selector(BrowserWindowController.duplicateActiveTab(_:)), "d",
@@ -125,7 +125,7 @@ enum MainMenu {
             item("Reopen Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t",
                  modifiers: [.command, .shift]),
             item("Close Tab", #selector(BrowserWindowController.closeTab(_:)), "w"),
-            item("Close All Tabs in Current Space", #selector(BrowserWindowController.closeAllTabsInCurrentSpace(_:)), "w",
+            item("Close All Tabs", #selector(BrowserWindowController.closeAllTabsInCurrentSpace(_:)), "w",
                  modifiers: [.command, .shift, .option]),
             item("Close Duplicate Tabs", #selector(BrowserWindowController.closeDuplicateTabs(_:))),
             submenu("Sort Tabs By", [
@@ -138,8 +138,6 @@ enum MainMenu {
             item("Print\u{2026}", #selector(BrowserWindowController.printPage(_:)), "p"),
             item("Export as PDF\u{2026}", #selector(BrowserWindowController.exportPageAsPDF(_:))),
             .separator(),
-            item("Install Site as Web App\u{2026}", #selector(BrowserWindowController.installCurrentSiteAsWebApp(_:))),
-            item("Open in Standalone Window", #selector(BrowserWindowController.openCurrentSiteAsStandaloneWebApp(_:))),
             .separator(),
             submenu("Capture Screenshot", [
                 item("Capture Visible Area", #selector(BrowserWindowController.captureVisibleArea(_:)), "3",
@@ -152,17 +150,10 @@ enum MainMenu {
                 item("Copy Full Page to Clipboard", #selector(BrowserWindowController.copyFullPageToClipboard(_:)), "4",
                      modifiers: [.command, .shift, .control]),
                 .separator(),
-                item("Capture and Annotate Visible Area\u{2026}", #selector(BrowserWindowController.annotateVisibleArea(_:)), "3",
-                     modifiers: [.command, .option, .control]),
-                item("Capture and Annotate Full Page\u{2026}", #selector(BrowserWindowController.annotateFullPage(_:)), "4",
-                     modifiers: [.command, .option, .control])
             ]),
             .separator(),
-            item("Sync Now", #selector(AppDelegate.syncNow(_:)), "s", modifiers: [.command, .option]),
-            item("Sync Settings\u{2026}", #selector(AppDelegate.showSyncSettings(_:))),
-            item("Export Sidebar & Data\u{2026}", #selector(AppDelegate.exportBackup(_:))),
-            item("Import Sidebar & Data\u{2026}", #selector(AppDelegate.importBackup(_:))),
-            item("Import From Arc Sidebar\u{2026}", #selector(AppDelegate.importArcSidebar(_:))),
+            item("Export Browser Data\u{2026}", #selector(AppDelegate.exportBackup(_:))),
+            item("Import Browser Data\u{2026}", #selector(AppDelegate.importBackup(_:))),
             item("Import From Browser\u{2026}", #selector(AppDelegate.importFromBrowser(_:))),
             .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w", modifiers: [.command, .shift])
@@ -208,37 +199,11 @@ enum MainMenu {
         ])
     }
 
-    /// Automatic, Light, Dark -- the standard three, in the same order.
-    private static func appearanceMenuItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Appearance")
-        for preference in AppearancePreference.allCases {
-            let entry = NSMenuItem(
-                title: preference.title,
-                action: #selector(AppDelegate.setAppearance(_:)),
-                keyEquivalent: ""
-            )
-            entry.tag = preference.menuTag
-            // Targeted explicitly rather than left to the responder chain.
-            // Every other item here is handled by the window controller, which
-            // is in the chain; the application delegate is not reached the same
-            // way, and an item that silently does nothing is the worst failure
-            // mode a menu has.
-            entry.target = NSApplication.shared.delegate
-            menu.addItem(entry)
-        }
-        item.submenu = menu
-        return item
-    }
-
     private static func viewMenuItem(
         tabs: NSMenuDelegate,
-        pinnedSites: NSMenuDelegate,
-        spaces: NSMenuDelegate
+        pinnedSites: NSMenuDelegate
     ) -> NSMenuItem {
         var items: [NSMenuItem] = [
-            appearanceMenuItem(),
-            .separator(),
             item("Command Palette\u{2026}", #selector(BrowserWindowController.openCommandBar(_:)), "k"),
             item("Open Location\u{2026}", #selector(BrowserWindowController.openLocation(_:)), "l"),
             item("Reload Page", #selector(BrowserWindowController.reloadPage(_:)), "r"),
@@ -247,87 +212,30 @@ enum MainMenu {
             item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
             .separator(),
-            item("Show Link Hints", #selector(BrowserWindowController.showLinkHints(_:)), "f",
-                 modifiers: [.option]),
-            item("Show Link Hints in New Tab", #selector(BrowserWindowController.showLinkHintsNewTab(_:)), "f",
-                 modifiers: [.option, .shift]),
-            item("Vim Navigation Bindings", #selector(BrowserWindowController.toggleVimBindings(_:)), ""),
             .separator(),
-            item("Open Glance as a Tab", #selector(BrowserWindowController.promoteGlance(_:)), "o"),
-            item("Close Glance", #selector(BrowserWindowController.closeGlance(_:)), "w",
-                 modifiers: [.command, .option]),
             .separator(),
             item("Next Tab", #selector(BrowserWindowController.selectNextTab(_:)), "\u{F703}",
                  modifiers: [.command, .option]),
             item("Previous Tab", #selector(BrowserWindowController.selectPreviousTab(_:)), "\u{F702}",
                  modifiers: [.command, .option]),
-            item("Next Space", #selector(BrowserWindowController.selectNextSpace(_:)), "\u{F701}",
-                 modifiers: [.command, .option]),
-            item("Previous Space", #selector(BrowserWindowController.selectPreviousSpace(_:)), "\u{F700}",
-                 modifiers: [.command, .option]),
             .separator()
         ]
 
-        // Cmd-1 ... 9 select a tab, Option-Cmd-1 ... 9 open a pinned site and
-        // Control-1 ... 9 switch space. Each lives in a submenu listing the
-        // real entries, filled when it opens (`WindowListMenu`). They were
-        // hidden items once, and a hidden item's key equivalent never fires.
         items += [
             dynamicMenuItem(titled: "Tabs", delegate: tabs),
-            dynamicMenuItem(titled: "Pinned Sites", delegate: pinnedSites),
-            dynamicMenuItem(titled: "Spaces", delegate: spaces)
+            dynamicMenuItem(titled: "Pinned Sites", delegate: pinnedSites)
         ]
 
         items += [
             .separator(),
-            item("Split Side by Side", #selector(BrowserWindowController.splitSideBySide(_:)), "v",
-                 modifiers: [.command, .option]),
-            // Option-Command-H is the system's Hide Others.
-            item("Split Stacked", #selector(BrowserWindowController.splitStacked(_:)), "h",
-                 modifiers: [.command, .option, .shift]),
-            item("Split Grid", #selector(BrowserWindowController.splitGrid(_:)), "g",
-                 modifiers: [.command, .option]),
-            item("Unsplit", #selector(BrowserWindowController.unsplit(_:)), "u",
-                 modifiers: [.command, .option]),
-            // "P" for pane: every S combination is already taken.
-            item("Stick Pane", #selector(BrowserWindowController.toggleStickyPane(_:)), "p",
-                 modifiers: [.command, .option, .shift]),
-            item("Undo Split", #selector(BrowserWindowController.undoSplit(_:)), "z",
-                 modifiers: [.command, .option]),
-            item("Equalize Split Panes", #selector(BrowserWindowController.equalizeSplitPanes(_:)), "=",
-                 modifiers: [.command, .option]),
             .separator(),
-            item("Show Tab Overview", #selector(BrowserWindowController.toggleTabOverview(_:)), "\\",
-                 modifiers: [.command, .shift]),
             item("Downloads", #selector(AppDelegate.showDownloads(_:)), "l",
                  modifiers: [.command, .option]),
             item("Archive", #selector(BrowserWindowController.toggleArchive(_:)), "a",
                  modifiers: [.command, .option, .shift]),
-            item("Show Tab Bar", #selector(BrowserWindowController.toggleTabStrip(_:)), "b",
-                 modifiers: [.command, .control]),
-            item("Hide Sidebar", #selector(BrowserWindowController.toggleKylmoraSidebar(_:)), "s",
-                 modifiers: [.command, .control]),
-            item("Icons-Only Sidebar", #selector(BrowserWindowController.toggleIconsOnlySidebar(_:)), "i",
-                 modifiers: [.command, .control]),
-            item("Compact Mode", #selector(BrowserWindowController.toggleCompactMode(_:)), "c",
-                 modifiers: [.command, .control]),
-            item("Also Hide Toolbar", #selector(BrowserWindowController.toggleCompactToolbar(_:)), ""),
-            item("Keep Sidebar Showing",
-                 #selector(BrowserWindowController.toggleCompactSidebarPin(_:)), "s",
-                 modifiers: [.command, .control, .option]),
-            item("Toggle Sidebar Position",
-                 #selector(BrowserWindowController.toggleSidebarPosition(_:)), "s",
-                 modifiers: [.command, .shift, .control]),
             item("Zen Mode (Hide All UI)",
                  #selector(BrowserWindowController.toggleZenMode(_:)), "z",
                  modifiers: [.command, .control]),
-            submenu("Sidebar Mode", SidebarMode.allCases.map { mode in
-                representedItem(mode.title, #selector(BrowserWindowController.setSidebarModeFromMenu(_:)), mode)
-            }),
-            submenu("Sidebar Position", [
-                representedItem("Left", #selector(BrowserWindowController.setSidebarPositionFromMenu(_:)), SidebarPosition.leading),
-                representedItem("Right", #selector(BrowserWindowController.setSidebarPositionFromMenu(_:)), SidebarPosition.trailing)
-            ]),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f",
                  modifiers: [.command, .control]),
             .separator(),
@@ -340,7 +248,7 @@ enum MainMenu {
             item("Boost This Site\u{2026}",
                  #selector(BrowserWindowController.openBoostEditorFromMenu(_:)), "e",
                  modifiers: [.command, .option]),
-            item("Toggle Universal Dark Mode",
+            item("Toggle Dark Mode for This Website",
                  #selector(BrowserWindowController.toggleDarkModeFromMenu(_:)), "d",
                  modifiers: [.command, .option]),
             .separator(),
@@ -367,15 +275,6 @@ enum MainMenu {
             item("Show Reading List\u{2026}",
                  #selector(BrowserWindowController.toggleReadingListPopover(_:)), "l",
                  modifiers: [.command, .shift, .option]),
-            item("Read Aloud",
-                 #selector(BrowserWindowController.readAloudCurrentPage(_:)), "s",
-                 modifiers: [.command, .option, .shift]),
-            .separator(),
-            item("Toggle Web Panel",
-                 #selector(BrowserWindowController.toggleWebPanel(_:)), "p",
-                 modifiers: [.command, .control]),
-            item("Pop Out Web Panel into Floating Window",
-                 #selector(BrowserWindowController.popOutWebPanel(_:)), "")
         ]
 
         return submenu("View", items)
@@ -395,9 +294,6 @@ enum MainMenu {
             item("Empty Caches\u{2026}",
                  #selector(BrowserWindowController.emptyCaches(_:)), "e",
                  modifiers: [.command, .option, .shift]),
-            .separator(),
-            item("Task Manager",
-                 #selector(BrowserWindowController.openTaskManager(_:)))
         ]
         return submenu("Develop", items)
     }
@@ -407,15 +303,9 @@ enum MainMenu {
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
-            item("Always on Top", #selector(BrowserWindowController.toggleAlwaysOnTop(_:)), "t",
-                 modifiers: [.command, .control]),
-            item("New Floating Web Window\u{2026}", #selector(BrowserWindowController.openFloatingWindow(_:)), "f",
-                 modifiers: [.command, .option, .shift]),
             .separator(),
             // Shift, not Option: Option-Command-U is Unsplit, and two items on
             // one key means the second never fires.
-            item("Task Manager", #selector(BrowserWindowController.openTaskManager(_:)), "u",
-                 modifiers: [.command, .shift])
         ])
         NSApp.windowsMenu = menuItem.submenu
         return menuItem

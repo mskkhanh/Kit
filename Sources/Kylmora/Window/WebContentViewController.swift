@@ -6,44 +6,15 @@ import Combine
 final class WebContentViewController: NSViewController {
     private let session: BrowserSession
     private let container = WebContainerView()
-    /// The page sits inside the rounded card, below the top bar (D-UI1).
+    /// The page and its toolbar fill the window's content area.
     private let contentContainer = ContentContainerView()
     /// Cmd-F. Lazy because it subscribes to the session on `install`, which
     /// must not happen before there is a view to install into.
     private lazy var find = FindController(session: session)
-    /// Option-click a link to peek at it. Owns its own overlay over the page.
-    private let glance = GlanceController()
     /// Toasts appear over the page, inset 8 points from its bottom-leading
     /// corner (D-TN4).
     private(set) lazy var toasts = ToastPresenter(hostView: contentContainer)
 
-    /// Lazy for the same reason `find` is: nothing is built for a feature the
-    /// user has not invoked.
-    private lazy var splitContainer: SplitContainerView = {
-        let container = SplitContainerView()
-        container.onFocusPane = { [weak self] id in
-            guard let self, let tab = self.session.activeSpace.tabs.first(where: { $0.id == id }) else { return }
-            self.session.selectTab(tab)
-        }
-        container.onClosePane = { [weak self] id in
-            guard let self, let tab = self.session.activeSpace.tabs.first(where: { $0.id == id }) else { return }
-            self.session.closeTab(tab)
-        }
-        container.onToggleStickPane = { [weak self] id in
-            self?.session.toggleStickPane(id)
-        }
-        container.onUnsplitPane = { [weak self] id in
-            guard let self, let tab = self.session.activeSpace.tabs.first(where: { $0.id == id }) else { return }
-            self.session.removeFromSplit(tab)
-        }
-        container.onEqualize = { [weak self] _ in
-            self?.session.equalizeSplit()
-        }
-        container.onLayoutChange = { [weak self] layout in
-            self?.session.updateSplitLayout(layout)
-        }
-        return container
-    }()
     private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
 
@@ -66,8 +37,9 @@ final class WebContentViewController: NSViewController {
     }
 
     /// The bar above the page. The window controller wires its buttons,
-    /// because it is what owns the sidebar and the menu actions they repeat.
+    /// because it owns the menu actions they repeat.
     var topBar: ContentTopBar { contentContainer.topBar }
+    var tabStrip: TabStripView { contentContainer.tabStrip }
 
     /// The wash on the strip around the page card. Set from the window
     /// controller when the space in front changes.
@@ -86,11 +58,6 @@ final class WebContentViewController: NSViewController {
         set { contentContainer.spaceGradient = newValue }
     }
 
-    /// The strip around the page card follows a space switch in the sidebar.
-    func blendSpaceWash(toward other: NSColor?, fraction: CGFloat) {
-        contentContainer.blendSpaceWash(toward: other, fraction: fraction)
-    }
-
     func showSpaceWash(_ wash: NSColor?, animatedOver duration: TimeInterval) {
         contentContainer.showSpaceWash(wash, animatedOver: duration)
     }
@@ -99,18 +66,12 @@ final class WebContentViewController: NSViewController {
         contentContainer.showSpaceGradient(gradient, animatedOver: duration)
     }
 
-    func setCardInsets(leading: CGFloat, outer: CGFloat) {
-        contentContainer.setCardInsets(leading: leading, outer: outer)
-    }
-
     /// Compact mode animates this to collapse the bar (D-CM8).
-    var topBarTopConstraint: NSLayoutConstraint { contentContainer.topBarTopConstraint }
-
-
-    var onPinchToOverview: (() -> Void)? {
-        get { contentContainer.onPinchToOverview }
-        set { contentContainer.onPinchToOverview = newValue }
+    func setToolbarVisibility(hidden: Bool, automaticallyHides: Bool) {
+        contentContainer.setToolbarVisibility(hidden: hidden, automaticallyHides: automaticallyHides)
     }
+
+
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -119,42 +80,13 @@ final class WebContentViewController: NSViewController {
         session.showToast = { [weak self] toast in self?.toasts.show(toast) }
         SiteSettings.shared.addChangeObserver { [weak self] in self?.updateTopBar() }
 
-        glance.install(
-            in: container,
-            // The view that is scaled back and dimmed behind the panel. A
-            // closure, because the visible web view changes with every switch.
-            ownerPage: { [weak self] in self?.session.activeTab?.currentWebView },
-            identity: { [weak self] in self?.session.activeSpace.identity ?? .standard }
-        )
-        glance.onPromote = { [weak self] webView, _, ownerID in
-            guard let self else { return }
-            let owner = self.session.allTabs.first { $0.id == ownerID } ?? self.session.activeTab
-            self.session.adoptGlancedTab(webView, after: owner)
-        }
-        glance.onRequestChildTab = { [weak self] configuration in
-            guard let self, let parent = self.session.activeTab else { return nil }
-            return self.session.adoptChildTab(of: parent, configuration: configuration).webView()
-        }
-        GlanceLinkMonitor.shared.isPinnedSite = { [weak self] url in
-            self?.session.isPinnedSite(url) ?? false
-        }
-        GlanceLinkMonitor.shared.onOpenSplit = { [weak self] url in
-            guard let self, let activeTab = self.session.activeTab else { return }
-            self.session.openLinkInSplit(url, from: activeTab)
-        }
-
         contentContainer.tabStrip.onSelect = { [weak self] tab in self?.session.selectTab(tab) }
         contentContainer.tabStrip.onClose = { [weak self] tab in
             guard let self, !tab.isLocked, TabClosing.confirm(closing: tab) else { return }
             _ = self.session.closeTab(tab)
         }
-        contentContainer.tabStrip.onNewTab = { [weak self] in _ = self?.session.newTab() }
         contentContainer.tabStrip.onReorder = { [weak self] from, to in self?.session.moveTab(from: from, to: to) }
-        for name in [Notification.Name.tabStripDidChange, .sidebarModeDidChange, .zenModeDidChange] {
-            notificationTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateTabStrip(rebuild: true) }
-            })
-        }
+        contentContainer.tabStrip.session = session
         updateTabStrip(rebuild: true)
 
         session.changes
@@ -165,19 +97,15 @@ final class WebContentViewController: NSViewController {
                     // A background tab's title or sound changed: its cell follows.
                     self.updateTabStrip(rebuild: false)
                     return
-                case .activeTab, .spaces, .tabs, .structure:
+                case .spaces, .tabs, .structure:
                     self.updateTabStrip(rebuild: true)
-                case .tab:
+                case .activeTab, .tab:
                     self.updateTabStrip(rebuild: false)
                 case .bookmarks:
                     break
                 }
                 switch change {
                 case .activeTab, .spaces, .tabs:
-                    // A glance belongs to the page it was opened over; when
-                    // that page is no longer on screen there is nothing to fly
-                    // back to.
-                    self.glance.dismiss(.selectionChanged)
                     self.showActiveTab()
                     if case .spaces = change { self.updateBookmarksBar() }
                 case .tab(let tab):
@@ -185,13 +113,6 @@ final class WebContentViewController: NSViewController {
                     // this pane shows; other tabs do not.
                     if tab.id == self.session.activeTab?.id {
                         self.showActiveTab()
-                        if !tab.isLoading, let webView = tab.currentWebView {
-                            Task { [weak self] in
-                                await PageTranslator.shared.detectLanguage(in: webView, for: tab.id)
-                                self?.updateTopBar()
-                            }
-                            self.scheduleThumbnail(for: tab)
-                        }
                     }
                 case .bookmarks:
 
@@ -219,43 +140,25 @@ final class WebContentViewController: NSViewController {
         contentContainer.showsBookmarksBar = space.look.showsBookmarksBar
         guard space.look.showsBookmarksBar else { return }
 
-        let bookmarks: [Bookmark]
+        var bookmarks = session.bookmarks
+        var folders = session.bookmarkFolders
         if let folder = space.bookmarkFolder?.trimmingCharacters(in: .whitespacesAndNewlines), !folder.isEmpty {
             let filtered = session.bookmarks.filter { $0.folder.localizedCaseInsensitiveCompare(folder) == .orderedSame }
-            bookmarks = filtered.isEmpty ? session.bookmarks : filtered
-        } else {
-            bookmarks = session.bookmarks
+            if !filtered.isEmpty {
+                bookmarks = filtered
+                folders = []
+            }
         }
-        contentContainer.bookmarksBar.show(bookmarks, style: space.look.bookmarksBarStyle, isPrivate: space.isPrivate)
+        contentContainer.bookmarksBar.show(bookmarks, folders: folders, style: space.look.bookmarksBarStyle, isPrivate: space.isPrivate)
     }
 
     /// Building the web view here is what makes tab creation lazy: a tab that is
     /// never shown never allocates one.
     private func showActiveTab() {
-        // Whatever this leaves on screen is the full set that may play media;
-        // pause the rest. Deferred so it runs after the branch below has built
-        // the visible tab's web view, on every exit path (single, split, none).
-        defer { session.updateMediaSuspension() }
+        let isTheaterMode = session.activeTab?.isYouTubeTheaterMode == true
+        container.isYouTubeTheaterMode = isTheaterMode
+        contentContainer.setVideoOnly(isTheaterMode)
         updateTopBar()
-
-        if let split = session.activeSplit {
-            // Releasing the single-page view first matters: a tab cannot be a
-            // subview of two containers, and the pane is where it belongs now.
-            container.show(nil, failure: nil, url: nil, onRetry: nil)
-            if splitContainer.superview == nil { contentContainer.setPage(splitContainer) }
-            splitContainer.show(
-                tabs: session.activeSpace.tabs,
-                layout: split,
-                focused: session.activeTab?.id,
-                isSticky: { [weak self] id in self?.session.isSticky(id) ?? false }
-            )
-            return
-        }
-
-        if splitContainer.superview != nil {
-            splitContainer.tearDown()
-            contentContainer.setPage(container)
-        }
 
         guard let tab = session.activeTab else {
             container.show(nil, failure: nil, url: nil, onRetry: nil)
@@ -264,10 +167,11 @@ final class WebContentViewController: NSViewController {
         tab.markActive()
         if tab.showsStartPage { refreshStartPage(for: tab) }
         container.show(
-            tab.webView(),
+            tab.webViewForPresentation(),
             document: tab.contentOverlay,
             failure: tab.failure,
             url: tab.displayURL,
+            isAwaitingFirstCommit: !tab.hasCommittedWebPage && !tab.showsStartPage,
             onRetry: { [weak tab] in tab?.reload() }
         )
     }
@@ -279,9 +183,7 @@ final class WebContentViewController: NSViewController {
         let tab = session.activeTab
         topBar.update(
             canGoBack: tab?.canGoBack ?? false,
-            canGoForward: tab?.canGoForward ?? false,
-            isLoading: tab?.isLoading ?? false,
-            hasPage: tab != nil
+            canGoForward: tab?.canGoForward ?? false
         )
         if let shieldButton = topBar.actionButton(labelled: "Shield") as? IconButton {
             let isBlocked = SiteSettings.shared.blocksContent(for: tab?.displayURL)
@@ -311,51 +213,23 @@ final class WebContentViewController: NSViewController {
             }
         }
         let settings = Settings.shared
-        // The full address, so what the user edits or copies is the whole URL
-        // rather than a bare host that would drop the path.
-        // The start page has no address to show or copy: the field is empty
-        // and ready to type into.
         let onStartPage = tab?.showsStartPage ?? false
+        let url = onStartPage ? nil : tab?.displayURL
         topBar.addressField.show(
             display: onStartPage ? "" : tab.map {
-                AddressFormatter.display($0.displayURL, full: true, unicodeDomains: settings.showsUnicodeDomains)
+                AddressFormatter.display($0.displayURL, full: false, unicodeDomains: settings.showsUnicodeDomains)
             },
-            url: onStartPage ? nil : tab?.displayURL
+            url: url,
+            webView: tab?.currentWebView,
+            isPrivate: session.activeSpace.isPrivate
         )
     }
 
-    // MARK: - Thumbnails
-
-    private var thumbnailTask: Task<Void, Never>?
-
-    /// One thumbnail a little after a page settles, not one per load event:
-    /// a page that fires a dozen state changes while it loads gets one
-    /// capture, and a page you leave within a second gets none.
-    private func scheduleThumbnail(for tab: Tab) {
-        thumbnailTask?.cancel()
-        thumbnailTask = Task { [weak self, weak tab] in
-            try? await Task.sleep(for: .milliseconds(1500))
-            guard !Task.isCancelled, let self, let tab, tab.id == self.session.activeTab?.id, !tab.isLoading else { return }
-            await TabSnapshotStore.shared.capture(tab: tab)
-        }
-    }
 
     // MARK: - Tab strip
 
-    /// Shows or hides the row of tabs and fills it from the active space.
-    /// Zen mode hides it with everything else.
+    /// Keeps the toolbar tabs in sync with the active Space.
     func updateTabStrip(rebuild: Bool) {
-        let settings = Settings.shared
-        let placement: TabStripPlacement
-        if settings.zenModeEnabled {
-            placement = .hidden
-        } else if settings.sidebarMode == .topBarTabs {
-            placement = .inToolbar
-        } else {
-            placement = settings.showsTabStrip ? .belowToolbar : .hidden
-        }
-        contentContainer.tabStripPlacement = placement
-        guard placement != .hidden else { return }
         let space = session.activeSpace
         if rebuild {
             contentContainer.tabStrip.show(space.tabs, activeID: session.activeTab?.id, isPrivate: space.isPrivate)
@@ -374,7 +248,7 @@ final class WebContentViewController: NSViewController {
         guard tab.showsStartPage, let view = tab.contentOverlay as? StartPageView else { return }
         let space = session.activeSpace
         var model = StartPageModel()
-        model.spaceName = space.name
+        model.spaceName = session.usesSingleBrowsingCollection ? "Kit" : space.name
         model.spaceColor = space.color
         model.isPrivate = space.isPrivate
         model.pinned = space.pinnedSites.map { StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title) }
@@ -403,40 +277,14 @@ final class WebContentViewController: NSViewController {
     var canFind: Bool { find.canFind }
     var canRepeatFind: Bool { find.canRepeat }
 
-    /// A tab showing a document searches the document; the find bar is for
-    /// web pages.
     func showFind() {
-        if let documentView = session.activeTab?.documentView, session.activeSplit == nil {
-            documentView.focusSearch()
-            return
-        }
         find.show()
     }
 
-    // MARK: - Glance
-
-    var isGlanceOpen: Bool { glance.isOpen }
-    var canPromoteGlance: Bool { glance.canPromote }
-
-    func openGlance(_ url: URL) {
-        glance.open(url: url, origin: .centre, source: .command,
-                    ownerTabID: session.activeTab?.id)
-    }
-
-    func closeGlance() { glance.dismiss(.closeButton) }
-    func promoteGlance() { glance.promote() }
     func findNext() {
-        if let documentView = session.activeTab?.documentView, session.activeSplit == nil {
-            documentView.findNext()
-            return
-        }
         find.findNext()
     }
     func findPrevious() {
-        if let documentView = session.activeTab?.documentView, session.activeSplit == nil {
-            documentView.findPrevious()
-            return
-        }
         find.findPrevious()
     }
 }

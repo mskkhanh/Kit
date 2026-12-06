@@ -25,9 +25,6 @@ struct ToolbarLayout: Codable, Equatable, Sendable {
         ("Share", "square.and.arrow.up"),
         ("Find in Page", "magnifyingglass"),
         ("Add Bookmark", "bookmark"),
-        ("Page Menu", "macwindow"),
-        ("Extensions", "puzzlepiece.extension"),
-        ("AI Assistant", "sparkles")
     ]
 
     var isDefault: Bool { order.isEmpty && hidden.isEmpty }

@@ -2,9 +2,7 @@ import WebKit
 
 /// The scripts behind the per-site settings WebKit cannot switch itself.
 ///
-/// Each reads `window.__kylmoraSite` at the moment it matters and does nothing
-/// when the value is the permissive default, so a page on a site with every
-/// setting at its default sees no difference from these being here.
+/// The site policy is available before these scripts install their behavior.
 enum SiteBehaviourScripts {
     /// The scripts that run at document start in every frame, as one
     /// script: each is a self-contained function, and WebKit evaluates one
@@ -16,7 +14,7 @@ enum SiteBehaviourScripts {
     /// inside its own try.
     static let documentStart: String = [
         autoplay, notifications, geolocation, screenSharing, pictureInPicture, pictureInPictureWatcher,
-        mediaWatcher, nativeVideoPlayer, antiFingerprinting, hostileBehaviourBlocker, clipboardRead
+        mediaWatcher, FacebookReelsPlayback.source, nativeVideoPlayer, antiFingerprinting, hostileBehaviourBlocker, clipboardRead
     ].map { "try {\n\($0)\n} catch (e) {}" }.joined(separator: "\n")
 
     /// The scripts as WebKit objects, ready to add to a content controller.
@@ -31,6 +29,10 @@ enum SiteBehaviourScripts {
             WKUserScript(source: documentStart, injectionTime: .atDocumentStart, forMainFrameOnly: false),
             WKUserScript(source: referrer, injectionTime: .atDocumentStart, forMainFrameOnly: true),
             WKUserScript(source: autoplaySweep, injectionTime: .atDocumentEnd, forMainFrameOnly: false),
+            WKUserScript(source: YouTubeLoopButton.source, injectionTime: .atDocumentEnd,
+                         forMainFrameOnly: true, in: .defaultClient),
+            WKUserScript(source: YouTubeTheaterMode.source, injectionTime: .atDocumentEnd,
+                         forMainFrameOnly: true, in: .defaultClient),
             WKUserScript(source: reader, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         ]
     }
@@ -538,8 +540,10 @@ enum SiteBehaviourScripts {
           report();
         },
         requestPiP: function () {
+          if (\(policy).pictureInPicture || "allow") === "deny") return false;
           var video = document.querySelector("video");
           if (!video) { return false; }
+          video.disablePictureInPicture = false;
           if (video.requestPictureInPicture) {
             video.requestPictureInPicture().catch(function () {});
             return true;
@@ -563,7 +567,7 @@ enum SiteBehaviourScripts {
     static let reader = """
     (function () {
       if (\(policy).readerMode || "off") !== "on") { return; }
-      if (document.querySelector(".kylmora-reader")) { return; }
+      if (document.documentElement.hasAttribute("data-kylmora-reader")) { return; }
       var paragraphs = Array.prototype.slice.call(document.querySelectorAll("p"));
       var textOf = function (el) { return (el.innerText || el.textContent || "").trim(); };
       var scores = new Map();
@@ -598,29 +602,30 @@ enum SiteBehaviourScripts {
       var title = (heading && textOf(heading)) || document.title || "";
       var esc = function (s) { return s.replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); };
       var byline = document.querySelector("[rel=author],.byline,.author,[itemprop=author]");
-      document.documentElement.innerHTML =
-        '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>' + esc(title) + "</title><style>" +
-        "body{margin:0;background:#fbf8f2;color:#1f1f1f;font:19px/1.65 -apple-system,Georgia,serif}" +
+      \(ReaderScript.replaceDocument)
+      replaceReaderDocument(
+        '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="dark"><title>' + esc(title) + "</title><style>" +
+        `\(ReaderScript.canvasCSS)` +
+        "body{margin:0;color:#e5e5e7;font:19px/1.65 -apple-system,Georgia,serif}" +
         ".kylmora-reader{max-width:680px;margin:0 auto;padding:56px 24px 96px}" +
-        "h1{font-size:34px;line-height:1.2;margin:0 0 12px}.kylmora-byline{color:#6b6b6b;font-size:15px;margin-bottom:32px}" +
-        "img,video{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:15px}a{color:#0b63c4}" +
-        "@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#e8e8e8}a{color:#7fb3ff}.kylmora-byline{color:#a0a0a5}}" +
+        "h1{font-size:34px;line-height:1.2;margin:0 0 12px}.kylmora-byline{color:#a1a1aa;font-size:15px;margin-bottom:32px}" +
+        "img,video{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:15px}a{color:#93c5fd}" +
         '</style></head><body><article class="kylmora-reader"><h1>' + esc(title) + "</h1>" +
         (byline ? '<div class="kylmora-byline">' + esc(textOf(byline)) + "</div>" : "") +
-        clone.innerHTML + "</article></body>";
+        clone.innerHTML + "</article></body>");
+      \(ReaderScript.applyCanvas)
     })();
     """
 
-    /// Native HTML5 video player option (Vinegar-like: PiP, background playback, no tracking).
-    ///
-    /// Replaces custom video player UI (such as YouTube's custom DOM player)
-    /// with clean native HTML5 controls, enables Picture-in-Picture directly,
-    /// allows seamless background audio/video playback without being paused
-    /// by the Page Visibility API, and skips/bypasses ads and tracking.
+    /// YouTube keeps playing in the background with its own controls. Other
+    /// sites only get Kit's video overrides when opted in.
     static let nativeVideoPlayer = """
     (function () {
-      var setting = \(policy).nativeVideoPlayer || "on");
-      if (setting === "off") { return; }
+      var host = location.hostname.toLowerCase();
+      var youtube = host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be"
+          || host === "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com");
+      var useNativeControls = !youtube && (window.__kylmoraSite || {}).nativeVideoPlayer === "on";
+      if (!youtube && !useNativeControls) return;
 
       // 1. Background Playback & Visibility API Spoofing
       // YouTube and other video sites listen to visibilitychange and document.hidden
@@ -631,17 +636,8 @@ enum SiteBehaviourScripts {
         Object.defineProperty(document, "webkitVisibilityState", { get: function () { return "visible"; }, configurable: true });
       } catch (e) {}
 
-      window.addEventListener("visibilitychange", function (e) {
-        if (\(policy).nativeVideoPlayer || "on") !== "off") {
-          e.stopImmediatePropagation();
-        }
-      }, true);
-
-      document.addEventListener("visibilitychange", function (e) {
-        if (\(policy).nativeVideoPlayer || "on") !== "off") {
-          e.stopImmediatePropagation();
-        }
-      }, true);
+      window.addEventListener("visibilitychange", function (e) { e.stopImmediatePropagation(); }, true);
+      document.addEventListener("visibilitychange", function (e) { e.stopImmediatePropagation(); }, true);
 
       // Protect against blur-induced pauses on window.
       //
@@ -652,95 +648,34 @@ enum SiteBehaviourScripts {
       // the event a site uses to dismiss what the field opened. A search box
       // whose suggestions never close is this line without the guard.
       window.addEventListener("blur", function (e) {
-        if (e.target !== window) { return; }
-        if (\(policy).nativeVideoPlayer || "on") !== "off") {
-          e.stopImmediatePropagation();
-        }
+        if (e.target !== window) return;
+        e.stopImmediatePropagation();
       }, true);
 
-      // 2. Native Controls Enforcement & Ad-Bypass for YouTube & HTML5 video
-      function isYouTube() {
-        return location.hostname.indexOf("youtube.com") !== -1 ||
-               location.hostname.indexOf("youtu.be") !== -1;
-      }
+      if (!useNativeControls) return;
 
       function enhanceVideoElement(video) {
         if (!video || video.__kylmoraNativeVideo) { return; }
         video.__kylmoraNativeVideo = true;
 
-        // Picture-in-Picture and background playback are what this setting is
-        // for, and they cost the page nothing, so they apply everywhere.
         video.disablePictureInPicture = false;
-
-        // Native controls do not, on YouTube. Its player is a real HTML5
-        // video under its own chrome, so forcing `controls` on stacks a
-        // second set of buttons under a bar that already has them -- and
-        // hiding that bar to make room, which is what this used to do, is
-        // how the pause button went missing. YouTube keeps its own player.
-        if (!isYouTube()) {
-          video.controls = true;
-        }
+        video.controls = true;
         if (typeof video.webkitAllowsInlineMediaPlayback !== "undefined") {
           video.webkitAllowsInlineMediaPlayback = true;
         }
 
         // Prevent page scripts from removing controls attribute
-        if (isYouTube()) { return; }
         var origSetAttribute = video.setAttribute;
         video.setAttribute = function (name, val) {
-          if (name === "controls" && \(policy).nativeVideoPlayer || "on") !== "off") {
-            return;
-          }
+          if (name === "controls") return;
           return origSetAttribute.apply(this, arguments);
         };
 
         var origRemoveAttribute = video.removeAttribute;
         video.removeAttribute = function (name) {
-          if (name === "controls" && \(policy).nativeVideoPlayer || "on") !== "off") {
-            return;
-          }
+          if (name === "controls") return;
           return origRemoveAttribute.apply(this, arguments);
         };
-      }
-
-      function cleanYouTubeOverlays() {
-        if (!location.hostname.includes("youtube.com") && !location.hostname.includes("youtu.be")) {
-          return;
-        }
-
-        // Auto-skip video ads immediately
-        var skipBtn = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-overlay-close-button");
-        if (skipBtn) {
-          try { skipBtn.click(); } catch (e) {}
-        }
-
-        // Skip unskippable or ad video segment to the end
-        var adShowing = document.querySelector(".ad-showing video, .ad-interrupting video");
-        if (adShowing && !isNaN(adShowing.duration) && isFinite(adShowing.duration) && adShowing.currentTime < adShowing.duration) {
-          try { adShowing.currentTime = adShowing.duration; } catch (e) {}
-        }
-
-        // Hide what the ad left behind, and nothing else.
-        //
-        // The player's top and bottom bars are not overlay: they are the
-        // controls -- pause, the scrubber, volume, the clock, fullscreen, the
-        // title. They used to be hidden here on the promise that native
-        // controls would stand in for them, and what that left was a video
-        // with no way to pause it. The same went for the pause overlay and the
-        // player's own context menu, which are the player's, not an
-        // advertiser's. Only the ad selectors below are the browser's business.
-        if (!document.getElementById("kylmora-native-video-style")) {
-          var style = document.createElement("style");
-          style.id = "kylmora-native-video-style";
-          style.textContent = `
-            .ytp-ad-module, .ytp-ad-player-overlay, .ytp-ad-overlay-container,
-            .ytp-ad-image-overlay, .video-ads, .ytp-ce-element, .annotation {
-              display: none !important;
-              pointer-events: none !important;
-            }
-          `;
-          (document.head || document.documentElement).appendChild(style);
-        }
       }
 
       function sweepVideos() {
@@ -748,7 +683,6 @@ enum SiteBehaviourScripts {
         for (var i = 0; i < videos.length; i++) {
           enhanceVideoElement(videos[i]);
         }
-        cleanYouTubeOverlays();
       }
 
       sweepVideos();
@@ -757,7 +691,6 @@ enum SiteBehaviourScripts {
         var observer = new MutationObserver(function () { sweepVideos(); });
         observer.observe(document.documentElement, { childList: true, subtree: true });
       }
-      setInterval(cleanYouTubeOverlays, 600);
     })();
     """
 

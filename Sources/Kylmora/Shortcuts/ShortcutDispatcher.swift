@@ -1,7 +1,6 @@
 import AppKit
 
-/// Fires the shortcuts menus cannot: chords, and keys bound to custom
-/// commands.
+/// Fires two-stroke shortcuts that menus cannot represent.
 ///
 /// A chord is a leader stroke (⌘K) followed, within a moment, by a plain
 /// key (T). The leader is swallowed and remembered; the next stroke either
@@ -23,10 +22,6 @@ final class ShortcutDispatcher {
     private var pendingLeader: (key: String, modifiers: NSEvent.ModifierFlags, at: Date)?
     private var monitor: Any?
     var bindings: () -> [ShortcutManager.Binding] = { ShortcutManager.shared.dispatcherBindings }
-    var runCommand: (String) -> Bool = { id in
-        MainActor.assumeIsolated { AutomationService.shared.runCommand(id: id, tab: nil) }
-    }
-
     func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -82,14 +77,10 @@ final class ShortcutDispatcher {
             pendingLeader = (key, flags, now)
             return .armed
         }
-        if let direct = all.first(where: { $0.secondKey == nil && $0.key == key && $0.modifiers == flags }) {
-            return .perform(id: direct.id)
-        }
         return .pass
     }
 
     private func perform(_ id: String) {
-        if runCommand(id) { return }
         guard let selector = bindings().first(where: { $0.id == id })?.selector else { return }
         NSApplication.shared.sendAction(selector, to: nil, from: nil)
     }

@@ -44,10 +44,10 @@ final class BookmarksBarView: NSView {
 
     /// Replaces the chips. Cheap enough to call on every bookmark change:
     /// a bookmarks list is tens of items, not thousands.
-    func show(_ bookmarks: [Bookmark], style: BookmarksBarStyle, isPrivate: Bool) {
+    func show(_ bookmarks: [Bookmark], folders: [String] = [], style: BookmarksBarStyle, isPrivate: Bool) {
         self.style = style
         self.isPrivate = isPrivate
-        nodes = BookmarkTree.build(from: bookmarks)
+        nodes = BookmarkTree.build(from: bookmarks, folders: folders)
         for chip in chips { chip.removeFromSuperview() }
         chips = nodes.map { node in
             let chip = Chip(node: node, style: style, isPrivate: isPrivate)

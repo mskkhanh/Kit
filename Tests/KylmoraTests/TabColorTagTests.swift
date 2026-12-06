@@ -43,19 +43,6 @@ struct TabColorTagTests {
         #expect(!tab.hasUnreadChange, "looking at it clears the mark")
     }
 
-    @Test("The row draws the tag and unread dots and speaks them")
-    func row() {
-        let row = TabRowView()
-        row.configure(TabRowContent(title: "Inbox", colorTag: .red, hasUnreadChange: true))
-        #expect(row.showsTagDot)
-        #expect(row.showsUnreadDot)
-        #expect(row.accessibilityLabel()?.contains("tagged red") == true)
-        #expect(row.accessibilityLabel()?.contains("changed since you last looked") == true)
-        row.configure(TabRowContent(title: "Inbox"))
-        #expect(!row.showsTagDot)
-        #expect(!row.showsUnreadDot)
-    }
-
     @Test("The session sets a tag through the tab")
     func session() {
         let (session, _) = TestSession.make()

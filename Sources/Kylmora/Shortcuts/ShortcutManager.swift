@@ -30,7 +30,7 @@ final class ShortcutManager {
         ),
         ShortcutDefinition(
             id: "close-all-tabs-in-space",
-            title: "Close All Tabs in Space",
+            title: "Close All Tabs",
             category: .tabs,
             selector: #selector(BrowserWindowController.closeAllTabsInCurrentSpace(_:)),
             defaultKey: "w",
@@ -61,14 +61,6 @@ final class ShortcutManager {
             defaultModifiers: [.command, .shift, .option]
         ),
         ShortcutDefinition(
-            id: "new-little-arc",
-            title: "New Little Arc Window",
-            category: .tabs,
-            selector: #selector(BrowserWindowController.openLittleArcWindow(_:)),
-            defaultKey: "n",
-            defaultModifiers: [.command, .option]
-        ),
-        ShortcutDefinition(
             id: "next-tab",
             title: "Next Tab",
             category: .tabs,
@@ -82,38 +74,6 @@ final class ShortcutManager {
             category: .tabs,
             selector: #selector(BrowserWindowController.selectPreviousTab(_:)),
             defaultKey: "\u{F702}",
-            defaultModifiers: [.command, .option]
-        ),
-        ShortcutDefinition(
-            id: "split-side-by-side",
-            title: "Split Side by Side",
-            category: .tabs,
-            selector: #selector(BrowserWindowController.splitSideBySide(_:)),
-            defaultKey: "v",
-            defaultModifiers: [.command, .option]
-        ),
-        ShortcutDefinition(
-            id: "split-stacked",
-            title: "Split Stacked",
-            category: .tabs,
-            selector: #selector(BrowserWindowController.splitStacked(_:)),
-            defaultKey: "h",
-            defaultModifiers: [.command, .option, .shift]
-        ),
-        ShortcutDefinition(
-            id: "split-grid",
-            title: "Split Grid",
-            category: .tabs,
-            selector: #selector(BrowserWindowController.splitGrid(_:)),
-            defaultKey: "g",
-            defaultModifiers: [.command, .option]
-        ),
-        ShortcutDefinition(
-            id: "unsplit",
-            title: "Unsplit",
-            category: .tabs,
-            selector: #selector(BrowserWindowController.unsplit(_:)),
-            defaultKey: "u",
             defaultModifiers: [.command, .option]
         ),
 
@@ -166,92 +126,8 @@ final class ShortcutManager {
             defaultKey: "]",
             defaultModifiers: [.command]
         ),
-        ShortcutDefinition(
-            id: "link-hints",
-            title: "Show Link Hints",
-            category: .navigation,
-            selector: #selector(BrowserWindowController.showLinkHints(_:)),
-            defaultKey: "f",
-            defaultModifiers: [.option]
-        ),
-        ShortcutDefinition(
-            id: "link-hints-new-tab",
-            title: "Show Link Hints (Open in New Tab)",
-            category: .navigation,
-            selector: #selector(BrowserWindowController.showLinkHintsNewTab(_:)),
-            defaultKey: "f",
-            defaultModifiers: [.option, .shift]
-        ),
-
-        // Spaces
-        ShortcutDefinition(
-            id: "next-space",
-            title: "Next Space",
-            category: .spaces,
-            selector: #selector(BrowserWindowController.selectNextSpace(_:)),
-            defaultKey: "\u{F701}",
-            defaultModifiers: [.command, .option]
-        ),
-        ShortcutDefinition(
-            id: "previous-space",
-            title: "Previous Space",
-            category: .spaces,
-            selector: #selector(BrowserWindowController.selectPreviousSpace(_:)),
-            defaultKey: "\u{F700}",
-            defaultModifiers: [.command, .option]
-        ),
 
         // Appearance
-        ShortcutDefinition(
-            id: "toggle-sidebar",
-            title: "Toggle Sidebar",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleKylmoraSidebar(_:)),
-            defaultKey: "s",
-            defaultModifiers: [.command, .control]
-        ),
-        ShortcutDefinition(
-            id: "toggle-icons-only",
-            title: "Icons-Only Sidebar",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleIconsOnlySidebar(_:)),
-            defaultKey: "i",
-            defaultModifiers: [.command, .control]
-        ),
-        ShortcutDefinition(
-            id: "toggle-sidebar-position",
-            title: "Toggle Sidebar Position",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleSidebarPosition(_:)),
-            defaultKey: "s",
-            defaultModifiers: [.command, .shift, .control]
-        ),
-        ShortcutDefinition(
-            id: "toggle-compact",
-            title: "Compact Mode",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleCompactMode(_:)),
-            defaultKey: "c",
-            defaultModifiers: [.command, .control]
-        ),
-        ShortcutDefinition(
-            id: "toggle-compact-sidebar-pin",
-            // Named for the mode it belongs to: the pane is searched by title,
-            // and someone looking for this is looking for "compact".
-            title: "Compact Mode: Keep Sidebar Showing",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleCompactSidebarPin(_:)),
-            defaultKey: "s",
-            defaultModifiers: [.command, .control, .option]
-        ),
-        ShortcutDefinition(
-            id: "toggle-compact-toolbar",
-            title: "Compact Mode: Also Hide Toolbar",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleCompactToolbar(_:)),
-            defaultKey: "",
-            defaultModifiers: []
-        ),
         ShortcutDefinition(
             id: "toggle-zen-mode",
             title: "Zen Mode (Hide All UI)",
@@ -304,7 +180,7 @@ final class ShortcutManager {
         ),
         ShortcutDefinition(
             id: "toggle-dark-mode",
-            title: "Universal Dark Mode",
+            title: "Website Dark Mode",
             category: .tools,
             selector: #selector(BrowserWindowController.toggleDarkModeFromMenu(_:)),
             defaultKey: "d",
@@ -325,14 +201,6 @@ final class ShortcutManager {
             selector: #selector(BrowserWindowController.showShortcutCheatSheet(_:)),
             defaultKey: "/",
             defaultModifiers: [.command]
-        ),
-        ShortcutDefinition(
-            id: "toggle-tab-bar",
-            title: "Show / Hide Tab Bar",
-            category: .appearance,
-            selector: #selector(BrowserWindowController.toggleTabStrip(_:)),
-            defaultKey: "b",
-            defaultModifiers: [.command, .control]
         ),
         ShortcutDefinition(
             id: "print-page",
@@ -373,22 +241,6 @@ final class ShortcutManager {
             selector: #selector(BrowserWindowController.toggleTranslationPopover(_:)),
             defaultKey: "t",
             defaultModifiers: [.command, .option]
-        ),
-        ShortcutDefinition(
-            id: "annotate-visible-area",
-            title: "Capture and Annotate Visible Area",
-            category: .tools,
-            selector: #selector(BrowserWindowController.annotateVisibleArea(_:)),
-            defaultKey: "3",
-            defaultModifiers: [.command, .option, .control]
-        ),
-        ShortcutDefinition(
-            id: "annotate-full-page",
-            title: "Capture and Annotate Full Page",
-            category: .tools,
-            selector: #selector(BrowserWindowController.annotateFullPage(_:)),
-            defaultKey: "4",
-            defaultModifiers: [.command, .option, .control]
         ),
         ShortcutDefinition(
             id: "capture-visible-area",
@@ -447,14 +299,6 @@ final class ShortcutManager {
             defaultModifiers: [.command, .shift, .option]
         ),
         ShortcutDefinition(
-            id: "read-aloud",
-            title: "Read Aloud (Speech)",
-            category: .tools,
-            selector: #selector(BrowserWindowController.readAloudCurrentPage(_:)),
-            defaultKey: "s",
-            defaultModifiers: [.command, .option, .shift]
-        ),
-        ShortcutDefinition(
             id: "search-bookmarks",
             title: "Bookmark Manager & Search",
             category: .tools,
@@ -463,12 +307,12 @@ final class ShortcutManager {
             defaultModifiers: [.command, .shift]
         ),
         ShortcutDefinition(
-            id: "search-history-full-text",
-            title: "Search History Full-Text",
+            id: "search-history",
+            title: "Search History",
             category: .tools,
             selector: #selector(BrowserWindowController.openHistorySearch(_:)),
             defaultKey: "y",
-            defaultModifiers: [.command, .option]
+            defaultModifiers: .command
         ),
         ShortcutDefinition(
             id: "check-for-updates",
@@ -486,14 +330,6 @@ final class ShortcutManager {
             defaultKey: "l",
             defaultModifiers: [.command, .control]
         ),
-        ShortcutDefinition(
-            id: "task-manager",
-            title: "Task Manager",
-            category: .tools,
-            selector: #selector(BrowserWindowController.openTaskManager(_:)),
-            defaultKey: "u",
-            defaultModifiers: [.command, .shift]
-        )
     ]
 
     init(store: ShortcutStore = .shared) {
@@ -509,11 +345,11 @@ final class ShortcutManager {
     }
 
     func effectiveShortcut(for id: String) -> (key: String, modifiers: NSEvent.ModifierFlags)? {
+        guard let def = definition(for: id) else { return nil }
         if let custom = store.shortcut(for: id) {
             guard !custom.isCleared else { return nil }
             return (custom.key, custom.modifiers)
         }
-        guard let def = definition(for: id) else { return nil }
         return (def.defaultKey, def.defaultModifiers)
     }
 
@@ -527,8 +363,7 @@ final class ShortcutManager {
         return ShortcutFormatter.format(key: shortcut.key, modifiers: shortcut.modifiers, secondKey: secondKey(for: id))
     }
 
-    /// Every shortcut the menus cannot carry, for the dispatcher: chords on
-    /// built-in actions, and anything bound to a custom command.
+    /// Chords bound to built-in actions, for the dispatcher.
     struct Binding: Equatable {
         let id: String
         let key: String
@@ -539,11 +374,8 @@ final class ShortcutManager {
 
     var dispatcherBindings: [Binding] {
         store.customShortcuts.compactMap { id, custom in
-            guard !custom.isCleared, !custom.key.isEmpty else { return nil }
-            let selector = definition(for: id)?.selector
-            let isCommand = id.hasPrefix(AutomationService.commandPrefix)
-            guard custom.isChord || isCommand else { return nil }
-            guard selector != nil || isCommand else { return nil }
+            guard !custom.isCleared, custom.isChord, !custom.key.isEmpty,
+                  let selector = definition(for: id)?.selector else { return nil }
             return Binding(id: id, key: custom.key, modifiers: custom.modifiers, secondKey: custom.secondKey, selector: selector)
         }
     }
@@ -599,15 +431,6 @@ final class ShortcutManager {
             }
         }
         return nil
-    }
-
-    /// The custom command, if any, bound to this combination.
-    func conflictingCommand(key: String, modifiers: NSEvent.ModifierFlags, excluding: String? = nil) -> String? {
-        let cleanMods = modifiers.intersection(.deviceIndependentFlagsMask)
-        return store.customShortcuts.first { id, custom in
-            id != excluding && id.hasPrefix(AutomationService.commandPrefix) && !custom.isCleared
-                && custom.key == key.lowercased() && custom.modifiers.intersection(.deviceIndependentFlagsMask) == cleanMods
-        }?.key
     }
 
     /// Recursively updates all matching menu items in the main menu to reflect custom shortcuts.

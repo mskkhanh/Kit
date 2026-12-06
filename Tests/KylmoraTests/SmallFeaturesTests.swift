@@ -72,9 +72,33 @@ struct SmallFeaturesTests {
         tab.setNote("")
         #expect(tab.snapshot().autoReloadSeconds == nil)
         #expect(tab.snapshot().note == nil)
-        #expect(SidebarViewController.autoReloadTitle(30) == "Every 30 seconds")
-        #expect(SidebarViewController.autoReloadTitle(60) == "Every 1 minute")
-        #expect(SidebarViewController.autoReloadTitle(300) == "Every 5 minutes")
+    }
+
+    @Test("Auto reload runs only while the tab has a web view")
+    func autoReloadFollowsWebViewLifetime() throws {
+        let session = TestSession.make().0
+        let tab = try #require(session.activeTab)
+        func timer(for tab: Tab) -> Timer? {
+            Mirror(reflecting: tab).descendant("autoReloadTimer") as? Timer
+        }
+
+        tab.setAutoReload(every: 30)
+        let restored = Tab(restoring: tab.snapshot(), identity: tab.identity)
+        #expect(timer(for: tab) == nil)
+        #expect(timer(for: restored) == nil)
+
+        _ = tab.webView()
+        let first = try #require(timer(for: tab))
+        tab.unload()
+        #expect(!first.isValid)
+        #expect(timer(for: tab) == nil)
+        #expect(tab.autoReloadInterval == 30)
+
+        _ = tab.webView()
+        let second = try #require(timer(for: tab))
+        #expect(second.isValid)
+        #expect(session.closeTab(tab))
+        #expect(!second.isValid)
     }
 
     @Test("What's New shows once after an update, never on a first launch")
@@ -84,7 +108,7 @@ struct SmallFeaturesTests {
         #expect(!WhatsNew.shouldShow(previous: "1.2", current: "1.2.0"), "the same version written two ways")
         #expect(WhatsNew.shouldShow(previous: "1.1.0", current: "1.2.0"))
         #expect(!WhatsNew.shouldShow(previous: "1.1.0", current: "0"), "a dev build has no version to announce")
-        #expect(WhatsNew.releaseNotesURL(for: "1.2.0").absoluteString == "https://github.com/kylmora/kylmora/releases/tag/v1.2.0")
+        #expect(WhatsNew.releaseNotesURL(for: "1.2.0").absoluteString == "https://github.com/mskkhanh/Kit/releases/tag/v1.2.0")
 
         let settings = Settings(defaults: UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!)
         #expect(settings.lastLaunchedVersion == nil)

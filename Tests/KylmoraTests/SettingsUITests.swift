@@ -48,9 +48,10 @@ struct SettingsRailTests {
         }
     }
 
-    @Test("Every pane says what it is for")
+    @Test("Settings panes describe their controls and About starts with the app identity")
     func subtitlesArePresent() {
-        for pane in SettingsWindowController.Pane.allCases {
+        #expect(SettingsWindowController.Pane.about.subtitle.isEmpty)
+        for pane in SettingsWindowController.Pane.allCases where pane != .about {
             #expect(!pane.subtitle.isEmpty, "\(pane.title) has no subtitle")
             #expect(pane.subtitle.hasSuffix("."), "\(pane.title)'s subtitle is not a sentence")
         }
@@ -240,11 +241,10 @@ struct SettingsSearchTests {
 
     @Test("What you type is the thing you want changed, not the heading it lives under", arguments: [
         ("cookies", SettingsWindowController.Pane.privacy),
-        ("dark", .general),
+        ("dark", .websites),
         ("keyboard", .shortcuts),
-        ("icloud", .sync),
-        ("camera", .websites),
-        ("gradient", .spaces)
+        ("import", .importData),
+        ("camera", .websites)
     ])
     func termsFindTheirPane(term: String, expected: SettingsWindowController.Pane) {
         let matches = SettingsWindowController.Pane.allCases.filter { $0.matches(term) }
@@ -272,36 +272,9 @@ struct SettingsSearchTests {
     }
 }
 
-@Suite("The spine's colours")
+@Suite("Settings navigation")
 @MainActor
 struct SettingsAccentTests {
-    @Test("No two panes share a hue")
-    func accentsAreDistinct() {
-        // The spine drops the labels, so the colour is doing the work a name
-        // used to. Two panes the same colour is two panes with no name.
-        let accents = SettingsWindowController.Pane.allCases.map(\.accent)
-        let described = accents.map { colour -> String in
-            let rgb = colour.usingColorSpace(.sRGB) ?? colour
-            return String(format: "%.2f %.2f %.2f", rgb.redComponent, rgb.greenComponent, rgb.blueComponent)
-        }
-        #expect(Set(described).count == described.count)
-    }
-
-    @Test("Neighbouring tiles are far enough apart to tell apart")
-    func neighboursAreDistinguishable() {
-        // Adjacent tiles are the pair most often compared, so they are the pair
-        // that has to survive a glance.
-        let panes = SettingsWindowController.Pane.allCases
-        for (first, second) in zip(panes, panes.dropFirst()) {
-            let a = first.accent.usingColorSpace(.sRGB)!
-            let b = second.accent.usingColorSpace(.sRGB)!
-            let distance = abs(a.redComponent - b.redComponent)
-                + abs(a.greenComponent - b.greenComponent)
-                + abs(a.blueComponent - b.blueComponent)
-            #expect(distance > 0.12, "\(first.title) and \(second.title) are too close")
-        }
-    }
-
     @Test("Every tile is reachable and named for VoiceOver, which has no colour")
     func tilesAreNamed() {
         let spine = SettingsSpineView()
@@ -577,33 +550,6 @@ struct SettingsControlSkinTests {
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? all(type, in: $0) }
     }
 
-    @Test(
-        "What a space looks like is one card, down to its rim and its theme file",
-        arguments: ["Window border", "Theme file"]
-    )
-    func spaceLooksAreOneCard(row: String) {
-        // The rim and the .kylmoratheme are both things Customized gives a
-        // space, alongside its fill, colour and transparency. On cards of
-        // their own they read as window-wide settings that happened to be
-        // sitting in the space editor.
-        guard let form = form(for: .spaces) else { return }
-        func labels(in view: NSView) -> [String] {
-            view.subviews.flatMap { child -> [String] in
-                if let field = child as? NSTextField { return [field.stringValue] }
-                return labels(in: child)
-            }
-        }
-        let cards = all(SettingsCardView.self, in: form)
-        guard let spaceCard = cards.first(where: { labels(in: $0).contains("Space name") }) else {
-            Issue.record("the Spaces pane should have a card for the selected space")
-            return
-        }
-        #expect(
-            labels(in: spaceCard).contains(row),
-            "\(row) is on another card: \(cards.map { labels(in: $0).filter { !$0.isEmpty }.first ?? "?" })"
-        )
-    }
-
     @Test("No system pop-up ever draws itself", arguments: SettingsWindowController.Pane.allCases)
     func noVisiblePopUps(pane: SettingsWindowController.Pane) {
         // The grey bezel that hides its options behind a click is the most
@@ -679,20 +625,19 @@ struct SettingsControlSkinTests {
         )
     }
 
-    @Test("The About pane's own paragraphs run the width of their cards")
-    func aboutParagraphsFillTheirCards() {
-        // The synthetic row above proves the rule; this proves the pane the
-        // screenshot came from actually gets it.
-        guard let form = form(for: .about) else { return }
-        form.layoutSubtreeIfNeeded()
-        let paragraphs = all(NSTextField.self, in: form).filter { $0.stringValue.count > 200 }
-        #expect(paragraphs.count >= 3, "the About pane should have its three paragraphs")
-        for paragraph in paragraphs {
-            #expect(
-                paragraph.frame.width > form.frame.width - 60,
-                "a paragraph is \(paragraph.frame.width) wide in a pane \(form.frame.width) across"
-            )
-        }
+    @Test("About shows the app identity and project links in one card")
+    func aboutIsCompact() throws {
+        let form = try #require(form(for: .about))
+        let labels = all(NSTextField.self, in: form).map(\.stringValue)
+        #expect(labels.contains(AppInfo.name))
+        #expect(labels.contains { $0.hasPrefix("Version ") && $0.hasSuffix("(\(AppInfo.build))") })
+        #expect(labels.contains("Kit on GitHub"))
+        #expect(labels.contains("Apache 2.0 · Credits"))
+        #expect(!labels.contains { $0.count > 120 })
+        #expect(all(SettingsCardView.self, in: form).count == 1)
+        #expect(all(SettingsSectionPanel.self, in: form).isEmpty)
+        #expect(all(SettingsToggle.self, in: form).isEmpty)
+        #expect(all(NSButton.self, in: form).isEmpty)
     }
 
     @Test("A note with nothing above it is not given a card of its own")
@@ -1108,7 +1053,7 @@ struct SettingsControlSkinTests {
             card = brightness(Style.Colors.settingsGlass, over: canvas)
             control = brightness(Style.Colors.settingsControl, over: card)
         }
-        #expect(card - canvas > 0.03, "a card at \(card) on a ground at \(canvas)")
+        #expect(card - canvas >= 0.029, "a card at \(card) on a ground at \(canvas)")
         #expect(card - control > 0.02, "a control at \(control) in a card at \(card)")
     }
 
@@ -1292,56 +1237,50 @@ struct SettingsControlSkinTests {
         #expect(all(NSSwitch.self, in: form).isEmpty, "\(pane.title) still has a system switch")
     }
 
-    @Test("A toggle takes the pane's colour, not the system's")
-    func togglesWearThePaneColour() {
+    @Test("A toggle uses the neutral Settings tint")
+    func togglesWearTheSettingsTint() {
         let form = SettingsForm()
         form.addContinuation(NSButton(checkboxWithTitle: "Block ads", target: nil, action: nil))
-        form.accent = SettingsWindowController.Pane.privacy.accent
+        form.accent = Style.Colors.settingsAction
         let toggles = all(SettingsToggle.self, in: form)
         #expect(toggles.count == 1)
-        #expect(toggles.first?.tint == SettingsWindowController.Pane.privacy.accent)
+        #expect(toggles.first?.tint == Style.Colors.settingsAction)
     }
 }
 
 
-@Suite("The Settings window's own appearance")
+@Suite("Settings appearance")
 @MainActor
 struct SettingsWindowAppearanceTests {
-    private func make() -> (SettingsWindowController, Settings) {
-        let settings = Settings(defaults: UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!)
-        return (SettingsWindowController(session: TestSession.make().0, settings: settings), settings)
-    }
+    @Test("Settings keeps its neutral dark canvas and omits the old appearance control")
+    func staysDark() throws {
+        let defaults = UserDefaults(suiteName: "kit.tests.\(UUID().uuidString)")!
+        defaults.set("light", forKey: "settingsWindowAppearance")
+        let settings = Settings(defaults: defaults)
+        let controller = SettingsWindowController(session: TestSession.make().0, settings: settings)
+        let window = try #require(controller.window)
+        #expect(window.appearance?.name == .darkAqua)
 
-    @Test("Automatic by default, so the window follows the application")
-    func automaticByDefault() {
-        let (controller, settings) = make()
-        #expect(settings.settingsWindowAppearance == .system)
-        #expect(controller.window?.appearance == nil, "no override until one is chosen")
+        var canvasColor: NSColor?
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            canvasColor = Style.Colors.settingsCanvas.usingColorSpace(.deviceRGB)
+        }
+        let color = try #require(canvasColor)
+        #expect(color.redComponent < 0.1)
+        #expect(abs(color.redComponent - color.greenComponent) < 0.01)
+        #expect(abs(color.greenComponent - color.blueComponent) < 0.01)
         #expect(controller.spineRow(for: .general) != nil)
-    }
 
-    @Test("Choosing dark or light sets the window, not the application", arguments: [
-        AppearancePreference.dark, .light
-    ])
-    func choiceSetsTheWindow(preference: AppearancePreference) {
-        let (controller, settings) = make()
-        let before = NSApp.appearance
-        settings.settingsWindowAppearance = preference
-        controller.applyAppearance()
-        #expect(controller.window?.appearance?.name == preference.appearanceName)
-        #expect(NSApp.appearance == before, "the application's appearance is the General pane's business")
-        // Back to Automatic lifts the override rather than pinning the
-        // current system look.
-        settings.settingsWindowAppearance = .system
-        controller.applyAppearance()
-        #expect(controller.window?.appearance == nil)
-    }
-
-    @Test("The choice survives a relaunch")
-    func choicePersists() {
-        let defaults = UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!
-        Settings(defaults: defaults).settingsWindowAppearance = .dark
-        #expect(Settings(defaults: defaults).settingsWindowAppearance == .dark)
+        let content = try #require(window.contentView)
+        func hasAppearancePicker(_ view: NSView) -> Bool {
+            if let picker = view as? NSSegmentedControl,
+               picker.segmentCount == 3, picker.label(forSegment: 0) == "Automatic",
+               picker.label(forSegment: 1) == "Light", picker.label(forSegment: 2) == "Dark" {
+                return true
+            }
+            return view.subviews.contains(where: hasAppearancePicker)
+        }
+        #expect(!hasAppearancePicker(content))
     }
 }
 

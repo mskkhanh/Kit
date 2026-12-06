@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import WebKit
@@ -85,6 +86,176 @@ struct ElementPickerAndUserRulesTests {
         #expect(script.contains("kylmora-element-picker-root"))
         #expect(script.contains("attachShadow"))
         #expect(script.contains("createRule"))
+    }
+
+    @Test("Drag the picker off a covered element, then select and hide that element")
+    @MainActor
+    func dragPicker() async throws {
+        let (view, blocker, _) = makePickerPage()
+        let url = URL(string: "https://picker.test/article")!
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><button id="covered" style="position:fixed;bottom:48px;left:48%">Video suggestions</button>
+            """)
+        try await waitFor(view, expression: "!!document.querySelector('#covered')")
+
+        let position = try await view.callAsyncJavaScript("""
+            \(ElementPickerScript.script)
+            const shadow = document.getElementById('kylmora-element-picker-root').shadowRoot;
+            const header = shadow.querySelector('.hud-header');
+            const rect = () => shadow.querySelector('.hud-bar').getBoundingClientRect();
+            header.setPointerCapture = () => {};
+            const oldTop = rect().top;
+            const button = document.getElementById('covered');
+            const target = button.getBoundingClientRect();
+            const wasCovered = document.elementFromPoint(target.x + 4, target.y + 4) !== button;
+            const pointer = (type, x, y) => header.dispatchEvent(
+              new PointerEvent(type, { pointerId: 1, button: 0, clientX: x, clientY: y }));
+            pointer('pointerdown', rect().left + 10, oldTop + 10);
+            pointer('pointermove', 40, 35);
+            pointer('lostpointercapture', 40, 35);
+            shadow.querySelector('.pick-surface').dispatchEvent(new MouseEvent('click', {
+              bubbles: true, composed: true, clientX: target.x + 4, clientY: target.y + 4
+            }));
+            const value = shadow.getElementById('kylmora-selector-input').value;
+            shadow.getElementById('kylmora-create-btn').click();
+            return [Math.round(rect().left), Math.round(rect().top), wasCovered, value];
+            """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [Any]
+        #expect(position?[0] as? Int == 30)
+        #expect(position?[1] as? Int == 25)
+        #expect(position?[2] as? Bool == true)
+        #expect(position?[3] as? String == "#covered")
+        try await waitFor(view, expression: "getComputedStyle(document.querySelector('#covered')).display === 'none'")
+        #expect(blocker.hiddenElementRules(for: url).map(\.selector) == ["#covered"])
+    }
+
+    @Test("H saves a clicked element or iframe while hovering and editing leave the picker open",
+          arguments: [false, true])
+    @MainActor
+    func blockWithH(frame: Bool) async throws {
+        let (view, blocker, settings) = makePickerPage()
+        let url = URL(string: "https://picker.test/article")!
+        let target = frame
+            ? #"<iframe id="target" sandbox srcdoc="<button>Ad</button>"></iframe>"#
+            : #"<button id="target">Suggestions</button>"#
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<!doctype html>\(target)<p>Article</p>")
+        try await waitFor(view, expression: "!!document.getElementById('target')")
+
+        let checks = try await view.callAsyncJavaScript("""
+            \(ElementPickerScript.script)
+            const host = document.getElementById('kylmora-element-picker-root');
+            const shadow = host.shadowRoot;
+            const picker = shadow.querySelector('.hud-bar');
+            const surface = shadow.querySelector('.pick-surface');
+            const input = shadow.getElementById('kylmora-selector-input');
+            const block = shadow.getElementById('kylmora-create-btn');
+            const target = document.getElementById('target');
+            const rect = target.getBoundingClientRect();
+            const x = rect.left + 8, y = rect.top + 8;
+            const safeHit = document.elementFromPoint(x, y) === host
+                && document.elementsFromPoint(x, y).includes(target);
+            const mouse = type => surface.dispatchEvent(new MouseEvent(type, {
+                bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y
+            }));
+            const key = (target, options = {}) => target.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'h', bubbles: true, cancelable: true, composed: true, ...options
+            }));
+            mouse('mousemove');
+            const hoverOnly = input.value === '#target' && key(target) && !block.disabled;
+            mouse('click');
+            const pickerFocused = shadow.activeElement === picker;
+            input.focus();
+            const typingAllowed = key(input) && !block.disabled;
+            picker.focus();
+            const modifierAllowed = key(picker, {metaKey: true}) && !block.disabled;
+            const consumed = !key(picker);
+            return [safeHit, hoverOnly, pickerFocused, typingAllowed, modifierAllowed, consumed];
+            """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [Bool]
+        #expect(checks == [true, true, true, true, true, true])
+        try await waitFor(view, expression: """
+            !document.getElementById('kylmora-element-picker-root') &&
+              getComputedStyle(document.getElementById('target')).display === 'none'
+            """)
+        #expect(blocker.hiddenElementRules(for: url).map(\.selector) == ["#target"])
+        #expect(settings.userRulesText.contains("picker.test###target"))
+    }
+
+    @Test("A saved rule can be unhidden live from the site's list while other rules stay saved")
+    @MainActor
+    func unhideFromList() async throws {
+        let (view, blocker, settings) = makePickerPage()
+        let url = URL(string: "https://picker.test/article")!
+        settings.userRulesText = """
+            ! Keep this comment
+            picker.test##.video-suggestions
+            picker.test##.chat-pane
+            other.test##.navigation
+            ##.shared-banner
+            """
+        blocker.compileUserRules()
+        let rule = try #require(blocker.hiddenElementRules(for: url).first)
+        #expect(blocker.description(for: rule) == "Video Suggestions")
+        blocker.addHiddenElement(rule, description: "Related videos")
+        #expect(blocker.description(for: rule) == "Related videos")
+        let article = """
+            <!doctype html><main class="video-suggestions">Suggestions</main><aside class="chat-pane">Chat</aside>
+            """
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: article)
+        try await waitFor(view, expression: "getComputedStyle(document.querySelector('.video-suggestions')).display === 'none'")
+        _ = try await view.evaluateJavaScript("window.__loadedBeforeUnhide = true")
+
+        let list = HiddenElementsViewController(url: url, blocker: blocker) {}
+        let table = try #require(UITestSupport.descendants(of: list.view).compactMap { $0 as? NSTableView }.first)
+        #expect(table.numberOfRows == 2)
+        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        let remove = try #require(UITestSupport.descendants(of: cell).compactMap { $0 as? NSButton }.first)
+        #expect(remove.alphaValue == 0)
+        #expect(remove.accessibilityLabel() == "Unhide Related videos")
+        cell.mouseEntered(with: NSEvent())
+        #expect(remove.alphaValue == 1)
+        cell.mouseExited(with: NSEvent())
+        #expect(remove.alphaValue == 0)
+        cell.mouseEntered(with: NSEvent())
+        remove.performClick(nil)
+
+        try await waitFor(view, expression: """
+            window.__loadedBeforeUnhide === true
+              && getComputedStyle(document.querySelector('.video-suggestions')).display !== 'none'
+              && getComputedStyle(document.querySelector('.chat-pane')).display === 'none'
+            """)
+        #expect(table.numberOfRows == 1)
+        #expect(blocker.hiddenElementRules(for: url).map(\.selector) == [".chat-pane"])
+        #expect(settings.userRulesText.contains("other.test##.navigation"))
+        #expect(settings.userRulesText.contains("##.shared-banner"))
+        #expect(settings.userRulesText.hasPrefix("! Keep this comment"))
+        #expect(settings.hiddenElementDescriptions[rule.line] == nil)
+        view.loadSimulatedRequest(URLRequest(url: url.appending(path: "again")), responseHTML: article)
+        try await waitFor(view, expression: """
+            location.pathname.endsWith('/again')
+              && getComputedStyle(document.querySelector('.video-suggestions')).display !== 'none'
+              && getComputedStyle(document.querySelector('.chat-pane')).display === 'none'
+            """)
+    }
+
+    @MainActor
+    private func makePickerPage() -> (WKWebView, ContentBlocker, Settings) {
+        let defaults = UserDefaults(suiteName: "kit.tests.picker.\(UUID().uuidString)")!
+        let settings = Settings(defaults: defaults)
+        let blocker = ContentBlocker(settings: settings)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        ElementPickerCoordinator(blocker: blocker).attach(configuration.userContentController)
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: configuration)
+        blocker.track(view)
+        return (view, blocker, settings)
+    }
+
+    @MainActor
+    private func waitFor(_ view: WKWebView, expression: String) async throws {
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(expression)) as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(try await view.evaluateJavaScript(expression) as? Bool == true)
     }
 
     @Test("Cookie consent auto-reject script contains major CMP handlers")

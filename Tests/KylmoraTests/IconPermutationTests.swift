@@ -144,30 +144,6 @@ struct IconPermutationTests {
         #expect(IconWell.describe(IconMenu.Current(isCustom: true)) == "Custom image")
     }
 
-    @Test("The header's mark comes and goes as the icon does")
-    func theHeaderMarkTogglesBothWays() {
-        // Two constraints swap as the mark appears and disappears. Going one
-        // way is half a test: it is the second switch that would break if both
-        // were ever active at once.
-        let button = MenuLabelButton()
-        func marks() -> [NSImageView] {
-            UITestSupport.descendants(of: button)
-                .compactMap { $0 as? NSImageView }
-                .filter { !$0.isHidden }
-        }
-        let mark = SpaceIcon.emoji("\u{1F680}").image(color: .systemBlue, title: "Work", side: 16)
-
-        button.show(title: "Work", icon: nil, accessibilityLabel: "Space", tooltip: nil)
-        #expect(marks().isEmpty)
-        button.show(title: "Work", icon: mark, accessibilityLabel: "Space", tooltip: nil)
-        #expect(marks().count == 1)
-        button.show(title: "Work", icon: nil, accessibilityLabel: "Space", tooltip: nil)
-        #expect(marks().isEmpty)
-        button.show(title: "Work", icon: mark, accessibilityLabel: "Space", tooltip: nil)
-        #expect(marks().count == 1)
-        button.layoutSubtreeIfNeeded()
-    }
-
     // MARK: - The menu
 
     @Test("The menu and the icons agree about what is chosen, both ways round")

@@ -14,7 +14,6 @@ struct SpaceLookTests {
         #expect(look.customColor == nil)
         #expect(look.allowsWebsiteThemeColor == false)
         #expect(look.alwaysShowsToolbarInFullScreen)
-        #expect(look.autoShowsSidebarInFullScreen)
         #expect(look.isOpaqueInFullScreen)
         #expect(look.showsBookmarksBar == false)
         #expect(look.washOpacity == 1, "The wash is at full strength until dialled down")

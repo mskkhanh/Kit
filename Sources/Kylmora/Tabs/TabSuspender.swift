@@ -81,7 +81,6 @@ final class TabSuspender {
                 protecting: session.visibleTabIDs,
                 idleThreshold: space.sleepDelay(global: settings.tabSuspensionDelay),
                 trigger: trigger,
-                cohorts: session.splitCohorts
             )
         }
 
@@ -122,8 +121,7 @@ final class TabSuspender {
                 protecting: session.visibleTabIDs,
                 threshold: threshold,
                 isPinned: { [session] in session.isPinned($0) },
-                isProviderManaged: { [session] in session.isInLiveFolder($0) },
-                cohorts: session.splitCohorts
+                isProviderManaged: { _ in false }
             )
             guard !stale.isEmpty else { continue }
             session.archive(stale)

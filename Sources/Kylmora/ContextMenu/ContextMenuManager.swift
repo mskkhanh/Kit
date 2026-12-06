@@ -18,12 +18,6 @@ final class ContextMenuManager: NSObject {
     /// Callback to copy a cleaned link without tracking parameters to the pasteboard.
     var onCopyCleanLink: ((URL) -> Void)?
 
-    /// Callback to open in Glance.
-    var onOpenGlance: ((URL, GlanceOriginHint, GlanceSource) -> Void)?
-    /// Callback to open in Little Arc.
-    var onOpenLittleArc: ((URL) -> Void)?
-    /// Callback to open in Split View.
-    var onOpenSplit: ((URL) -> Void)?
 
     private var selections: [ObjectIdentifier: (text: String, timestamp: Date)] = [:]
     private let settings: Settings
@@ -44,15 +38,21 @@ final class ContextMenuManager: NSObject {
           const handler = window.webkit?.messageHandlers?.\(Self.messageHandlerName);
           if (!handler) { return; }
 
-          function notifySelection() {
+          function notifySelection(event) {
             try {
               const selection = window.getSelection();
               const text = selection ? selection.toString().trim() : "";
-              handler.postMessage({ selection: text.slice(0, 500) });
+              const link = event.type === "contextmenu" || event.type === "mousedown"
+                ? event.composedPath().find(node => node.matches?.("a[href], area[href]"))?.href ?? ""
+                : undefined;
+              handler.postMessage({ selection: text.slice(0, 500), link: link ?? null });
             } catch (e) {}
           }
 
           document.addEventListener('selectionchange', notifySelection, { capture: true, passive: true });
+          document.addEventListener('mousedown', function(event) {
+            if (event.button === 2 || (event.button === 0 && event.ctrlKey)) notifySelection(event);
+          }, { capture: true, passive: true });
           document.addEventListener('contextmenu', notifySelection, { capture: true, passive: true });
         })();
         """
@@ -121,11 +121,6 @@ final class ContextMenuManager: NSObject {
             addCopyCleanLinkItem(menu, url: link)
         }
 
-        // 4. Add Link Actions (Glance, Little Arc, Split View)
-        if let link = pendingLink, settings.contextMenuGlanceActions {
-            addGlanceLinkActions(menu, url: link, in: webView)
-        }
-
         // 5. Add Screenshot Actions
         if settings.contextMenuCaptureScreenshot {
             addScreenshotActions(menu)
@@ -136,8 +131,21 @@ final class ContextMenuManager: NSObject {
             addInspectElementItem(menu, webView: webView)
         }
 
+        // Keep WebKit's original action and checked state when moving Loop.
+        moveYouTubeLoopToTop(in: menu, pageURL: webView.url)
+
+        addBlockElementItem(menu, webView: webView)
+
         // 7. Clean up consecutive and trailing/leading separators
         cleanSeparators(menu)
+    }
+
+    private func moveYouTubeLoopToTop(in menu: NSMenu, pageURL: URL?) {
+        guard let host = pageURL?.host()?.lowercased(),
+              host == "youtube.com" || host.hasSuffix(".youtube.com"),
+              let loop = menu.item(withTitle: "Loop"), menu.items.first !== loop else { return }
+        menu.removeItem(loop)
+        menu.insertItem(loop, at: 0)
     }
 
     private func filterMenuItems(_ menu: NSMenu) {
@@ -265,40 +273,6 @@ final class ContextMenuManager: NSObject {
         }
     }
 
-    private func addGlanceLinkActions(_ menu: NSMenu, url: URL, in webView: WKWebView) {
-        if !menu.items.contains(where: { $0.title == "Open Link in Glance" }) {
-            let glanceItem = NSMenuItem(
-                title: "Open Link in Glance",
-                action: #selector(openGlanceAction(_:)),
-                keyEquivalent: ""
-            )
-            glanceItem.target = self
-            glanceItem.representedObject = (url, webView)
-            menu.insertItem(glanceItem, at: min(2, menu.numberOfItems))
-        }
-
-        if !menu.items.contains(where: { $0.title == "Open Link in Little Arc" }) {
-            let littleArcItem = NSMenuItem(
-                title: "Open Link in Little Arc",
-                action: #selector(openLittleArcAction(_:)),
-                keyEquivalent: ""
-            )
-            littleArcItem.target = self
-            littleArcItem.representedObject = url
-            menu.insertItem(littleArcItem, at: min(3, menu.numberOfItems))
-        }
-
-        if !menu.items.contains(where: { $0.title == "Open Link in Split View" }) {
-            let splitItem = NSMenuItem(
-                title: "Open Link in Split View",
-                action: #selector(openSplitAction(_:)),
-                keyEquivalent: ""
-            )
-            splitItem.target = self
-            splitItem.representedObject = url
-            menu.insertItem(splitItem, at: min(4, menu.numberOfItems))
-        }
-    }
 
     private func addScreenshotActions(_ menu: NSMenu) {
         guard !menu.items.contains(where: { $0.title == "Capture Screenshot" }) else { return }
@@ -346,6 +320,22 @@ final class ContextMenuManager: NSObject {
         }
     }
 
+    private func addBlockElementItem(_ menu: NSMenu, webView: WKWebView) {
+        let action = #selector(blockElementAction(_:))
+        if let existing = menu.items.first(where: { $0.action == action }) {
+            menu.removeItem(existing)
+        }
+        guard ElementPickerCoordinator.canPick(on: webView.url) else { return }
+
+        // Put it after the second visible command, ahead of any divider.
+        let preceding = menu.items.enumerated().filter { !$0.element.isSeparatorItem && !$0.element.isHidden }.prefix(2)
+        let index = preceding.last.map { $0.offset + 1 } ?? 0
+        let item = NSMenuItem(title: "Block Element…", action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = webView
+        menu.insertItem(item, at: index)
+    }
+
     private func cleanSeparators(_ menu: NSMenu) {
         var toRemove: [NSMenuItem] = []
         var lastWasSeparator = true // Suppress leading separator
@@ -389,22 +379,11 @@ final class ContextMenuManager: NSObject {
         onCopyCleanLink?(url)
     }
 
-    @objc private func openGlanceAction(_ sender: NSMenuItem) {
-        guard let (url, webView) = sender.representedObject as? (URL, WKWebView) else { return }
-        let origin = GlanceLinkMonitor.shared.currentLink(in: webView)
-            .flatMap { GlanceLinkMonitor.shared.windowOrigin(of: $0, in: webView) }
-        onOpenGlance?(url, origin.map { .element($0) } ?? .centre, .contextMenu)
+    @objc private func blockElementAction(_ sender: NSMenuItem) {
+        ElementPickerCoordinator.shared.startPicking(in: sender.representedObject as? WKWebView)
     }
 
-    @objc private func openLittleArcAction(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        onOpenLittleArc?(url)
-    }
 
-    @objc private func openSplitAction(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        onOpenSplit?(url)
-    }
 
     @objc private func inspectElementAction(_ sender: NSMenuItem) {
         guard let webView = sender.representedObject as? WKWebView else { return }
@@ -430,6 +409,11 @@ extension ContextMenuManager: WKScriptMessageHandler {
                   let text = body["selection"] as? String,
                   let webView = message.webView else { return }
             self.recordSelection(text, for: webView)
+            if let link = body["link"] as? String, let browser = webView as? BrowserWebView {
+                let url = URL(string: link)
+                let scheme = url?.scheme?.lowercased()
+                browser.contextMenuLink = scheme == "https" || scheme == "http" ? url.map { ($0, .now) } : nil
+            }
         }
     }
 }

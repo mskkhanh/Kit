@@ -1,15 +1,13 @@
 import AppKit
 
 /// Every shortcut on one page, grouped the way the Shortcuts pane groups
-/// them, with custom commands at the end. ⌘/ opens it.
+/// them. ⌘/ opens it.
 @MainActor
 final class ShortcutCheatSheetWindowController: NSWindowController {
     private let manager: ShortcutManager
-    private let automations: AutomationService
 
-    init(manager: ShortcutManager = .shared, automations: AutomationService = .shared) {
+    init(manager: ShortcutManager = .shared) {
         self.manager = manager
-        self.automations = automations
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 640),
             styleMask: [.titled, .closable, .resizable],
@@ -42,14 +40,6 @@ final class ShortcutCheatSheetWindowController: NSWindowController {
             for definition in definitions {
                 let keys = manager.displayString(for: definition.id)
                 rows.append(Row(heading: nil, title: definition.title, keys: keys.isEmpty ? "—" : keys))
-            }
-        }
-        let commands = automations.rules.rules.filter { $0.isEnabled && $0.trigger.kind == .manual }
-        if !commands.isEmpty {
-            rows.append(Row(heading: "Custom commands", title: "", keys: ""))
-            for command in commands {
-                let keys = manager.displayString(for: AutomationService.commandPrefix + command.id.uuidString)
-                rows.append(Row(heading: nil, title: command.name, keys: keys.isEmpty ? "palette only" : keys))
             }
         }
         return rows

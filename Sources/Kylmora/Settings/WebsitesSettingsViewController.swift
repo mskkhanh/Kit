@@ -10,6 +10,7 @@ final class WebsitesSettingsViewController: NSViewController, SettingsWidePane {
     private var categoryRows: [SiteSettingCategory: SettingsRailRow] = [:]
     private let sitesTable = NSTableView()
     private let defaultPopUp = NSPopUpButton()
+    private lazy var defaultChoice = SettingsChoiceControl(popUp: defaultPopUp)
     private let instruction = NSTextField(labelWithString: "")
     private let removeButton = NSButton(title: "", target: nil, action: nil)
     private var category: SiteSettingCategory = .pageZoom
@@ -71,7 +72,7 @@ final class WebsitesSettingsViewController: NSViewController, SettingsWidePane {
         let defaultLabel = NSTextField(labelWithString: "Default setting for all websites:")
         defaultPopUp.target = self
         defaultPopUp.action = #selector(defaultChanged)
-        let defaultRow = NSStackView(views: [defaultLabel, NSView(), SettingsForm.fill(defaultPopUp)])
+        let defaultRow = NSStackView(views: [defaultLabel, NSView(), defaultChoice])
         defaultRow.orientation = .horizontal
         defaultRow.alignment = .centerY
         defaultRow.translatesAutoresizingMaskIntoConstraints = false
@@ -212,7 +213,7 @@ final class WebsitesSettingsViewController: NSViewController, SettingsWidePane {
 
     // MARK: - State
 
-    private func show(_ category: SiteSettingCategory) {
+    func show(_ category: SiteSettingCategory) {
         self.category = category
         for (each, row) in categoryRows { row.isChosen = each == category }
         defaultPopUp.removeAllItems()
@@ -227,6 +228,7 @@ final class WebsitesSettingsViewController: NSViewController, SettingsWidePane {
         if let index = category.options.firstIndex(where: { $0.id == current }) {
             defaultPopUp.selectItem(at: index)
         }
+        defaultChoice.refreshOptions()
         hosts = state.configuredHosts(for: category)
         sitesTable.reloadData()
         let header = sitesTable.headerView?.frame.height ?? 0

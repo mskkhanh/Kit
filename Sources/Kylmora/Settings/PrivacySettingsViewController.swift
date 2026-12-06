@@ -118,7 +118,7 @@ final class PrivacySettingsViewController: NSViewController {
             box.action = #selector(antiFingerprintingChanged)
             form.addRow("", box)
         }
-        form.addNote("Prevents tracking scripts from fingerprinting your device through Canvas, WebGL, AudioContext, or hardware specs. Each Space uses independent seeded noise.")
+        form.addNote("Prevents tracking scripts from fingerprinting your device through Canvas, WebGL, AudioContext, or hardware specs.")
 
         form.addSection("Content blocker")
         for (control, selector) in [
@@ -310,7 +310,7 @@ final class PrivacySettingsViewController: NSViewController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Reset Kit?"
-        alert.informativeText = "History, cookies and every space's website data are erased, and open pages reload signed out. Spaces, bookmarks and settings are kept."
+        alert.informativeText = "History, cookies and website data are erased. Open pages reload signed out. Bookmarks and settings are kept."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, let session else { return }
@@ -508,7 +508,7 @@ final class WebsiteDataViewController: NSViewController {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 420))
         let title = NSTextField(labelWithString: "Website Data")
         title.font = .systemFont(ofSize: 17, weight: .bold)
-        let blurb = NSTextField(wrappingLabelWithString: "Every site that has stored something in any of your spaces. Removing a site's data signs you out of it there.")
+        let blurb = NSTextField(wrappingLabelWithString: "Sites that have stored data in Kit. Removing a site's data signs you out there.")
         blurb.font = .systemFont(ofSize: 12)
         blurb.textColor = .secondaryLabelColor
 

@@ -27,8 +27,8 @@ final class FaviconImageView: NSImageView {
     private var token: String?
     private var load: Task<Void, Never>?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(side: CGFloat = FaviconImageView.side) {
+        super.init(frame: .zero)
         imageScaling = .scaleProportionallyDown
         contentTintColor = .tertiaryLabelColor
         // The row's accessibility label already names the site; a second
@@ -36,8 +36,8 @@ final class FaviconImageView: NSImageView {
         setAccessibilityElement(false)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.side),
-            heightAnchor.constraint(equalToConstant: Self.side)
+            widthAnchor.constraint(equalToConstant: side),
+            heightAnchor.constraint(equalToConstant: side)
         ])
     }
 
@@ -51,6 +51,13 @@ final class FaviconImageView: NSImageView {
     /// to read the page's declared icons. Pass `nil` for a tab that is not
     /// loaded; discovery falls back to the `/favicon.ico` convention.
     func show(for pageURL: URL, in webView: WKWebView?, isPrivate: Bool) {
+        if WebsiteBlocks.shared.contains(pageURL) {
+            let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Website blocked")
+            lock?.isTemplate = true
+            reset(to: lock)
+            contentTintColor = .tertiaryLabelColor
+            return
+        }
         let host = FaviconSource.cacheKey(for: pageURL)
         guard let host else {
             reset(to: nil)

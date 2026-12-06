@@ -73,7 +73,8 @@ final class FaviconService {
     /// Returns `nil` when the site has no usable icon, which the caller shows
     /// as the generic placeholder rather than inventing something.
     func image(for pageURL: URL, webView: WKWebView?, isPrivate: Bool) async -> NSImage? {
-        guard let host = FaviconSource.cacheKey(for: pageURL) else { return nil }
+        guard !WebsiteBlocks.shared.contains(pageURL),
+              let host = FaviconSource.cacheKey(for: pageURL) else { return nil }
 
         let cached = memory.object(forKey: host as NSString)
         // A page-declared icon is as good as it gets; nothing would improve it.
@@ -98,6 +99,7 @@ final class FaviconService {
             links = await declaredLinks(in: webView)
             rememberDOMQuery(for: host)
         }
+        guard !WebsiteBlocks.shared.contains(pageURL), !Task.isCancelled else { return nil }
 
         let source: FaviconSourceKind = links.isEmpty ? .convention : .dom
         // The DOM had nothing new to say and the guess is already cached.

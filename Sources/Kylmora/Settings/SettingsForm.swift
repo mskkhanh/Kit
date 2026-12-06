@@ -840,7 +840,6 @@ final class SettingsCardView: SettingsPlateView {
         fill = Style.Colors.settingsGlass
         stroke = Style.Colors.settingsCardStroke
         cornerRadius = Style.SettingsUI.cardRadius
-        elevated = true
 
         // Clipped one level in, so nothing inside squares off the corners and
         // the card's own layer stays free to cast a shadow.

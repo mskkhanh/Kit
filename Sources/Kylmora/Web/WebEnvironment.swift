@@ -118,9 +118,6 @@ final class WebEnvironment {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
 
-        // Glance records the link under the pointer on mousedown, in a content
-        // world the page cannot reach.
-        GlanceLinkMonitor.shared.install(in: configuration)
         ContextMenuManager.shared.install(in: configuration)
 
         // The chosen filter lists, applied inside WebKit.
@@ -138,22 +135,10 @@ final class WebEnvironment {
         FormAutofill.shared.attach(configuration.userContentController)
         // Site Boosts (custom CSS, JS, and Universal Dark Mode).
         BoostCoordinator.shared.attach(configuration.userContentController)
-        // Link hints and Vim-style keyboard navigation.
-        LinkHintsCoordinator.shared.attach(configuration.userContentController)
-        VimNavigationCoordinator.shared.attach(configuration.userContentController)
-        // Reader Mode, Speech, and Reading List.
+        // Reader Mode and Reading List.
         ReaderModeController.shared.attach(configuration.userContentController)
         // The space's default fonts.
         WebFontStyling.install(fonts(for: identity), in: configuration.userContentController)
-
-        // Extensions' content scripts reach every page made here.
-        if #available(macOS 15.4, *) {
-            configuration.webExtensionController = ExtensionManager.shared.controller
-            if ExtensionManager.isLogging {
-                NSLog("kylmora.extension: configuration made with controller, %d contexts loaded",
-                      ExtensionManager.shared.controller.extensionContexts.count)
-            }
-        }
 
         return configuration
     }
@@ -165,14 +150,16 @@ final class WebEnvironment {
     /// Wraps a configuration WebKit handed us (the `window.open` path), so those
     /// web views get the same affordances as ones we create ourselves.
     func makeWebView(frame: NSRect = .zero, configuration: WKWebViewConfiguration) -> WKWebView {
-        // Subclassed only to add "Open Link in Glance" to the page's context
-        // menu: WebKit exposes no delegate hook for it on macOS.
-        let webView = GlanceWebView(frame: frame, configuration: configuration)
+        let webView = BrowserWebView(frame: frame, configuration: configuration)
+        // Use a dark surface while WebKit has no page background to draw.
+        webView.underPageBackgroundColor = Style.Colors.pageLoadingFill
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         if #available(macOS 13.3, *) {
             webView.isInspectable = true
         }
+        BoostCoordinator.shared.track(webView)
+        ContentBlocker.shared.track(webView)
         return webView
     }
 }

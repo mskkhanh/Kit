@@ -17,6 +17,10 @@ enum URLResolver {
         resolve(input, using: engine, engines: [])
     }
 
+    static func isAddressInput(_ text: String) -> Bool {
+        explicitScheme(of: text) != nil || looksLikeHost(text)
+    }
+
     /// As above, with quick searches: a first word that is an engine's
     /// keyword, followed by anything, searches that engine instead.
     static func resolve(_ input: String, using engine: SearchEngine, engines: [SearchEngine]) -> URL? {

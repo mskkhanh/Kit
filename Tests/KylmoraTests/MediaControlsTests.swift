@@ -1,5 +1,6 @@
 import Testing
 import AppKit
+import WebKit
 @testable import Kylmora
 
 private final class Box<T>: @unchecked Sendable {
@@ -71,189 +72,61 @@ struct MediaControlsTests {
         #expect(tab.isInPictureInPicture)
         #expect(notified.value)
 
-        tab.requestPictureInPicture(autoTriggered: true)
-        #expect(tab.wasAutoPictureInPicture)
-
-        tab.exitPictureInPicture()
-        #expect(!tab.wasAutoPictureInPicture)
+        tab.setPictureInPicture(false)
+        #expect(!tab.isInPictureInPicture)
     }
 
-    @Test("Tab switching auto-triggers PiP when playing video and restores on return")
-    func testAutoPictureInPictureTabSwitch() {
-        let settings = Settings.shared
-        let originalAutoPiP = settings.autoPictureInPicture
-        defer { settings.autoPictureInPicture = originalAutoPiP }
-        settings.autoPictureInPicture = true
 
-        let session = BrowserSession(database: nil)
-        let tab1 = session.newTab()
-        let tab2 = session.newTab()
 
-        session.selectTab(tab1)
-        tab1.setMediaState(
-            isPlaying: true,
-            hasAudio: true,
-            hasVideo: true,
-            isMuted: false,
-            title: "Video 1",
-            artist: "Channel 1"
-        )
-
-        #expect(tab1.hasPlayingVideo)
-        #expect(!tab1.isInPictureInPicture)
-
-        // Switching to tab2 should auto-trigger PiP on tab1
-        session.selectTab(tab2)
-        #expect(tab1.wasAutoPictureInPicture)
-
-        // Simulate WKWebView confirming PiP was entered
-        tab1.setPictureInPicture(true)
-
-        // Switching back to tab1 should exit PiP
-        session.selectTab(tab1)
-        #expect(!tab1.wasAutoPictureInPicture)
-    }
-
-    @Test("Disabling auto PiP prevents auto-triggering on tab switch")
-    func testAutoPiPDisabled() {
-        let settings = Settings.shared
-        let originalAutoPiP = settings.autoPictureInPicture
-        defer { settings.autoPictureInPicture = originalAutoPiP }
-        settings.autoPictureInPicture = false
-
-        let session = BrowserSession(database: nil)
-        let tab1 = session.newTab()
-        let tab2 = session.newTab()
-
-        session.selectTab(tab1)
-        tab1.setMediaState(
-            isPlaying: true,
-            hasAudio: true,
-            hasVideo: true,
-            isMuted: false,
-            title: "Video 1",
-            artist: "Channel 1"
-        )
-
-        session.selectTab(tab2)
-        #expect(!tab1.wasAutoPictureInPicture)
-    }
-
-    @Test("TabRowContent and TabRowView report audio and mute states")
-    func testTabRowAudioState() {
-        let contentPlaying = TabRowContent(
-            title: "Music Stream",
-            isPlayingAudio: true,
-            isMuted: false
-        )
-        #expect(contentPlaying.isPlayingAudio)
-        #expect(!contentPlaying.isMuted)
-
-        let row = TabRowView()
-        row.configure(contentPlaying)
-        #expect(row.accessibilityLabel()?.contains("playing audio") == true)
-
-        let contentMuted = TabRowContent(
-            title: "Music Stream",
-            isPlayingAudio: true,
-            isMuted: true
-        )
-        row.configure(contentMuted)
-        #expect(row.accessibilityLabel()?.contains("muted") == true)
-    }
-
-    @Test("SidebarNowPlayingView updates state correctly")
-    func testSidebarNowPlayingView() {
-        let nowPlaying = SidebarNowPlayingView()
-        #expect(nowPlaying.isHidden)
-
-        let tab = Tab(url: URL(string: "https://music.apple.com")!, identity: .standard)
-        nowPlaying.update(with: tab)
-        #expect(nowPlaying.isHidden)
-
-        tab.setMediaState(
-            isPlaying: true,
-            hasAudio: true,
-            hasVideo: false,
-            isMuted: false,
-            title: "Bohemian Rhapsody",
-            artist: "Queen"
-        )
-        nowPlaying.update(with: tab)
-        #expect(!nowPlaying.isHidden)
-
-        let selected = Box<Tab?>(nil)
-        nowPlaying.onSelectTab = { t in
-            selected.value = t
+    @Test("Closing a Facebook Reel stops its media without pausing the feed", arguments: ["remove", "hide", "leave"])
+    func dismissesFacebookReel(method: String) async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        SitePolicy().attach(configuration.userContentController)
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        let url = try #require(URL(string: "https://www.facebook.com/"))
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html>
+            <audio id="feed" loop></audio>
+            <div id="viewer" role="dialog"><video id="reel" loop></video></div>
+            """)
+        let ready = "!!document.getElementById('reel')"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
         }
+        try #require(try await view.evaluateJavaScript(ready) as? Bool == true)
 
-        // Calling update with nil tab hides it again
-        nowPlaying.update(with: nil)
-        #expect(nowPlaying.isHidden)
-    }
-
-    @Test("A long track title does not shove the sidebar wider")
-    func nowPlayingYieldsRatherThanWidenTheSidebar() {
-        // The card's width is pinned to the sidebar's, and the split view holds
-        // the sidebar at `.defaultLow` -- so anything the card insists on, the
-        // sidebar is widened to grant. A YouTube title is long, and the card
-        // appears the moment a video starts: the sidebar was shoved wide on
-        // opening YouTube and could not be dragged back, because every layout
-        // pass asked for the width again.
-        func fittingWidth(forTitle title: String, artist: String) -> CGFloat {
-            let nowPlaying = SidebarNowPlayingView()
-            let tab = Tab(url: URL(string: "https://www.youtube.com/watch?v=x")!, identity: .standard)
-            tab.setMediaState(
-                isPlaying: true,
-                hasAudio: true,
-                hasVideo: true,
-                isMuted: false,
-                title: title,
-                artist: artist
-            )
-            nowPlaying.update(with: tab)
-            nowPlaying.layoutSubtreeIfNeeded()
-            return nowPlaying.fittingSize.width
+        _ = try await view.callAsyncJavaScript("""
+            function startPlayer(media) {
+                let paused = false;
+                Object.defineProperty(media, 'paused', {get: () => paused});
+                media.pause = () => {
+                    paused = true;
+                    media.dispatchEvent(new Event('pause'));
+                };
+                media.dispatchEvent(new Event('play'));
+            }
+            const viewer = document.getElementById('viewer');
+            const reel = document.getElementById('reel');
+            window.reelForTest = reel;
+            startPlayer(document.getElementById('feed'));
+            if (method === 'leave') {
+                document.body.append(reel);
+                history.pushState({}, '', '/reel/123');
+            }
+            startPlayer(reel);
+            if (method === 'remove') viewer.remove();
+            if (method === 'hide') viewer.style.display = 'none';
+            if (method === 'leave') history.back();
+            """, arguments: ["method": method], in: nil, contentWorld: .page)
+        let reelPaused = "window.reelForTest.paused"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(reelPaused) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
         }
-
-        let short = fittingWidth(forTitle: "Hi", artist: "A")
-        let long = fittingWidth(
-            forTitle: String(repeating: "A very long video title indeed ", count: 8),
-            artist: String(repeating: "A rather long channel name ", count: 8)
-        )
-
-        #expect(long == short, "the title truncates, it does not ask for room")
-        #expect(
-            long < Style.Metrics.sidebarWidth,
-            "what it asks for is under the sidebar's resting width, so playing something cannot push the divider out"
-        )
-    }
-
-    @Test("The track title still gets the room between the icon and the controls")
-    func nowPlayingTitleIsNotSqueezedToNothing() {
-        // The other side of the fix above: the labels yield at a priority below
-        // their own hugging, so left to choose their width they would choose
-        // none and the title would vanish. The gap is handed to them instead.
-        let nowPlaying = SidebarNowPlayingView()
-        let tab = Tab(url: URL(string: "https://www.youtube.com/watch?v=x")!, identity: .standard)
-        tab.setMediaState(
-            isPlaying: true,
-            hasAudio: true,
-            hasVideo: true,
-            isMuted: false,
-            title: "A very long video title indeed, the kind YouTube gives you",
-            artist: "Some Channel"
-        )
-        nowPlaying.update(with: tab)
-        nowPlaying.frame = NSRect(x: 0, y: 0, width: Style.Metrics.sidebarWidth, height: 44)
-        nowPlaying.layoutSubtreeIfNeeded()
-
-        let labels = UITestSupport.textFields(in: nowPlaying)
-        #expect(!labels.isEmpty, "the card has labels to measure")
-        #expect(
-            labels.allSatisfy { $0.frame.width > 0 },
-            "the title is truncated to fit, not squeezed out of existence"
-        )
+        #expect(try await view.evaluateJavaScript(reelPaused) as? Bool == true)
+        #expect(try await view.evaluateJavaScript("document.getElementById('feed').paused") as? Bool == false)
     }
 
     @Test("Command catalog includes Picture in Picture and Mute commands")

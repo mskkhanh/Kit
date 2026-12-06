@@ -6,7 +6,7 @@ import Testing
 @Suite("Toolbar layout")
 @MainActor
 struct ToolbarLayoutTests {
-    private let names = ["Shield", "Translate Page", "Reader Mode", "Share", "Page Menu"]
+    private let names = ["Shield", "Translate Page", "Reader Mode", "Share", "Add Bookmark"]
 
     @Test("The default layout keeps every button in its default order")
     func defaults() {
@@ -18,10 +18,10 @@ struct ToolbarLayoutTests {
 
     @Test("Hidden buttons go, ordered ones lead, unknown ones keep their place")
     func arranging() {
-        var layout = ToolbarLayout(order: ["Share", "Shield", "Long Gone"], hidden: ["Reader Mode", "Never Seen"])
-        #expect(layout.arrange(names, label: { $0 }) == ["Share", "Shield", "Translate Page", "Page Menu"])
-        layout.move("Page Menu", by: -1)
-        #expect(layout.fullOrder().firstIndex(of: "Page Menu")! < layout.fullOrder().firstIndex(of: "Add Bookmark")!)
+        var layout = ToolbarLayout(order: ["Page Menu", "Share", "Shield", "Long Gone"], hidden: ["Reader Mode", "Never Seen"])
+        #expect(layout.arrange(names, label: { $0 }) == ["Share", "Shield", "Translate Page", "Add Bookmark"])
+        layout.move("Add Bookmark", by: -1)
+        #expect(layout.fullOrder().suffix(2) == ["Add Bookmark", "Find in Page"])
         layout.move("Shield", by: -5)
         #expect(layout.fullOrder().first == "Share", "moving past the start does nothing")
         layout.setHidden("Reader Mode", false)
@@ -39,7 +39,7 @@ struct ToolbarLayoutTests {
 
         var layout = ToolbarLayout()
         layout.setHidden("Share", true)
-        layout.move("Page Menu", by: -1)
+        layout.move("Add Bookmark", by: -1)
         settings.toolbarLayout = layout
         #expect(settings.toolbarLayout == layout)
         settings.toolbarLayout = layout

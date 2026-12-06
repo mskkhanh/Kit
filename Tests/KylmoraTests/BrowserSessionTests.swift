@@ -30,6 +30,49 @@ struct BrowserSessionTests {
         #expect(session.activeTab?.isLoaded == false)
     }
 
+    @Test("Legacy workspaces merge without losing selected tabs, WebKit stores or archived tabs")
+    func restoresOneBrowsingCollection() throws {
+        let store = TestSession.make().1
+        let defaults = UserDefaults(suiteName: "kit.single.\(UUID().uuidString)")!
+        let settings = Settings(defaults: defaults)
+        settings.restoresSession = true
+        let primaryTab = SessionSnapshot.Tab(url: url("https://one.example/"))
+        let isolatedTab = SessionSnapshot.Tab(url: url("https://two.example/"))
+        let archivedTab = SessionSnapshot.Tab(url: url("https://archive.example/"))
+        let isolated = Space.Identity.isolated(UUID())
+        let legacy = SessionSnapshot(spaces: [
+            SessionSnapshot.Space(name: "Personal", tabs: [primaryTab], identity: .standard),
+            SessionSnapshot.Space(name: "Work", tabs: [isolatedTab], identity: isolated,
+                                  archivedTabs: [.init(tab: archivedTab, archivedAt: .now)]),
+            SessionSnapshot.Space(name: "Private", tabs: [.init(url: url("https://private.example/"))],
+                                  identity: .ephemeral(UUID()))
+        ], activeSpaceIndex: 1)
+        try store.save(legacy)
+
+        let session = BrowserSession(database: nil, sessionStore: store, settings: settings,
+                                     usesSingleBrowsingCollection: true)
+        #expect(session.spaces.count == 1)
+        #expect(session.allTabs.map(\.url) == [primaryTab.url, isolatedTab.url])
+        #expect(session.activeTab?.url == isolatedTab.url)
+        #expect(session.activeTab?.identity == isolated)
+        #expect(session.storedIdentities.contains(isolated))
+        #expect(session.snapshot().spaces.first?.archivedTabs?.first?.tab.websiteDataIdentity == isolated)
+        #expect(session.addSpace(named: "Ignored") === session.activeSpace)
+        session.saveNow()
+        let restored = BrowserSession(database: nil, sessionStore: store, settings: settings,
+                                      usesSingleBrowsingCollection: true)
+        #expect(restored.spaces.count == 1)
+        #expect(restored.activeTab?.identity == isolated)
+
+        let incoming = SessionSnapshot(spaces: [
+            SessionSnapshot.Space(name: "Incoming", tabs: [.init(url: url("https://import.example/"))],
+                                  identity: .standard)
+        ], activeSpaceIndex: 0)
+        restored.mergeSnapshot(incoming)
+        #expect(restored.spaces.count == 1)
+        #expect(restored.allTabs.contains { $0.url.host == "import.example" })
+    }
+
     @Test("New tabs append and become active")
     func newTabAppendsAndSelects() {
         let session = TestSession.make().0
@@ -274,48 +317,6 @@ struct ClosedTabTests {
         let tab = session.newTab(url: url("https://secret.example"))
         session.closeTab(tab)
         #expect(session.canReopenClosedTab == false)
-    }
-}
-
-@Suite("Live folders open tabs through the session")
-@MainActor
-struct LiveFolderDelegateTests {
-    @Test("An item becomes a background tab in the folder, titled before it loads")
-    func opensItemInFolder() {
-        let session = TestSession.make().0
-        let personal = session.activeSpace
-        let folder = session.createGroup(named: "Feed")
-        let work = session.addSpace(named: "Work")
-        #expect(session.activeSpace === work)
-
-        let item = LiveFolderItem(
-            id: "1", title: "Hello", url: URL(string: "https://feed.example/1")!, subtitle: nil, date: nil
-        )
-        let id = session.liveFolderManager(session.liveFolders, openTabFor: item, inFolder: folder.id)
-
-        // Into the folder's space, not the one the user is looking at.
-        let tab = personal.tabs.first { $0.id == id }
-        #expect(tab != nil)
-        #expect(tab?.groupID == folder.id)
-        #expect(tab?.displayTitle == "Hello")
-        #expect(session.activeSpace === work)
-        #expect(work.tabs.allSatisfy { $0.id != id })
-    }
-
-    @Test("Stale items close only their own tabs")
-    func closesStaleTabs() {
-        let session = TestSession.make().0
-        let folder = session.createGroup(named: "Feed")
-        let item = LiveFolderItem(
-            id: "1", title: "Old", url: URL(string: "https://feed.example/old")!, subtitle: nil, date: nil
-        )
-        let id = session.liveFolderManager(session.liveFolders, openTabFor: item, inFolder: folder.id)!
-        let mine = session.newTab(url: URL(string: "https://mine.example")!)
-
-        session.liveFolderManager(session.liveFolders, closeTabs: [id, mine.id], inFolder: folder.id)
-        #expect(session.activeSpace.tabs.allSatisfy { $0.id != id })
-        // Not in the folder, so not the manager's to close, whatever it says.
-        #expect(session.activeSpace.tabs.contains { $0 === mine })
     }
 }
 

@@ -1,97 +1,81 @@
-import Foundation
+import AppKit
 import Testing
+import WebKit
 @testable import Kylmora
 
-/// A background tab keeps its own live web view, and WebKit does not pause its
-/// media just because it left the screen. `updateMediaSuspension` is what stops
-/// a video or song playing on behind whatever is in front of it, and what keeps
-/// two media tabs from playing at once. These check the model side of that: only
-/// the tabs in `visibleTabIDs` are left playing, every other one is paused.
-@Suite("Background media suspension")
+@Suite("Background playback")
 @MainActor
-struct MediaSuspensionTests {
-    private func url(_ s: String) -> URL { URL(string: s)! }
-
-    @Test("Only the visible tab may play; every other loaded tab is paused")
-    func onlyVisiblePlays() {
+struct BackgroundPlaybackTests {
+    @Test("Audio continues after switching tabs and pauses when its tab closes")
+    func audioContinuesUntilTabCloses() async throws {
         let session = TestSession.make().0
-        let a = session.activeTab!
-        let b = session.newTab(url: url("https://b.example"))
-        let c = session.newTab(url: url("https://c.example"))
-        session.selectTab(a)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        defer { window.orderOut(nil) }
 
-        session.updateMediaSuspension()
-        #expect(a.isMediaSuspended == false)
-        #expect(b.isMediaSuspended)
-        #expect(c.isMediaSuspended)
+        let playing = try #require(session.activeTab)
+        let webView = playing.webView()
+        window.orderFront(nil)
+        webView.loadHTMLString("""
+            <audio id="player" loop></audio>
+            <script>
+            const bytes = new Uint8Array(32044);
+            const wav = new DataView(bytes.buffer);
+            bytes.set(new TextEncoder().encode('RIFF'), 0);
+            wav.setUint32(4, 32036, true);
+            bytes.set(new TextEncoder().encode('WAVEfmt '), 8);
+            wav.setUint32(16, 16, true);
+            wav.setUint16(20, 1, true);
+            wav.setUint16(22, 1, true);
+            wav.setUint32(24, 8000, true);
+            wav.setUint32(28, 8000, true);
+            wav.setUint16(32, 1, true);
+            wav.setUint16(34, 8, true);
+            bytes.set(new TextEncoder().encode('data'), 36);
+            wav.setUint32(40, 32000, true);
+            bytes.fill(128, 44);
+            player.src = 'data:audio/wav;base64,' + btoa(String.fromCharCode(...bytes));
+            </script>
+            """, baseURL: nil)
+        for _ in 0..<40 {
+            if (try? await webView.evaluateJavaScript("document.querySelector('#player')?.readyState ?? 0") as? Int) ?? 0 >= 2 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        _ = try await webView.callAsyncJavaScript("await player.play(); return !player.paused",
+                                                  arguments: [:], in: nil, contentWorld: .page)
+        let otherTab = session.newTab(url: URL(string: "about:blank")!)
+        #expect(session.activeTab === otherTab)
+        let before = try await webView.evaluateJavaScript("player.currentTime") as? Double ?? 0
+        var advanced = false
+        for _ in 0..<30 {
+            try await Task.sleep(for: .milliseconds(100))
+            let current = try await webView.evaluateJavaScript("player.currentTime") as? Double ?? 0
+            if current != before {
+                advanced = true
+                break
+            }
+        }
+        let paused = try await webView.evaluateJavaScript("player.paused") as? Bool
+        #expect(paused == false)
+        #expect(advanced)
+
+        #expect(session.closeTab(playing))
+        for _ in 0..<40 {
+            if (try? await webView.evaluateJavaScript("player.paused") as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(try await webView.evaluateJavaScript("player.paused") as? Bool == true)
     }
 
-    @Test("Switching tab resumes the new one and pauses the one left behind")
-    func switchingTabMovesPlayback() {
+    @Test("Idle and memory-pressure sweeps preserve a tab playing media")
+    func playingTabStaysLoaded() {
         let session = TestSession.make().0
-        let a = session.activeTab!
-        let b = session.newTab(url: url("https://b.example"))
-        session.selectTab(a)
-        session.updateMediaSuspension()
-        #expect(a.isMediaSuspended == false)
-        #expect(b.isMediaSuspended)
-
-        session.selectTab(b)
-        session.updateMediaSuspension()
-        #expect(b.isMediaSuspended == false)
-        #expect(a.isMediaSuspended)
-    }
-
-    @Test("Switching space pauses the media in the space left behind")
-    func switchingSpacePausesTheOther() {
-        let session = TestSession.make().0
-        let personal = session.activeSpace
-        let personalTab = session.activeTab!
-
-        // addSpace makes the new space active and gives it a tab.
-        _ = session.addSpace(named: "Work")
-        let workTab = session.activeTab!
-        session.updateMediaSuspension()
-        #expect(workTab.isMediaSuspended == false)
-        #expect(personalTab.isMediaSuspended)
-
-        session.selectSpace(personal)
-        session.updateMediaSuspension()
-        #expect(personalTab.isMediaSuspended == false)
-        #expect(workTab.isMediaSuspended)
-    }
-
-    @Test("Both panes of a split keep playing; a tab outside it does not")
-    func splitPanesBothPlay() {
-        let session = TestSession.make().0
-        let a = session.activeTab!
-        let b = session.newTab(url: url("https://b.example"))
-        let c = session.newTab(url: url("https://c.example"))
-
-        #expect(session.splitTabs([a, b]))
-        session.updateMediaSuspension()
-        #expect(session.visibleTabIDs == Set([a.id, b.id]))
-        #expect(a.isMediaSuspended == false)
-        #expect(b.isMediaSuspended == false)
-        #expect(c.isMediaSuspended)
-    }
-
-    @Test("A tab created in the background starts paused")
-    func backgroundTabStartsPaused() {
-        let session = TestSession.make().0
-        let bg = session.newTab(url: url("https://bg.example"), select: false)
-        session.updateMediaSuspension()
-        #expect(bg.isMediaSuspended)
-        #expect(session.activeTab?.isMediaSuspended == false)
-    }
-
-    @Test("With no tab on screen, nothing is left playing")
-    func nothingVisibleSuspendsEverything() {
-        let session = TestSession.make().0
-        let a = session.activeTab!
-        session.activeSpace.setActiveTabID(nil)
-        session.updateMediaSuspension()
-        #expect(session.visibleTabIDs.isEmpty)
-        #expect(a.isMediaSuspended)
+        let playing = session.activeTab!
+        _ = playing.webView()
+        playing.setMediaState(isPlaying: true, hasAudio: true, hasVideo: false, isMuted: false, title: "", artist: "")
+        _ = session.newTab()
+        let chosen = TabSuspension.candidates(among: session.allTabs, protecting: session.visibleTabIDs,
+                                             idleThreshold: 0, trigger: .memoryCritical)
+        #expect(!chosen.contains { $0 === playing })
     }
 }

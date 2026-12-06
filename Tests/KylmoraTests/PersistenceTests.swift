@@ -36,6 +36,29 @@ struct BrowserDatabaseTests {
         #expect(try await database.suggestions(matching: "nothinghere").isEmpty)
     }
 
+    @Test("A single letter suggests a frequently visited host stored with www")
+    func suggestsVisitedHostFromOneLetter() async throws {
+        let (database, file) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        try await record(database, "www.youtube.com/", title: "YouTube", times: 3)
+        try await record(database, "yours.example", title: "Another site")
+        let url = try #require(URL(string: "http://www.yesteryear.example/"))
+        try await database.recordVisit(url: url, title: "HTTP site", key: AddressFormatter.display(url))
+
+        let history = try await database.suggestions(matching: "y")
+        #expect(history.map(\.title).contains("HTTP site"))
+        #expect(try await database.suggestions(matching: "y", limit: 1).first?.title == "YouTube")
+        #expect(try await database.suggestions(matching: "https://www.YOU").first?.title == "YouTube")
+
+        let rows = CommandRanker.rank(
+            query: "y", tabs: [],
+            commands: [CommandCandidate(id: "history", title: "History", symbolName: "clock")],
+            history: history.map { HistoryCandidate(url: $0.url, title: $0.title, key: $0.key, visitCount: $0.visitCount) }
+        )
+        #expect(rows.first?.action == .openURL(URL(string: "https://www.youtube.com/")!))
+    }
+
     @Test("Matching is case-insensitive")
     func caseInsensitive() async throws {
         let (database, file) = try makeDatabase()

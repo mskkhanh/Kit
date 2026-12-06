@@ -105,13 +105,13 @@ struct WebInspectorTests {
         #expect(consoleCmd?.shortcut == "⌥⌘C")
     }
 
-    @Test("GlanceWebView context menu includes Inspect Element")
-    func testGlanceWebViewContextMenuInspectElement() {
-        let glance = GlanceWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    @Test("BrowserWebView context menu includes Inspect Element")
+    func testBrowserWebViewContextMenuInspectElement() {
+        let webView = BrowserWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let menu = NSMenu(title: "Context")
         menu.addItem(withTitle: "Reload", action: nil, keyEquivalent: "")
 
-        glance.willOpenMenu(menu, with: NSEvent())
+        webView.willOpenMenu(menu, with: NSEvent())
 
         let hasInspect = menu.items.contains(where: { $0.title == "Inspect Element" })
         #expect(hasInspect)

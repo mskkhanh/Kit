@@ -5,7 +5,6 @@ import Foundation
 public enum ShortcutCategory: String, CaseIterable, Codable, Sendable {
     case tabs = "Tabs"
     case navigation = "Navigation"
-    case spaces = "Spaces"
     case appearance = "Appearance"
     case tools = "Tools"
 }

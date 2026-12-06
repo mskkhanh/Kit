@@ -98,29 +98,4 @@ struct MultiTabTests {
         #expect(!session.isPinned(tab2))
     }
 
-    @Test("Sidebar selectedTabs returns matching tab models from selected row indexes")
-    func testSidebarSelectedTabs() {
-        let session = TestSession.make().0
-        let tab1 = session.activeTab!
-        let tab2 = session.newTab(url: url("https://example.com/tab2"))
-        let tab3 = session.newTab(url: url("https://example.com/tab3"))
-
-        let sidebar = SidebarViewController(session: session)
-        sidebar.loadView()
-        sidebar.viewDidLoad()
-
-        // By default active tab is selected
-        #expect(sidebar.selectedTabs.count == 1)
-        #expect(sidebar.selectedTabs.first?.id == tab3.id)
-
-        // Simulate multi-selection in table view
-        let tableView = sidebar.tabListTableView
-        tableView.selectRowIndexes(IndexSet(integersIn: 0..<session.activeSpace.tabs.count), byExtendingSelection: false)
-
-        let selected = sidebar.selectedTabs
-        #expect(selected.count == 3)
-        #expect(selected.contains { $0.id == tab1.id })
-        #expect(selected.contains { $0.id == tab2.id })
-        #expect(selected.contains { $0.id == tab3.id })
-    }
 }

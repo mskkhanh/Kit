@@ -56,7 +56,7 @@ struct UpdateCheckTests {
             Issue.record("expected unreachable, got \(outcome)")
             return
         }
-        #expect(reason.contains("kylmora.com"))
+        #expect(reason.contains("Kit release feed"))
     }
 }
 
@@ -67,25 +67,5 @@ struct AboutPaneTests {
     func registered() {
         #expect(SettingsWindowController.Pane.allCases.last == .about)
         #expect(SettingsWindowController.Pane.about.title == "About")
-    }
-
-    @Test("Shows each outcome as a sentence, with a download button only when there is somewhere to go")
-    func statusLine() {
-        let pane = AboutSettingsViewController()
-        _ = pane.view
-        pane.show(.upToDate(current: "0.1.0"))
-        #expect(pane.updateStatusText.contains("latest version"))
-        #expect(!pane.showsDownloadButton)
-
-        pane.show(.available(UpdateCheck.Release(version: "0.2.0", url: URL(string: "https://kylmora.com/download"), notes: "Faster tabs.")))
-        #expect(pane.updateStatusText.contains("0.2.0"))
-        #expect(pane.updateStatusText.contains("Faster tabs."))
-        #expect(pane.showsDownloadButton)
-
-        pane.show(.available(UpdateCheck.Release(version: "0.3.0", url: nil, notes: nil)))
-        #expect(!pane.showsDownloadButton)
-
-        pane.show(.unreachable("Could not reach kylmora.com."))
-        #expect(pane.updateStatusText == "Could not reach kylmora.com.")
     }
 }

@@ -84,6 +84,16 @@ enum WebsiteData {
         return false
     }
 
+    nonisolated static func host(for url: URL) -> String? {
+        guard url.scheme == "http" || url.scheme == "https", let host = url.host(), !host.isEmpty else { return nil }
+        return SiteSettingsState.normalise(host)
+    }
+
+    nonisolated static func contains(_ url: URL, within host: String) -> Bool {
+        guard let candidate = Self.host(for: url) else { return false }
+        return candidate == host || candidate.hasSuffix("." + host)
+    }
+
     /// Removes website data on quit, preserving records that match the allowlist.
     /// If allowlist is empty, clears all website data across all identities.
     static func clearDataOnQuit(allowlist: [String], for identities: [Space.Identity]) async {
@@ -106,7 +116,8 @@ enum WebsiteData {
     /// Removes website data (cookies, storage, cache, databases) for a specific host from the given spaces.
     static func removeData(forHost host: String, in identities: [Space.Identity]) async {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        for (_, store) in stores(for: identities) {
+        for identity in Set(identities) {
+            let store = WebEnvironment.shared.dataStore(for: identity)
             let records = await store.dataRecords(ofTypes: types)
             let matching = records.filter { matches(host: host, displayName: $0.displayName) }
             if !matching.isEmpty {

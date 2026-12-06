@@ -76,25 +76,34 @@ struct ScreenshotTests {
         NSRect(x: 0, y: 0, width: 40, height: 40).fill()
         image.unlockFocus()
 
+        let title = "CollisionTest"
+        let now = Date()
+        // Reserve the timestamped names around this call, even if a second rolls over.
+        for offset in -5...5 {
+            let timestamp = now.addingTimeInterval(Double(offset))
+            let filename = ScreenshotService.generateFilename(title: title, timestamp: timestamp)
+            try Data().write(to: tempDir.appendingPathComponent(filename))
+        }
         let file1 = try ScreenshotService.saveImageToDownloads(
             image: image,
-            tabTitle: "CollisionTest",
+            tabTitle: title,
             url: nil,
             customDirectory: tempDir
         )
         #expect(FileManager.default.fileExists(atPath: file1.path))
         #expect(((try? Data(contentsOf: file1))?.count ?? 0) > 0)
 
-        // Save again with same title: must create unique name with (1)
+        // The second save also gets a suffix, with its own filename.
         let file2 = try ScreenshotService.saveImageToDownloads(
             image: image,
-            tabTitle: "CollisionTest",
+            tabTitle: title,
             url: nil,
             customDirectory: tempDir
         )
         #expect(file1 != file2)
         #expect(FileManager.default.fileExists(atPath: file2.path))
-        #expect(file2.lastPathComponent.contains("(1)"))
+        #expect(file1.lastPathComponent.hasSuffix(" (1).png"))
+        #expect(file2.lastPathComponent.hasSuffix(" (1).png") || file2.lastPathComponent.hasSuffix(" (2).png"))
     }
 
     @Test("CommandCatalog includes screenshot candidates")
@@ -135,9 +144,9 @@ struct ScreenshotTests {
         #expect(subItems.contains("Copy Full Page to Clipboard"))
     }
 
-    @Test("GlanceWebView adds Capture Screenshot submenu to context menu")
-    func testGlanceWebViewContextMenu() {
-        let webView = GlanceWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    @Test("BrowserWebView adds Capture Screenshot submenu to context menu")
+    func testBrowserWebViewContextMenu() {
+        let webView = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let menu = NSMenu()
         let event = NSEvent.mouseEvent(
             with: .rightMouseDown,
@@ -164,11 +173,21 @@ struct ScreenshotTests {
     @Test("Capturing visible area snapshot on a loaded web view yields valid image")
     func testLiveWebViewSnapshot() async throws {
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let html = "<html><body style='background-color: blue;'><h1>Kylmora</h1></body></html>"
+        let html = "<html><body style='background-color: blue;'><h1 id='snapshot-page'>Kit</h1></body></html>"
         webView.loadHTMLString(html, baseURL: nil)
 
-        // Allow runloop a cycle for view setup
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        var ready = false
+        for _ in 0..<40 {
+            let value = try? await webView.evaluateJavaScript(
+                "document.readyState === 'complete' && document.getElementById('snapshot-page') !== null"
+            )
+            if value as? Bool == true {
+                ready = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try #require(ready, "The snapshot fixture finished loading")
 
         let image = try await ScreenshotService.capture(webView: webView, scope: .visible)
         #expect(image.size.width > 0)

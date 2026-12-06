@@ -81,8 +81,17 @@ struct FormAutofillTests {
           <input id="already" name="fullname" value="Keep Me">
         </form></body></html>
         """, baseURL: nil)
-        for _ in 0..<200 where webView.isLoading { try await Task.sleep(for: .milliseconds(25)) }
-        _ = try await webView.evaluateJavaScript(FormAutofill.script)
+        var formReady = false
+        for _ in 0..<100 {
+            let result = try? await webView.evaluateJavaScript("document.getElementById('f') !== null")
+            if result as? Bool == true {
+                formReady = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(formReady)
+        _ = try await webView.evaluateJavaScript(FormAutofill.script + "\ntrue;")
 
         let kinds = try await webView.evaluateJavaScript("""
         (function(){ const out = {}; for (const el of document.querySelectorAll('#f input, #f select')) { out[el.id] = __kylmoraAutofill.classify(el); } return JSON.stringify(out); })()
@@ -154,5 +163,28 @@ struct FormAutofillTests {
         settings.formAutofillEnabled = false
         #expect(autofill.identityValues() == nil)
         #expect(settings.cardAutofillEnabled || !settings.cardAutofillEnabled)
+    }
+
+    @Test("The form script is installed only while an identity or card option is on")
+    func formScriptFollowsSettings() {
+        let defaults = UserDefaults(suiteName: "kit.form-autofill.\(UUID().uuidString)")!
+        let settings = Settings(defaults: defaults)
+        settings.formAutofillEnabled = false
+        settings.cardAutofillEnabled = false
+        let controller = WKUserContentController()
+        let unrelated = WKUserScript(source: "true;", injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        controller.addUserScript(unrelated)
+        let autofill = FormAutofill(settings: settings)
+        autofill.attach(controller)
+        #expect(controller.userScripts.map(\.source) == [unrelated.source])
+
+        settings.cardAutofillEnabled = true
+        autofill.apply(to: controller)
+        autofill.apply(to: controller)
+        #expect(controller.userScripts.map(\.source) == [unrelated.source, FormAutofill.script])
+
+        settings.cardAutofillEnabled = false
+        autofill.apply(to: controller)
+        #expect(controller.userScripts.map(\.source) == [unrelated.source])
     }
 }

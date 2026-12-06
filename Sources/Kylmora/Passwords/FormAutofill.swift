@@ -224,13 +224,35 @@ final class AutofillStore {
 @MainActor
 final class FormAutofill: NSObject {
     static let shared = FormAutofill()
-    private let settings = Settings.shared
+    private let settings: Settings
     private static let messageName = "kylmoraAutofill"
     var store: AutofillStore = .shared
 
+    init(settings: Settings = .shared) {
+        self.settings = settings
+        super.init()
+    }
+
     func attach(_ controller: WKUserContentController) {
         controller.addScriptMessageHandler(self, contentWorld: .page, name: Self.messageName)
-        controller.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        apply(to: controller)
+    }
+
+    func apply(to controller: WKUserContentController) {
+        let scripts = controller.userScripts
+        let hasFormScript = scripts.contains { $0.source == Self.script }
+        let enabled = settings.formAutofillEnabled || settings.cardAutofillEnabled
+        guard enabled != hasFormScript else { return }
+
+        if enabled {
+            controller.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        } else {
+            let remaining = scripts.filter { $0.source != Self.script }
+            controller.removeAllUserScripts()
+            for script in remaining {
+                controller.addUserScript(script)
+            }
+        }
     }
 
     /// What the page gets for an identity field: the first identity's

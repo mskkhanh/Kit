@@ -87,8 +87,8 @@ struct TabSuspensionTests {
     @Test("Settings map minutes to a delay, and zero means never")
     func settingsMapping() {
         let settings = Settings(defaults: UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!)
-        #expect(settings.tabSuspensionMinutes == 10)
-        #expect(settings.tabSuspensionDelay == 600)
+        #expect(settings.tabSuspensionMinutes == 5)
+        #expect(settings.tabSuspensionDelay == 300)
 
         settings.tabSuspensionMinutes = 0
         #expect(settings.tabSuspensionDelay == nil)

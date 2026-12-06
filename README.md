@@ -2,7 +2,8 @@
 
 Kit is a native macOS browser built with Swift, AppKit, and the system WebKit. It is based on [Kylmora](https://github.com/kylmora/kylmora).
 
-- **Compact Tabs** places the address field inside the selected tab and hides the sidebar.
+- **Compact Tabs** places the address field inside the selected tab. Click anywhere on another tab to switch to it.
+- The Downloads button lives at the right end of the toolbar.
 - **Dark browsing** keeps a site's own dark theme and applies a fallback to light pages.
 - The app icon is a simple K on a charcoal background.
 
@@ -13,7 +14,6 @@ Kit is a native macOS browser built with Swift, AppKit, and the system WebKit. I
 - [Requirements](#requirements)
 - [Building from source](#building-from-source)
 - [Project layout](#project-layout)
-- [Driving it from outside](#driving-it-from-outside)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Contributing](#contributing)
 - [Performance](#performance)
@@ -36,91 +36,47 @@ Drag the bundle from `build/Kylmora.app` into Applications and name it `Kit.app`
 
 ## Features
 
-### One window, many Spaces
+### Compact toolbar
 
-- One window. Spaces and tabs switch inside it, never by opening another
-  window. A vertical sidebar holds the omnibox, navigation, the active Space's
-  tabs and the Space switcher; it can be always expanded, icons only, compact
-  (slides in on hover), on the left or the right, or hidden. A horizontal tab
-  bar above the page (⌃⌘B) is there for people who want tabs where every other
-  browser puts them, and can be dragged to reorder.
-- **Spaces are identities.** Each has its own cookies and logins, so the same
-  site can be signed into as a different account in each one. A private Space
-  writes nothing to disk and comes back empty on relaunch.
-- **A look per Space:** light or dark, a colour or a gradient, a page's own
-  theme colour on the chrome if the Space allows it, a solid, glass or
-  gradient rim around the window so any corner of the screen says which
-  identity is in front, a bookmarks bar, default fonts, full-screen behaviour.
-  Export the whole look as a `.kylmoratheme` file and import it on another Mac.
-- **Per-Space settings** on top of the look: downloads folder, bookmarks
-  folder, which extensions run, password vault, proxy, search engine, user
-  agent, tab sleep delay and default zoom.
-- **Space routing:** rules that open matching addresses in a given Space, with
-  an editor in Settings and a default for links arriving from other apps.
-- Zen mode hides everything but the page. Compact mode, a keep-on-top window,
-  window borders and a sidebar density setting (compact, regular, roomy) are
-  all there.
+- Tabs share a single toolbar. The selected tab contains the address field.
+  Drag tabs to reorder them.
+- Zen mode hides the toolbar. Audio can continue playing when you switch tabs.
 
 ### Tabs
 
-- Tabs are lazy: one that has not been shown has no web view and no WebKit
-  process behind it. Background tabs sleep after an idle period and under
-  memory pressure, and reopen where they were. Old tabs can be archived out of
-  the sidebar on a schedule and brought back from the archive.
-- Tab groups with names, emoji, icons and tints, nested; live folders that
-  fill themselves from an RSS feed or a GitHub repository's issues and pull
-  requests. Pinned sites per Space, and Essentials pinned across every Space.
-- Per tab: rename, a colour tag, an emoji in place of the favicon, a note in
-  the tooltip, keep awake, keep in sidebar, lock against closing, mute, auto
-  reload every 10 seconds to 15 minutes. An unread dot appears when a page
-  changes its title while its tab is out of sight; a ⧉ marks tabs another tab
-  duplicates.
-- Multi-select tabs, close duplicates, sort by title, domain or last use,
-  reopen closed tabs, a tab overview grid (⇧⌘\) with live thumbnails and
-  search across every Space, and a task manager showing each tab's CPU
-  and memory.
-- Split view: side by side, stacked, or a 2×2 grid, with sticky panes. Glance
-  peeks at a link over the page; Little Arc opens one in a small window of its
-  own. Web panels dock a site beside the page, and a site can be installed as
-  a standalone Dock app.
-- Sessions restore on launch, including each tab's scroll position, form
-  contents and back-forward history, without reloading from the network.
+- Tabs load when opened. Background tabs sleep after an idle period and under
+  memory pressure. Older tabs can be archived on a schedule and restored via
+  View → Archive.
+- Right-click a tab to pin, mute, lock, reload, duplicate, sleep or archive it.
+- Close duplicates, sort by title, domain or last use, and reopen closed tabs.
 
 ### Getting around
 
-- The command palette (⌘K or ⌘L) ranks open tabs, Spaces, history, bookmarks,
-  commands and searches together as you type. Every feature is a command, and
-  a custom command of your own can join them.
+- The command palette (⌘K or ⌘L) ranks open tabs, history, bookmarks,
+  commands and searches together as you type.
 - Search engines with keywords and custom engines from any site's search box:
   `g cats`, `!g cats` and `cats !g` all search the engine whose keyword is `g`.
-  A separate engine for private Spaces.
-- New tabs open on a native start page: the Space's pinned and most visited
+- New tabs open on a native start page: pinned and most visited
   sites as tiles, recently closed tabs and the unread reading list, drawn in
   the window with nothing fetched. The search engine's page or a homepage are
   the other choices.
 - History with omnibox completion ranked by how often and how recently you
-  visited, plus full-text search of page contents. Bookmarks with folders and
+  visited. Search history by page title or address. Bookmarks with folders and
   tags, a bookmarks bar per Space, and a reading list with offline copies.
-- Mouse gestures, rocker gestures, trackpad swipes, vim keys, link hints, and
-  every keyboard shortcut customisable, including chords such as ⌘K then T.
-  ⌘/ shows a cheat sheet of all of them.
+- Navigate back and forward with trackpad swipes. Customize keyboard shortcuts,
+  including chords such as ⌘K then T, and view them with ⌘/.
 
 ### Pages
 
-- Reader mode, with Read Aloud, and a per-site "always use Reader".
+- Reader mode with a per-site option to open supported articles in Reader.
 - Page translation with Apple's on-device model (macOS 15 and later). The text
   never leaves the Mac, and the page updates as each part comes back.
-- A PDF viewer of Kylmora's own: thumbnails, page number, zoom, search with a
-  match count, rotate, Open in Preview and Save. Per site, choose Kylmora's
-  viewer, WebKit's, a download, or Preview.
+- Open PDFs inline in WebKit or download them automatically on selected sites.
 - Print and Page Setup through WebKit's own pagination, Export as PDF, View
   Page Source with line numbers, Copy as Markdown Link, Copy Title and URL.
-- Screenshots of the visible area or the whole page, to a file or the
-  clipboard, or into an editor with crop, arrows, boxes, circles, highlight,
-  an irreversible blur and text.
+- Capture screenshots of the visible area or the whole page to a file or the clipboard.
 - Boosts: your own CSS and JavaScript per site, and a universal dark mode.
-  Picture in Picture on any video, automatically when you switch tabs if you
-  like, and a native video player for sites whose own player fights you.
+  Picture in Picture and a native player are available for supported videos.
 - Find in page with match marks on the scrollbar, zoom per site, JSON
   documents shown formatted, custom fonts and a minimum font size.
 
@@ -155,105 +111,29 @@ Drag the bundle from `build/Kylmora.app` into Applications and name it `Kit.app`
 
 ### Passwords and forms
 
-- Logins saved in the macOS login Keychain, the store Safari uses, so they
-  sync with iCloud Keychain and Kylmora keeps no password database of its own.
-  Offer to save, offer to fill, submit automatically, Touch ID before a fill.
+- Kit stores the logins it saves in the macOS Keychain. It can offer to save
+  and fill those logins, submit forms, and require Touch ID before filling.
+- Open the macOS Passwords app from Settings ▸ Passwords.
 - AutoFill for names, addresses and contact details from saved identities,
   and for payment cards whose numbers live in the Keychain: filled only on
   secure pages, after Touch ID, never submitted, and the security code is
   never stored.
 
-### Automations
+### Site notifications, backup and import
 
-- Rules that act when a page loads, a tab sits idle, media starts playing or
-  a download finishes: move to a Space, pin, mute, keep awake, open in Reader,
-  set zoom, archive, close, show a message, open an address, run an Apple
-  Shortcut or an AppleScript. Rules export and import as JSON.
-- A rule set to run from the command palette is a custom command, with a
-  keyboard shortcut of its own if you want one.
-
-### AI assistant and agent
-
-- **Assistant panel:** the sparkles button at the top right of the window
-  opens a chat beside the page. Ask about what you are reading, or have it do
-  something on the page for you.
-- **Bring your own model:** Claude in Anthropic's format, or any server that
-  speaks the OpenAI format -- OpenAI, OpenRouter, Groq, a model on the Mac
-  through Ollama or LM Studio, or a custom address. Presets fill in the
-  address; any model ID can be added. Keys are kept in the login Keychain and
-  sent only to the server of the model they belong to. A model running on the
-  Mac needs no key.
-- **It uses the page like a person:** the agent works in the Space you are
-  in, with that Space's logins, and acts with real mouse and keyboard input
-  from a cursor you can watch. Take over at any moment. At a sign-in,
-  captcha, two-factor code or payment it stops and hands the page to you, and
-  it is told to ask before anything that cannot be undone.
-- The same agent is open to tools outside the app: see
-  [Driving it from outside](#driving-it-from-outside).
-
-### Task Manager
-
-- What every Space and page is costing in memory, processor and graphics,
-  live, with two minutes of history. Put a page to sleep, reload or close it
-  from the list. On the Window menu, on ⇧⌘U, in Settings, and optionally as a
-  gauge in the sidebar's footer.
-
-### Extensions, sync and import
-
-- Extensions on WebKit's own extension engine, which reads the manifest
-  format Chrome and Firefox extensions use: paste a Chrome Web Store or
-  addons.mozilla.org link in Settings, or install a `.zip`, `.crx`, `.xpi` or
-  an unpacked folder (macOS 15.4 and later). Enable them per Space.
-- **Side panels:** extensions that put their interface beside the page rather
-  than in a popup work, in both spellings -- Chrome's `chrome.sidePanel` and
-  Firefox's `browser.sidebarAction`. WebKit's engine has neither, so Kylmora
-  provides the API and the panel: docked beside the page, following the tab,
-  opened by the extension's own button. See
-  [docs/extension-side-panels.md](docs/extension-side-panels.md).
-- **Native messaging:** an extension can talk to an app installed on the Mac,
-  which is what a password manager's extension is for -- the vault lives in
-  the app and the extension is a front end. Kylmora reads the host manifests
-  apps install for Chrome and Firefox as well as its own, because almost no
-  app ships one for Kylmora, and the app's own manifest still decides which
-  extensions may reach it. Settings ▸ Extensions lists what is installed,
-  says why a manifest was refused, and can switch any of it off. See
-  [docs/native-messaging.md](docs/native-messaging.md).
-- **Extension blocking rules:** an MV3 content blocker's
-  `declarativeNetRequest` rules are read, translated and enforced by WebKit's
-  own matcher. WebKit's extension engine does not implement the API, so such a
-  blocker otherwise installs, looks healthy and blocks nothing. Rules that
-  cannot be translated are reported rather than dropped quietly. See
-  [docs/declarative-net-request.md](docs/declarative-net-request.md).
 - **Web notifications:** a page that calls `Notification` or a service
   worker's `showNotification` gets a real macOS notification, and clicking it
   comes back to the tab that sent it -- switching Space if need be. WebKit
   defines the API in a `WKWebView` and attaches nothing behind it, so Kylmora
   provides both the API and the delivery. Per-site, from the Websites pane. See
   [docs/web-notifications.md](docs/web-notifications.md).
-- Sync through iCloud, Google Drive, Dropbox, OneDrive, Nextcloud or WebDAV,
-  or any folder: open tabs, bookmarks, website settings and rules, and
-  optionally the last 2,000 visits of history. With a passphrase the archive
-  is encrypted end to end before it leaves the Mac, and only then can saved
-  passwords travel with it; they never go to CloudKit. Export and import the
-  whole sidebar as a backup.
-- Import bookmarks, history, open tabs and cookies from Safari, Chrome, Edge,
-  Brave and Firefox, and a sidebar from Arc. An iPhone Shortcut sends links to
-  a Kylmora inbox on the Mac.
-
-### For organisations
-
-- Nineteen policies delivered by MDM configuration profile or a
-  `policies.json`: homepage, new tab, search engine, URL block and allow
-  lists, extensions, developer tools, private browsing, the password manager,
-  content blocking, native messaging, updates, a DNS resolver, a RAM-only
-  cache. Kylmora ▸
-  Enterprise Policies… shows what is in force. See
-  [docs/enterprise-policies.md](docs/enterprise-policies.md).
+- Export and import tabs, bookmarks and site rules in a local JSON backup.
+- Import supported browser data from Safari, Chrome, Edge, Brave and Firefox.
 
 ## Requirements
 
 - macOS 14 (Sonoma) or later, for per-Space `WKWebsiteDataStore`. Page
-  translation needs macOS 15; extensions need macOS 15.4.
+  translation requires macOS 15.
 - To build: a Swift 6 toolchain. **Xcode is not required.** The Command Line
   Tools are enough (`xcode-select --install`).
 
@@ -278,9 +158,8 @@ app's version.
 
 ```
 Sources/Kylmora/
-├── Application/      App delegate, menus, launch, updates, the kylmora:// scheme
+├── Application/      App delegate, menus, launch and updates
 ├── Window/           The single main window and its chrome
-├── Sidebar/          The vertical sidebar (tabs, spaces, actions)
 ├── UI/               Chrome views: command bar, rows, tab bar, toolbar layout, styling
 ├── Tabs/             Tab model, lazy web views, suspension, archiving
 ├── Spaces/           Spaces, looks, window borders, theme files
@@ -288,59 +167,20 @@ Sources/Kylmora/
 ├── Session/          The in-memory browser model and change notifications
 ├── Storage/          Session JSON, SQLite history/bookmarks, app paths
 ├── Web/              WebKit environment, navigation, error pages, printing
-├── PDF/              The PDF viewer and its inline fetch
-├── Automations/      Rules: triggers, actions, the engine and the service
-├── Assistant/        The AI chat panel, model settings and the two API formats
-├── Agent/            The agent: real input, the cursor overlay, hand-off, its local server
-├── Diagnostics/      The Task Manager: per-tab metrics, charts, history
-├── Routing/          Space routing rules
 ├── Passwords/        Keychain logins, identity and card autofill
 ├── Downloads/        Download manager, list, destinations
-├── Folders/          Tab groups and live folders
+├── Folders/          Tab groups
 ├── ContentBlocking/  Filter lists compiled to WebKit content rules, element picker
 ├── Sites/            Per-site settings and the scripts that enforce them
-├── Extensions/       WebKit extension engine integration
-├── Sync/             Sync archives, merge, providers, importers
-├── Screenshot/       Capture and the annotation editor
+├── Sync/             Local backups and merge
+├── Screenshot/       Page screenshot capture
 ├── Translation/      Apple's on-device translation, driven from AppKit
 ├── Shortcuts/        Customisable shortcuts, chords, the cheat sheet
 ├── Settings/         The Settings window and its panes
-├── Enterprise/       Managed policies
-└── ...               Reader, Split, Glance, LittleArc, WebPanels, Boosts, Security, Network, Gestures, Keyboard, TabOverview
+└── ...               Reader, Boosts, Security, Network and Gestures
 Tests/KylmoraTests/   The swift-testing suite
-Tools/                make-icon.py, measure.sh, notarize.sh, the kylmora command-line tool
+Tools/                make-icon.py, measure.sh and notarize.sh
 ```
-
-## Driving it from outside
-
-The app registers the `kylmora://` scheme, and a command-line tool ships inside
-the bundle. Link it onto your PATH once:
-
-```sh
-ln -s /Applications/Kylmora.app/Contents/Resources/kylmora-cli /usr/local/bin/kylmora
-kylmora open https://example.com --space Work --background
-kylmora space Personal
-kylmora command print-page      # any command palette id
-kylmora new-tab
-kylmora url open https://a.b    # print the kylmora:// address instead
-```
-
-The same tool drives the AI agent, for a coding agent or a script on the Mac.
-It works in a Space you choose, with real input you can watch:
-
-```sh
-kylmora agent profiles              # Spaces and their logins
-kylmora agent open https://example.com --profile Work
-kylmora agent snapshot              # the page's elements, each with an @ref
-kylmora agent click @12 --label "Open the menu"
-kylmora agent type "hello" --ref @7
-kylmora agent handoff "Please sign in"   # give the page to the person
-kylmora agent mcp                   # serve the same tools over MCP (stdio)
-```
-
-Anything that can run `open` can use the addresses directly:
-`open "kylmora://tab?url=https://example.com&space=Work"`. Automations can
-run Apple Shortcuts and AppleScripts the other way round.
 
 ## Keyboard shortcuts
 
@@ -367,14 +207,9 @@ them all.
 | Cmd-Opt-Right / Left | Next / previous tab |
 | Cmd-Opt-Down / Up | Next / previous Space |
 | Cmd-1 … Cmd-9 | Select tab by position, 9 being the last |
-| Cmd-Shift-\ | Tab overview |
-| Cmd-Opt-V / Cmd-Opt-Shift-H / Cmd-Opt-G | Split side by side / stacked / 2×2 |
-| Ctrl-Cmd-S | Toggle the sidebar |
-| Ctrl-Cmd-B | Show or hide the tab bar above the page |
 | Ctrl-Cmd-Z | Zen mode |
 | Ctrl-Cmd-F | Full screen |
 | Cmd-Opt-Shift-3 / 4 | Capture visible area / full page |
-| Ctrl-Opt-Cmd-3 / 4 | Capture and annotate |
 | Cmd-Opt-Shift-U | View page source |
 | Cmd-/ | Keyboard shortcuts cheat sheet |
 | Cmd-, | Settings |
@@ -444,14 +279,12 @@ corrected above rather than quietly restated. Figures not re-measured on
 Everything is keyed by the bundle identifier, `com.kylmora.Kylmora`, under
 `~/Library/Application Support/com.kylmora.Kylmora/`:
 
-- `session.json` — Spaces, tabs, and each tab's saved interaction state
-- `browser.sqlite` — history, its full-text index, and bookmarks
+- `session.json` — tabs and each tab's saved interaction state
+- `browser.sqlite` — history and bookmarks
 - `downloads.json` — the downloads list, capped at 100 rows
-- `site-settings.json`, `space-routing.json`, `automations.json`,
-  `shortcuts.json`, `boosts.json`, `autofill.json`, `live-folders.json`,
-  `webapps.json` — the corresponding settings, each a readable JSON file
-- `filter-lists/`, `extensions/`, `Favicons/`, `WebApps/`, `Updates/`,
-  `CrashReports/`, `Sync/` — caches and packages
+- `site-settings.json`,
+  `shortcuts.json`, `boosts.json`, `autofill.json` — settings in JSON format
+- `filter-lists/`, `Favicons/`, `Updates/`, `CrashReports/` — caches and packages
 
 Logins and card numbers are in the login Keychain, not in any file here.
 Every Space after the first keeps its website data in

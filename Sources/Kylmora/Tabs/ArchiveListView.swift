@@ -1,15 +1,10 @@
 import AppKit
 
-/// The archive, as a list the sidebar shows in place of a space's own tabs.
-///
-/// A view rather than a window of its own. The archive holds the rows that left
-/// the sidebar, and the sidebar is where someone goes looking for them; a second
-/// window for it reads as a second app. It owns its table and its empty state,
-/// so the sidebar's job is to hand it records and to act on what the user picks.
+/// Restores or removes archived tabs from the selected Space.
 @MainActor
 final class ArchiveListView: NSView {
     /// One archived tab, with the space it came from already resolved: the
-    /// sidebar knows the spaces, and this list has no reason to.
+    /// caller knows the spaces, and this list has no reason to.
     struct Entry {
         let record: BrowserSession.ArchivedTab
         let spaceName: String?
@@ -21,7 +16,7 @@ final class ArchiveListView: NSView {
     var onForget: ((BrowserSession.ArchivedTab) -> Void)?
     /// Empty the archive, which is everything this list is showing.
     var onClear: (() -> Void)?
-    /// Put every listed tab back in the sidebar, in one go.
+    /// Restore every listed tab, in one go.
     var onRestoreAll: (() -> Void)?
 
     /// The two things you can do to the whole list. Put Back All comes first,
@@ -37,8 +32,7 @@ final class ArchiveListView: NSView {
     /// someone hunting for "the thing that just vanished" reads in.
     private var entries: [Entry] = []
 
-    /// Nothing to show. Exposed so the sidebar and the tests can tell an empty
-    /// archive from a hidden one.
+    /// Nothing to show. An empty archive shows an explanation in place of the list.
     var isEmpty: Bool { entries.isEmpty }
 
     /// How many rows are listed.
@@ -46,15 +40,13 @@ final class ArchiveListView: NSView {
 
     /// Lines the title and the Clear button up with the rows' favicons: the
     /// same margin a row keeps between its edge and its content.
-    private static let contentInset = Style.Metrics.sidebarInset
+    private static let contentInset = Style.Metrics.chromeInset
         + Style.Metrics.rowContentInset
         + (Style.Metrics.rowHeight - Style.Metrics.rowPillHeight) / 2
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // The list is what fills the sidebar's remaining height, the same way
-        // the tab list does when it is the one on screen.
         setContentHuggingPriority(.defaultLow, for: .vertical)
         buildLayout()
     }
@@ -73,7 +65,7 @@ final class ArchiveListView: NSView {
 
         restoreAllButton.target = self
         restoreAllButton.action = #selector(restoreAll)
-        restoreAllButton.toolTip = "Put every tab listed here back in the sidebar."
+        restoreAllButton.toolTip = "Put every tab listed here to the tab bar."
 
         clearButton.target = self
         clearButton.action = #selector(clear)
@@ -83,15 +75,6 @@ final class ArchiveListView: NSView {
             button.bezelStyle = .rounded
             button.controlSize = .small
             button.setContentHuggingPriority(.required, for: .horizontal)
-            // They give way rather than hold the sidebar open.
-            //
-            // A split view item takes its minimum thickness from what its view
-            // says it needs, and this list is in the hierarchy even while the
-            // tabs are the thing on screen -- so two buttons that insisted on
-            // their full titles would put a floor under the whole sidebar,
-            // which people drag down to about 105. Below priority, the titles
-            // truncate instead, and the archive is not the mode anyone is in
-            // while dragging the sidebar narrow.
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
 

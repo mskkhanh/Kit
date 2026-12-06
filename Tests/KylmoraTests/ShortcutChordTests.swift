@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Kylmora
 
-@Suite("Chords, custom-command keys and the cheat sheet")
+@Suite("Chords and the cheat sheet")
 @MainActor
 struct ShortcutChordTests {
     private func makeManager() -> (ShortcutManager, URL) {
@@ -38,32 +38,22 @@ struct ShortcutChordTests {
         #expect(manager.dispatcherBindings.isEmpty)
     }
 
-    @Test("A custom command's key is a binding with no selector, and conflicts are found")
-    func commandKeys() {
+    @Test("Saved automation shortcuts cannot claim built-in key combinations")
+    func ignoresOldAutomationKeys() {
         let (manager, file) = makeManager()
         defer { try? FileManager.default.removeItem(at: file) }
-        let id = AutomationService.commandPrefix + UUID().uuidString
-        manager.setShortcut(id: id, key: "j", modifiers: [.command, .shift])
-        #expect(manager.displayString(for: id) == "⇧⌘J")
-        #expect(manager.dispatcherBindings.first?.id == id)
-        #expect(manager.dispatcherBindings.first?.selector == nil)
-        #expect(manager.conflictingCommand(key: "J", modifiers: [.command, .shift]) == id)
-        #expect(manager.conflictingCommand(key: "j", modifiers: [.command, .shift], excluding: id) == nil)
-        manager.resetShortcut(id: id)
-        #expect(manager.displayString(for: id) == "")
+        let id = "automation:\(UUID().uuidString)"
+        manager.setChord(id: id, key: "k", modifiers: [.command], secondKey: "a")
+        #expect(manager.effectiveShortcut(for: id) == nil)
+        #expect(manager.dispatcherBindings.isEmpty)
     }
 
     @Test("The dispatcher arms on a leader, fires on the second stroke, and forgets after the window")
     func dispatcher() {
         let dispatcher = ShortcutDispatcher()
-        let command = AutomationService.commandPrefix + UUID().uuidString
         dispatcher.bindings = { [
-            ShortcutManager.Binding(id: "print-page", key: "k", modifiers: [.command], secondKey: "p", selector: nil),
-            ShortcutManager.Binding(id: command, key: "j", modifiers: [.command, .shift], secondKey: nil, selector: nil)
+            ShortcutManager.Binding(id: "print-page", key: "k", modifiers: [.command], secondKey: "p", selector: nil)
         ] }
-        var ran: [String] = []
-        dispatcher.runCommand = { ran.append($0); return true }
-
         let start = Date()
         #expect(dispatcher.decide(key: "x", modifiers: [.command], now: start) == .pass)
         #expect(dispatcher.decide(key: "k", modifiers: [.command], now: start) == .armed)
@@ -76,28 +66,20 @@ struct ShortcutChordTests {
         #expect(dispatcher.decide(key: "k", modifiers: [.command], now: start) == .armed)
         #expect(dispatcher.decide(key: "z", modifiers: [], now: start) == .pass, "a different key is not the chord")
 
-        #expect(dispatcher.decide(key: "j", modifiers: [.command, .shift], now: start) == .perform(id: command))
-        #expect(dispatcher.handle(key: "j", modifiers: [.command, .shift], now: start))
-        #expect(ran == [command])
         #expect(!dispatcher.handle(key: "q", modifiers: [.command], now: start))
     }
 
-    @Test("The cheat sheet lists every action under its category, and custom commands last")
+    @Test("The cheat sheet lists every built-in action under its category")
     func cheatSheet() {
         let (manager, file) = makeManager()
         defer { try? FileManager.default.removeItem(at: file) }
-        let rulesFile = FileManager.default.temporaryDirectory.appending(path: "automations-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: rulesFile) }
-        let automations = AutomationService(store: AutomationStore(fileURL: rulesFile))
-        automations.add(AutomationRule(name: "Tidy", trigger: .manual, actions: [.muteTab]))
-        let sheet = ShortcutCheatSheetWindowController(manager: manager, automations: automations)
+        let sheet = ShortcutCheatSheetWindowController(manager: manager)
         let rows = sheet.rows()
         let headings = rows.compactMap(\.heading)
         #expect(headings.first == ShortcutCategory.allCases.first?.rawValue)
-        #expect(headings.last == "Custom commands")
-        #expect(rows.filter { $0.heading == nil }.count == manager.definitions.count + 1)
+        #expect(!headings.contains("Custom commands"))
+        #expect(rows.filter { $0.heading == nil }.count == manager.definitions.count)
         #expect(rows.contains { $0.title == "Print Page" && $0.keys == "⌘P" })
-        #expect(rows.contains { $0.title == "Tidy" && $0.keys == "palette only" })
         #expect(sheet.window?.title == "Keyboard Shortcuts")
     }
 

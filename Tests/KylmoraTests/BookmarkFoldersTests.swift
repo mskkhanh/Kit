@@ -123,4 +123,46 @@ struct BookmarkTreeTests {
         guard case .folder(_, let items) = tree[0] else { Issue.record("not a folder"); return }
         #expect(items.count == 3)
     }
+
+    @Test("An empty folder is shown in the tree alongside bookmarks")
+    func emptyFolders() {
+        let bookmark = mark(0, folder: "News")
+        let tree = BookmarkTree.build(from: [bookmark], folders: ["News", "News/Daily"])
+        #expect(tree == [.folder(name: "News", items: [.bookmark(bookmark), .folder(name: "Daily", items: [])])])
+    }
+
+    @Test("Saved folders survive reopening the library and removing their last bookmark")
+    @MainActor
+    func folderPersistence() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appending(path: "browser.sqlite")
+        let store = SessionStore(fileURL: directory.appending(path: "session.json"))
+        let defaults = UserDefaults(suiteName: "kit.tests.\(UUID().uuidString)")!
+        let session = BrowserSession(database: try BrowserDatabase(path: path), sessionStore: store,
+                                     settings: Settings(defaults: defaults))
+        let url = URL(string: "https://folder.example")!
+        let folder = try await session.createBookmarkFolder(named: " Research ", in: "")
+        let nested = try await session.createBookmarkFolder(named: "Reading", in: folder)
+        await #expect(throws: BrowserSession.BookmarkLibraryError.invalidFolderName) {
+            try await session.createBookmarkFolder(named: "Invalid/Name", in: "")
+        }
+        try await session.saveBookmark(url: url, title: "Before edit", folder: nested)
+        let original = try #require(session.bookmarks.first)
+        #expect(original.folder == nested)
+        await session.setBookmarkTags(["swift"], for: url)
+        try await session.saveBookmark(url: url, title: "After edit", folder: "")
+        let edited = try #require(session.bookmarks.first)
+        #expect(edited.id == original.id)
+        #expect(edited.title == "After edit")
+        #expect(edited.folder.isEmpty)
+        #expect(edited.tags == ["swift"])
+        try await session.moveBookmark(edited, to: nested)
+        try await session.removeBookmark(edited)
+        let reopened = try BrowserDatabase(path: path)
+        let library = try await reopened.bookmarkLibrary()
+        #expect(library.bookmarks.isEmpty)
+        #expect(library.folders == ["Research", "Research/Reading"])
+    }
 }

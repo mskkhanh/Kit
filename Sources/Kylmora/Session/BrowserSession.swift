@@ -34,55 +34,45 @@ final class BrowserSession {
     /// a toast stays a side effect the model can do without.
     var showToast: ((Toast) -> Void)?
 
-    /// A page finished loading in a tab. Fired before history decides whether
-    /// to record it, so rules see private tabs too.
-    var onVisit: ((Tab, URL) -> Void)?
 
-    /// Rules that decide which space a URL opens in. Loaded once; inert until
-    /// the user writes a rule.
-    let routing = SpaceRoutingService()
 
-    /// Keeps live folders' contents up to date. Owned here because the sidebar
-    /// draws its state and the application services its requests, and both need
-    /// the same instance.
-    let liveFolders = LiveFolderManager()
-
+    let usesSingleBrowsingCollection: Bool
+    private var retainedWebsiteDataIdentities: Set<Space.Identity> = []
     private(set) var spaces: [Space] = []
     private(set) var activeSpaceID: Space.ID
     private(set) var bookmarks: [Bookmark] = []
+    private(set) var bookmarkFolders: [String] = []
 
     private let database: BrowserDatabase?
+    private var clearingWebsiteHosts: Set<String> = []
     private let sessionStore: SessionStore
     private let settings: Settings
     private var tabSubscriptions: [Tab.ID: AnyCancellable] = [:]
-    /// The split shown in each space, if it has one. Keyed by space because a
-    /// split is a property of a set of tabs, and tabs belong to a space.
-    private var splitsBySpace: [Space.ID: SplitLayout] = [:]
-    /// Pinned/sticky pane in the split, per space. When sticky, selecting other tabs in the sidebar
-    /// replaces the unsticky pane instead of dissolving or hiding the split.
-    private var stickyPanesBySpace: [Space.ID: Tab.ID] = [:]
 
-    private struct SplitUndoState: Sendable {
-        let spaceID: Space.ID
-        let layout: SplitLayout?
-        let activeTabID: Tab.ID?
-    }
-    private var lastSplitUndoState: SplitUndoState?
     private var saveTask: Task<Void, Never>?
 
     /// Writing on every keystroke of a page title would be wasteful; a short
     /// delay collapses a burst of changes into one write.
     private static let saveDelay = Duration.seconds(1)
 
-    init(database: BrowserDatabase?, sessionStore: SessionStore = SessionStore(), settings: Settings = .shared) {
+    init(
+        database: BrowserDatabase?,
+        sessionStore: SessionStore = SessionStore(),
+        settings: Settings = .shared,
+        usesSingleBrowsingCollection: Bool = false
+    ) {
         self.database = database
         self.sessionStore = sessionStore
         self.settings = settings
+        self.usesSingleBrowsingCollection = usesSingleBrowsingCollection
 
-        let restored = settings.restoresSession ? sessionStore.load() : nil
+        let restored = (settings.restoresSession ? sessionStore.load() : nil).map {
+            usesSingleBrowsingCollection ? Self.singleBrowsingSnapshot($0) : $0
+        }
 
         if let restored, let spaces = Self.spaces(from: restored), !spaces.isEmpty {
             self.spaces = spaces
+            retainedWebsiteDataIdentities = Set(restored.retainedWebsiteDataIdentities ?? [])
             let index = min(max(restored.activeSpaceIndex, 0), spaces.count - 1)
             self.activeSpaceID = spaces[index].id
             // The archive is filed by space, and a snapshot names spaces by
@@ -111,7 +101,6 @@ final class BrowserSession {
             newTab()
         }
 
-        liveFolders.delegate = self
         loadBookmarks()
 
         NetworkConfigManager.shared.spaceProxyResolver = { [weak self] identity in
@@ -147,6 +136,7 @@ final class BrowserSession {
         theme: SpaceTheme? = nil,
         icon: SpaceIcon = .automatic
     ) -> Space {
+        if usesSingleBrowsingCollection { return activeSpace }
         // Held to the limit here rather than at each caller: a name reaches
         // this from a sheet, from Settings, from the menu bar and from the
         // companion iPhone, and only one of those is a text field we control.
@@ -273,12 +263,6 @@ final class BrowserSession {
         scheduleSave()
     }
 
-    func setEnabledExtensionIDs(_ ids: Set<UUID>?, for space: Space) {
-        guard ids != space.enabledExtensionIDs else { return }
-        space.enabledExtensionIDs = ids
-        changes.send(.spaces)
-        scheduleSave()
-    }
 
     func setPasswordVaultAccount(_ account: String?, for space: Space) {
         guard account != space.passwordVaultAccount else { return }
@@ -350,7 +334,6 @@ final class BrowserSession {
         // against that space's cap if its id ever came back.
         archivedTabs.removeAll { $0.spaceID == space.id }
         spaces.remove(at: index)
-        routing.removeRoutes(toSpacesNotIn: Set(spaces.map(\.id)))
         if activeSpaceID == space.id {
             activeSpaceID = spaces[min(index, spaces.count - 1)].id
         }
@@ -370,14 +353,6 @@ final class BrowserSession {
 
     func selectSpace(_ space: Space) {
         guard space.id != activeSpaceID, spaces.contains(where: { $0.id == space.id }) else { return }
-        if settings.autoPictureInPicture {
-            if let prevTab = activeSpace.activeTab, prevTab.hasPlayingVideo, !prevTab.isInPictureInPicture {
-                prevTab.requestPictureInPicture(autoTriggered: true)
-            }
-            if let nextTab = space.activeTab, nextTab.wasAutoPictureInPicture, nextTab.isInPictureInPicture {
-                nextTab.exitPictureInPicture()
-            }
-        }
         activeSpaceID = space.id
         changes.send(.spaces)
         changes.send(.tabs)
@@ -401,42 +376,19 @@ final class BrowserSession {
         url: URL? = nil,
         inSpace targetSpace: Space? = nil,
         select: Bool = true,
-        origin: SpaceRouter.Origin = .inBrowser
+        websiteDataIdentity: Space.Identity? = nil
     ) -> Tab {
         let target = url ?? settings.newTabURL(isPrivate: (targetSpace ?? activeSpace).isPrivate)
-        let space = targetSpace ?? routedSpace(for: target, origin: origin) ?? activeSpace
-        let tab = Tab(url: target, identity: space.identity)
+        let space = targetSpace ?? activeSpace
+        let tab = Tab(url: target, identity: websiteDataIdentity ?? space.identity)
         insert(tab, into: space, at: space.tabs.count, select: select)
 
         guard space.id != activeSpaceID else { return tab }
-        // A routed tab the user asked to see takes them to it; one opened in
-        // the background says where it went instead.
-        if select {
-            selectSpace(space)
-        } else {
-            announceRouted(tab, to: space)
-        }
+        if select { selectSpace(space) }
         return tab
     }
 
-    private func routedSpace(for url: URL, origin: SpaceRouter.Origin) -> Space? {
-        guard case .route(let id) = routing.decision(
-            for: url,
-            context: .newTab(origin),
-            currentSpaceID: activeSpaceID,
-            knownSpaceIDs: Set(spaces.map(\.id))
-        ) else { return nil }
-        return spaces.first { $0.id == id }
-    }
 
-    private func announceRouted(_ tab: Tab, to space: Space) {
-        guard ToastPreferences.shared.showsRoutedTabToast else { return }
-        showToast?(Toast.routed(to: space.name) { [weak self, weak tab] in
-            guard let self, let tab else { return }
-            self.selectSpace(space)
-            self.selectTab(tab)
-        })
-    }
 
     /// Commits a rename from the sidebar's inline editor. An empty value clears
     /// the name and the tab falls back to its page title.
@@ -472,40 +424,16 @@ final class BrowserSession {
     /// `interactionState`, and the scroll position the user reached inside the
     /// glance is where the tab opens.
     @discardableResult
-    func adoptGlancedTab(_ webView: WKWebView, after parent: Tab?) -> Tab {
+    func adoptLoadedTab(_ webView: WKWebView, url: URL, after parent: Tab?) -> Tab {
         let space = parent.flatMap { tab in spaces.first { $0.index(of: tab) != nil } } ?? activeSpace
-        let tab = Tab(adopting: webView, identity: space.identity)
+        let tab = WebsiteBlocks.shared.contains(url)
+            ? Tab(url: url, identity: space.identity)
+            : Tab(adopting: webView, identity: space.identity)
         let index = parent.flatMap { space.index(of: $0) }.map { $0 + 1 } ?? space.tabs.count
         insert(tab, into: space, at: index, select: space.id == activeSpaceID)
         return tab
     }
 
-    /// Adopts the page a Little Arc window was showing, as a tab of the space
-    /// the user kept it in.
-    ///
-    /// The live web view is adopted only when the destination is the space it
-    /// was loaded in. Anywhere else the page opens fresh, because a web view is
-    /// bound to a data store when it is created: carrying one across spaces
-    /// would put one space's cookies on another space's tab, which is exactly
-    /// what spaces exist to prevent. So a page kept in a different space loads
-    /// again there, signed in as that space -- which is what "move this to
-    /// Personal" has to mean.
-    @discardableResult
-    func adoptLittleArcPage(
-        _ webView: WKWebView,
-        loadedAs identity: Space.Identity,
-        url: URL,
-        into space: Space
-    ) -> Tab {
-        let tab = space.identity == identity
-            ? Tab(adopting: webView, identity: identity)
-            : Tab(url: url, identity: space.identity)
-        insert(tab, into: space, at: space.tabs.count, select: true)
-        // Kept means the page is in the sidebar now, so the user is shown it:
-        // the little window is gone and this is where the page went.
-        if space.id != activeSpaceID { selectSpace(space) }
-        return tab
-    }
 
     /// Whether an address is one of the active space's pinned sites. Glance's
     /// off-site rule asks this; it ships switched off.
@@ -526,15 +454,7 @@ final class BrowserSession {
         guard let space = spaces.first(where: { $0.index(of: tab) != nil }) else { return false }
         remember(closing: tab, in: space)
         // A live folder must not offer the item again on its next poll.
-        if let groupID = tab.groupID {
-            liveFolders.tabWasRemoved(tab.id, fromFolder: groupID)
-        }
         let tabURL = tab.url
-        // The page that would have answered a click on one of its notifications
-        // is about to stop existing, so its notifications leave the screen with
-        // it. A service worker's are left alone: outliving the page is the
-        // whole reason a site posts them that way.
-        WebNotificationCentre.shared.forget(tabID: tab.id)
         detach(tab, from: space)
         forgetDataIfNeeded(for: tabURL, in: space)
         return true
@@ -719,10 +639,6 @@ final class BrowserSession {
     private func detach(_ tab: Tab, from space: Space) {
         guard let index = space.index(of: tab) else { return }
 
-        // Closing a pane is first a removal from the split, so the 2 -> 1
-        // dissolve and the sibling rescale happen exactly once.
-        removeFromSplit(tab)
-
         let wasActive = space.activeTabID == tab.id
         forget(tab)
         space.remove(tab)
@@ -731,9 +647,6 @@ final class BrowserSession {
             let neighbour = space.tabs.indices.contains(index) ? space.tabs[index]
                 : space.tabs.indices.contains(index - 1) ? space.tabs[index - 1]
                 : nil
-            if let neighbour, neighbour.wasAutoPictureInPicture, neighbour.isInPictureInPicture {
-                neighbour.exitPictureInPicture()
-            }
             space.setActiveTabID(neighbour?.id)
         }
 
@@ -752,7 +665,7 @@ final class BrowserSession {
     func duplicate(_ tab: Tab) -> Tab? {
         let space = activeSpace
         guard let index = space.index(of: tab) else { return nil }
-        let copy = Tab(url: tab.url, identity: space.identity)
+        let copy = Tab(url: tab.url, identity: tab.identity)
         copy.setGroupID(tab.groupID)
         insert(copy, into: space, at: index + 1, select: true)
         return copy
@@ -919,16 +832,6 @@ final class BrowserSession {
         }
     }
 
-    /// Records a closed tab from a Little Arc window.
-    func recordClosedLittleArcTab(url: URL, title: String?, spaceID: Space.ID) {
-        guard let space = spaces.first(where: { $0.id == spaceID }), !space.isPrivate else { return }
-        var snapshot = SessionSnapshot.Tab(url: url)
-        snapshot.title = title
-        closedTabs.append(ClosedTab(snapshot: snapshot, spaceID: spaceID))
-        if closedTabs.count > Self.closedTabLimit {
-            closedTabs.removeFirst(closedTabs.count - Self.closedTabLimit)
-        }
-    }
 
     /// Brings the most recently closed tab back into the space it was closed
     /// from, or the active space if that one has gone, and selects it.
@@ -966,7 +869,7 @@ final class BrowserSession {
             snapshot.groupID = nil
         }
         snapshot.pinnedSiteID = nil
-        let tab = Tab(restoring: snapshot, identity: space.identity)
+        let tab = Tab(restoring: snapshot, identity: snapshot.websiteDataIdentity ?? space.identity)
         if space.id != activeSpaceID { selectSpace(space) }
         insert(tab, into: space, at: space.tabs.count, select: true)
         return tab
@@ -1002,7 +905,7 @@ final class BrowserSession {
                 snapshot.groupID = nil
             }
             snapshot.pinnedSiteID = nil
-            let tab = Tab(restoring: snapshot, identity: space.identity)
+            let tab = Tab(restoring: snapshot, identity: snapshot.websiteDataIdentity ?? space.identity)
             insert(tab, into: space, at: space.tabs.count, select: false)
             restoredTabs.append(tab)
         }
@@ -1108,9 +1011,6 @@ final class BrowserSession {
             archivedTabs.append(
                 ArchivedTab(snapshot: tab.snapshot(), spaceID: space.id, archivedAt: .now)
             )
-            if let groupID = tab.groupID {
-                liveFolders.tabWasRemoved(tab.id, fromFolder: groupID)
-            }
             detach(tab, from: space)
             touched.insert(space.id)
             archived += 1
@@ -1203,7 +1103,7 @@ final class BrowserSession {
         // on the next pass -- because its saved `lastActiveAt` is still days old
         // -- would be the single most infuriating bug this feature could have.
         snapshot.lastActiveAt = .now
-        return Tab(restoring: snapshot, identity: space.identity)
+        return Tab(restoring: snapshot, identity: snapshot.websiteDataIdentity ?? space.identity)
     }
 
     /// Drops one from the archive without bringing it back.
@@ -1256,29 +1156,6 @@ final class BrowserSession {
         let space = activeSpace
         guard space.index(of: tab) != nil, space.activeTabID != tab.id else { return }
 
-        // If the space has an active split with a sticky pane, replace the unsticky pane
-        // so the user can browse tabs while keeping the stuck pane pinned on screen.
-        if let layout = splitsBySpace[space.id],
-           let stickyID = stickyPanesBySpace[space.id],
-           layout.contains(stickyID),
-           tab.id != stickyID,
-           !layout.contains(tab.id) {
-            let toReplace = layout.tabIDs.first(where: { $0 == space.activeTabID && $0 != stickyID })
-                ?? layout.tabIDs.first(where: { $0 != stickyID })
-            if let toReplace {
-                recordSplitUndoState()
-                splitsBySpace[space.id] = layout.replacing(toReplace, with: tab.id)
-            }
-        }
-
-        if settings.autoPictureInPicture {
-            if let prevTab = space.activeTab, prevTab.hasPlayingVideo, !prevTab.isInPictureInPicture {
-                prevTab.requestPictureInPicture(autoTriggered: true)
-            }
-            if tab.wasAutoPictureInPicture && tab.isInPictureInPicture {
-                tab.exitPictureInPicture()
-            }
-        }
         space.setActiveTabID(tab.id)
         changes.send(.activeTab)
         scheduleSave()
@@ -1337,25 +1214,6 @@ final class BrowserSession {
 
     // MARK: - Tab groups
 
-    /// A folder whose contents a provider maintains: a feed, an account's
-    /// pull requests. Named and iconed by the provider, so the user is not
-    /// asked to name something they have not seen yet.
-    @discardableResult
-    func createLiveGroup(source: LiveFolderSource) -> TabGroup {
-        let space = activeSpace
-        let metadata = LiveFolderManager.metadata(for: source)
-        let group = TabGroup(
-            name: metadata.name,
-            tint: space.color,
-            symbolName: metadata.symbolName,
-            isLive: true
-        )
-        space.addGroup(group)
-        liveFolders.add(folderID: group.id, source: source)
-        changes.send(.structure)
-        scheduleSave()
-        return group
-    }
 
     @discardableResult
     func createGroup(named name: String, emoji: String? = nil, containing tabs: [Tab] = []) -> TabGroup {
@@ -1455,13 +1313,6 @@ final class BrowserSession {
         pin(tab)
     }
 
-    /// Whether this tab, or its page, is already a tile.
-    /// Whether a provider maintains this tab's folder. Such a tab is never
-    /// archived: the folder would offer it again on its next poll.
-    func isInLiveFolder(_ tab: Tab) -> Bool {
-        guard let groupID = tab.groupID else { return false }
-        return spaces.contains { $0.group(withID: groupID)?.isLive == true }
-    }
 
     func isPinned(_ tab: Tab) -> Bool {
         tab.pinnedSiteID != nil || activeSpace.pinnedSites.contains { $0.matches(tab.url) }
@@ -1472,7 +1323,8 @@ final class BrowserSession {
     func pin(_ tab: Tab) {
         let space = activeSpace
         guard space.index(of: tab) != nil, !isPinned(tab) else { return }
-        let site = PinnedSite(url: tab.url, title: tab.displayTitle)
+        let site = PinnedSite(url: tab.url, title: tab.displayTitle,
+                              websiteDataIdentity: tab.identity == space.identity ? nil : tab.identity)
         space.addPinnedSite(site)
         tab.setPinnedSiteID(site.id)
         changes.send(.structure)
@@ -1511,14 +1363,17 @@ final class BrowserSession {
         }
         // An existing tab already on that site is adopted rather than
         // duplicated -- restoring a session, or pinning the page you are on.
-        if let onSite = space.tabs.first(where: { $0.pinnedSiteID == nil && site.matches($0.url) }) {
+        let identity = site.websiteDataIdentity ?? space.identity
+        if let onSite = space.tabs.first(where: {
+            $0.pinnedSiteID == nil && $0.identity == identity && site.matches($0.url)
+        }) {
             onSite.setPinnedSiteID(site.id)
             selectTab(onSite)
             changes.send(.structure)
             scheduleSave()
             return
         }
-        let tab = newTab(url: site.url)
+        let tab = newTab(url: site.url, websiteDataIdentity: identity)
         tab.setPinnedSiteID(site.id)
         changes.send(.structure)
         scheduleSave()
@@ -1528,210 +1383,9 @@ final class BrowserSession {
 
     var allTabs: [Tab] { spaces.flatMap(\.tabs) }
 
-    /// The tabs actually rendered. With a split on screen that is every one of
-    /// its panes, not just the focused one: they are equally visible and
-    /// suspending them would blank a page the user is looking at.
     var visibleTabIDs: Set<Tab.ID> {
-        if let split = activeSplit { return Set(split.tabIDs) }
-        return Set([activeTab?.id].compactMap { $0 })
-    }
-
-    /// Lets only the tabs on screen play media and pauses every other one, so a
-    /// video or song stops when its tab is switched away from and never plays
-    /// on in the background. Called on every change to what is visible -- a tab,
-    /// space or split switch -- from the content pane, which is the one place
-    /// that knows the switch has actually landed.
-    func updateMediaSuspension() {
-        let visible = visibleTabIDs
-        for tab in allTabs {
-            tab.setMediaSuspended(!visible.contains(tab.id))
-        }
-    }
-
-    /// Tabs that must be loaded and unloaded together: the members of each
-    /// split, in every space.
-    var splitCohorts: [Set<Tab.ID>] {
-        splitsBySpace.values.map { Set($0.tabIDs) }
-    }
-
-    // MARK: - Split view
-
-    /// The split on screen, which is the one containing the selected tab. A
-    /// split whose tabs are all in the background is kept but not shown.
-    var activeSplit: SplitLayout? {
-        guard let layout = splitsBySpace[activeSpaceID],
-              let active = activeTab, layout.contains(active.id) else { return nil }
-        return layout
-    }
-
-    func split(_ space: Space) -> SplitLayout? { splitsBySpace[space.id] }
-
-    private func recordSplitUndoState() {
-        lastSplitUndoState = SplitUndoState(
-            spaceID: activeSpaceID,
-            layout: splitsBySpace[activeSpaceID],
-            activeTabID: activeSpace.activeTabID
-        )
-    }
-
-    /// Whether there is a split layout change that can be undone in the active space.
-    var canUndoSplit: Bool {
-        lastSplitUndoState?.spaceID == activeSpaceID
-    }
-
-    /// Reverts the most recent split or unsplit action in the active space.
-    func undoSplit() {
-        guard let undo = lastSplitUndoState, undo.spaceID == activeSpaceID else {
-            unsplit()
-            return
-        }
-        let currentLayout = splitsBySpace[activeSpaceID]
-        let currentActive = activeSpace.activeTabID
-        splitsBySpace[activeSpaceID] = undo.layout
-        if let tabID = undo.activeTabID, let tab = activeSpace.tabs.first(where: { $0.id == tabID }) {
-            selectTab(tab)
-        }
-        lastSplitUndoState = SplitUndoState(
-            spaceID: activeSpaceID,
-            layout: currentLayout,
-            activeTabID: currentActive
-        )
-        changes.send(.structure)
-        changes.send(.activeTab)
-        scheduleSave()
-    }
-
-    /// Pinned/sticky state of a tab in the active space's split.
-    func isSticky(_ tabID: Tab.ID) -> Bool {
-        stickyPanesBySpace[activeSpaceID] == tabID
-    }
-
-    /// Toggles the sticky state of a pane in the active split.
-    func toggleStickPane(_ tabID: Tab.ID) {
-        if stickyPanesBySpace[activeSpaceID] == tabID {
-            stickyPanesBySpace[activeSpaceID] = nil
-        } else {
-            stickyPanesBySpace[activeSpaceID] = tabID
-        }
-        changes.send(.structure)
-        changes.send(.activeTab)
-    }
-
-    /// Locks or unlocks the currently focused pane in the active split.
-    func stickActivePane() {
-        guard let activeTab, let split = activeSplit, split.contains(activeTab.id) else { return }
-        toggleStickPane(activeTab.id)
-    }
-
-    /// Resets all panes in the active split to equal fractions.
-    func equalizeSplit() {
-        guard let layout = splitsBySpace[activeSpaceID] else { return }
-        recordSplitUndoState()
-        splitsBySpace[activeSpaceID] = layout.relaid(as: layout.grid)
-        changes.send(.structure)
-        changes.send(.activeTab)
-        scheduleSave()
-    }
-
-    /// Opens a link in the other pane of an existing split, or splits side-by-side with a new tab.
-    func openLinkInSplit(_ url: URL, from sourceTab: Tab) {
-        recordSplitUndoState()
-        let space = activeSpace
-        if let split = activeSplit, split.contains(sourceTab.id) {
-            let otherIDs = split.tabIDs.filter { $0 != sourceTab.id }
-            if let otherID = otherIDs.first, let otherTab = space.tabs.first(where: { $0.id == otherID }) {
-                otherTab.load(url)
-                selectTab(otherTab)
-                return
-            }
-        }
-        let newTab = newTab(url: url, select: false)
-        splitTabs([sourceTab, newTab], grid: .sideBySide)
-        selectTab(newTab)
-    }
-
-    /// Puts these tabs on screen together, extending the active space's split if
-    /// one of them is already in it.
-    @discardableResult
-    func splitTabs(_ tabs: [Tab], grid: SplitLayout.Grid = .grid) -> Bool {
-        let ids = tabs.map(\.id)
-        guard let first = tabs.first else { return false }
-        recordSplitUndoState()
-
-        if var layout = splitsBySpace[activeSpaceID], ids.contains(where: layout.contains) {
-            for id in ids where !layout.contains(id) {
-                guard let extended = layout.adding(id) else { return false }
-                layout = extended
-            }
-            splitsBySpace[activeSpaceID] = layout
-        } else {
-            guard let layout = SplitLayout(tabs: ids, grid: grid) else { return false }
-            splitsBySpace[activeSpaceID] = layout
-        }
-
-        // Focus has to land inside the split, or it would not be shown.
-        if activeSplit == nil { selectTab(first) }
-        changes.send(.structure)
-        changes.send(.activeTab)
-        scheduleSave()
-        return true
-    }
-
-    /// Rebuilds the active split in a different arrangement.
-    func relaySplit(as grid: SplitLayout.Grid) {
-        guard let layout = splitsBySpace[activeSpaceID] else { return }
-        recordSplitUndoState()
-        splitsBySpace[activeSpaceID] = layout.relaid(as: grid)
-        changes.send(.activeTab)
-        scheduleSave()
-    }
-
-    /// Records new proportions after a divider drag.
-    func updateSplitLayout(_ layout: SplitLayout) {
-        guard splitsBySpace[activeSpaceID]?.tabIDs == layout.tabIDs else { return }
-        splitsBySpace[activeSpaceID] = layout
-        scheduleSave()
-    }
-
-    /// Takes a tab out of whatever split it is in, dissolving the split when
-    /// that would leave one pane. The tab itself is untouched.
-    func removeFromSplit(_ tab: Tab) {
-        guard let spaceID = splitsBySpace.first(where: { $0.value.contains(tab.id) })?.key,
-              let removal = splitsBySpace[spaceID]?.removing(tab.id) else { return }
-
-        recordSplitUndoState()
-        if stickyPanesBySpace[spaceID] == tab.id {
-            stickyPanesBySpace[spaceID] = nil
-        }
-
-        switch removal {
-        case .dissolved(let remaining):
-            splitsBySpace[spaceID] = nil
-            if spaceID == activeSpaceID, activeTab?.id == tab.id,
-               let survivor = activeSpace.tabs.first(where: { $0.id == remaining.first }) {
-                selectTab(survivor)
-            }
-        case .resized(let layout):
-            splitsBySpace[spaceID] = layout
-            if spaceID == activeSpaceID, activeTab?.id == tab.id,
-               let next = activeSpace.tabs.first(where: { $0.id == layout.tabIDs.first }) {
-                selectTab(next)
-            }
-        }
-        changes.send(.structure)
-        changes.send(.activeTab)
-        scheduleSave()
-    }
-
-    /// Dissolves the active split without closing anything.
-    func unsplit() {
-        guard splitsBySpace[activeSpaceID] != nil else { return }
-        recordSplitUndoState()
-        stickyPanesBySpace[activeSpaceID] = nil
-        splitsBySpace[activeSpaceID] = nil
-        changes.send(.structure)
-        changes.send(.activeTab)
-        scheduleSave()
+        if let activeTab { return [activeTab.id] }
+        return []
     }
 
     /// Releases the web views of tabs that are not on screen. The tabs stay in
@@ -1753,6 +1407,12 @@ final class BrowserSession {
         return (try? await database.suggestions(matching: prefix, limit: limit)) ?? []
     }
 
+    func searchHistory(query: String, limit: Int = 50) async -> [HistoryEntry] {
+        guard let database, !settings.historyDisabled else { return [] }
+        if query.isEmpty { return await recentHistory(limit: limit) }
+        return (try? await database.searchHistory(query: query, limit: limit)) ?? []
+    }
+
     func topSites(limit: Int = 8) async -> [HistoryEntry] {
         guard let database else { return [] }
         return (try? await database.topSites(limit: limit)) ?? []
@@ -1761,6 +1421,38 @@ final class BrowserSession {
     func recentHistory(limit: Int = 100) async -> [HistoryEntry] {
         guard let database else { return [] }
         return (try? await database.recentHistory(limit: limit)) ?? []
+    }
+
+    func removeHistorySuggestion(_ url: URL) async {
+        do {
+            try await database?.deleteHistory(for: url)
+        } catch {
+            reportHistoryFailure()
+        }
+    }
+
+    func clearWebsiteDataAndHistory(for host: String, from identity: Space.Identity) async -> Bool {
+        if identity.isPrivate {
+            await WebsiteData.removeData(forHost: host, in: [identity])
+            return true
+        }
+        guard clearingWebsiteHosts.insert(host).inserted else { return false }
+        defer { clearingWebsiteHosts.remove(host) }
+        await WebsiteData.removeData(forHost: host, in: storedIdentities)
+        do {
+            try await database?.deleteHistory(forWebsite: host)
+        } catch {
+            reportHistoryFailure()
+            return false
+        }
+        closedTabs.removeAll { WebsiteData.contains($0.url, within: host) }
+        closedWindows = closedWindows.compactMap { window in
+            let tabs = window.tabs.filter { !WebsiteData.contains($0.url, within: host) }
+            guard !tabs.isEmpty else { return nil }
+            return ClosedWindow(id: window.id, title: window.title, spaceID: window.spaceID,
+                                tabs: tabs, closedAt: window.closedAt)
+        }
+        return true
     }
 
     /// Forgets every visit. Asked for from the menu, so a failure is said out
@@ -1781,32 +1473,6 @@ final class BrowserSession {
     var activeTabIsBookmarked: Bool {
         guard let url = activeTab?.url else { return false }
         return bookmarks.contains { $0.url == url }
-    }
-
-    func toggleBookmarkForActiveTab() {
-        guard let database, let tab = activeTab else { return }
-        let url = tab.url
-        let title = tab.displayTitle
-        let isBookmarked = activeTabIsBookmarked
-        Task {
-            do {
-                if isBookmarked {
-                    try await database.removeBookmark(url: url)
-                } else {
-                    try await database.addBookmark(url: url, title: title)
-                }
-            } catch {
-                // `loadBookmarks` below re-reads the store, so on a failure the
-                // star simply does not move. Without this it looks like the
-                // page refused to be saved for no reason.
-                showToast?(Toast(
-                    symbolName: "exclamationmark.triangle",
-                    message: isBookmarked ? "Could not remove the bookmark" : "Could not save the bookmark",
-                    identity: "toggle-bookmark"
-                ))
-            }
-            loadBookmarks()
-        }
     }
 
     /// Pushes the Browsing pane's web preferences to every page already open.
@@ -1840,7 +1506,13 @@ final class BrowserSession {
     }
 
     /// Every space's identity that keeps data on disk.
-    var storedIdentities: [Space.Identity] { spaces.map(\.identity) + [.standard] }
+    var storedIdentities: [Space.Identity] {
+        var identities = Set(spaces.map(\.identity))
+        identities.formUnion(retainedWebsiteDataIdentities)
+        identities.formUnion(allTabs.map(\.identity))
+        identities.insert(.standard)
+        return identities.filter { !$0.isPrivate }
+    }
 
     /// Cookies gone from every space, on the schedule the user set.
     func deleteCookiesIfDue() {
@@ -1951,7 +1623,7 @@ final class BrowserSession {
                 pinnedSiteID: nil,
                 interactionState: nil
             )
-            let tab = Tab(restoring: snapshot, identity: space.identity)
+            let tab = Tab(restoring: snapshot, identity: snapshot.websiteDataIdentity ?? space.identity)
             insert(tab, into: space, at: space.tabs.count, select: false)
             opened.append(tab)
         }
@@ -2012,32 +1684,50 @@ final class BrowserSession {
         }
     }
 
-    func removeBookmark(_ bookmark: Bookmark) {
-        guard let database else { return }
-        Task {
-            try? await database.removeBookmark(url: bookmark.url)
-            loadBookmarks()
-        }
+    enum BookmarkLibraryError: Error {
+        case unavailable
+        case invalidFolderName
+    }
+
+    func saveBookmark(url: URL, title: String, folder: String) async throws {
+        guard let database else { throw BookmarkLibraryError.unavailable }
+        try await database.saveBookmark(url: url, title: title, folder: folder)
+        await refreshBookmarkLibrary()
+    }
+
+    func createBookmarkFolder(named name: String, in parent: String) async throws -> String {
+        guard let database else { throw BookmarkLibraryError.unavailable }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.contains("/") else { throw BookmarkLibraryError.invalidFolderName }
+        let path = parent.isEmpty ? name : "\(parent)/\(name)"
+        try await database.createBookmarkFolder(path)
+        await refreshBookmarkLibrary()
+        return path
+    }
+
+    func moveBookmark(_ bookmark: Bookmark, to folder: String) async throws {
+        guard let database else { throw BookmarkLibraryError.unavailable }
+        try await database.updateBookmark(url: bookmark.url, folder: folder)
+        await refreshBookmarkLibrary()
+    }
+
+    func removeBookmark(_ bookmark: Bookmark) async throws {
+        guard let database else { throw BookmarkLibraryError.unavailable }
+        try await database.removeBookmark(url: bookmark.url)
+        await refreshBookmarkLibrary()
     }
 
     private func loadBookmarks() {
+        Task { await refreshBookmarkLibrary() }
+    }
+
+    func refreshBookmarkLibrary() async {
         guard let database else { return }
-        Task {
-            let loaded = (try? await database.bookmarks()) ?? []
-            guard loaded != bookmarks else { return }
-            bookmarks = loaded
-            changes.send(.bookmarks)
-        }
-    }
-
-    func searchBookmarks(query: String, tag: String? = nil) async -> [Bookmark] {
-        guard let database else { return [] }
-        return (try? await database.searchBookmarks(query: query, tag: tag)) ?? []
-    }
-
-    func allBookmarkTags() async -> [String] {
-        guard let database else { return [] }
-        return (try? await database.allBookmarkTags()) ?? []
+        guard let loaded = try? await database.bookmarkLibrary(),
+              loaded.bookmarks != bookmarks || loaded.folders != bookmarkFolders else { return }
+        bookmarks = loaded.bookmarks
+        bookmarkFolders = loaded.folders
+        changes.send(.bookmarks)
     }
 
     func setBookmarkTags(_ tags: [String], for url: URL) async {
@@ -2073,10 +1763,6 @@ final class BrowserSession {
         return count
     }
 
-    func searchHistoryFullText(query: String, limit: Int = 50) async -> [FullTextHistoryResult] {
-        guard let database else { return [] }
-        return (try? await database.searchHistoryFullText(query: query, limit: limit)) ?? []
-    }
 
     // MARK: - Persistence
 
@@ -2123,12 +1809,11 @@ final class BrowserSession {
                             parentID: $0.parentID,
                             symbolName: $0.symbolName,
                             iconFileName: $0.iconFileName,
-                            isLive: $0.isLive ? true : nil,
                             isLocked: $0.isLocked ? true : nil
                         )
                     },
                     pinnedSites: space.pinnedSites.map {
-                        SessionSnapshot.Pinned(id: $0.id, url: $0.url, title: $0.title)
+                        SessionSnapshot.Pinned(id: $0.id, url: $0.url, title: $0.title, websiteDataIdentity: $0.websiteDataIdentity)
                     },
                     archiveHours: space.archiveHours,
                     // Written in the order archived, so the list restores the
@@ -2149,7 +1834,8 @@ final class BrowserSession {
                     icon: space.icon
                 )
             },
-            activeSpaceIndex: spaces.firstIndex { $0.id == activeSpaceID } ?? 0
+            activeSpaceIndex: spaces.firstIndex { $0.id == activeSpaceID } ?? 0,
+            retainedWebsiteDataIdentities: retainedWebsiteDataIdentities.isEmpty ? nil : Array(retainedWebsiteDataIdentities)
         )
     }
 
@@ -2157,16 +1843,77 @@ final class BrowserSession {
     /// separate from spaces.
     ///
     /// Back then several spaces could share one profile, and one data store.
+    /// Consolidates old workspaces without moving WebKit cookies or discarding tabs.
+    static func singleBrowsingSnapshot(_ snapshot: SessionSnapshot) -> SessionSnapshot {
+        let persistent = zip(snapshot.spaces.indices, resolvedIdentities(in: snapshot))
+            .filter { !$0.1.isPrivate }
+        guard let primary = persistent.first(where: { $0.1 == .standard }) ?? persistent.first else {
+            return SessionSnapshot(spaces: [SessionSnapshot.Space(name: "Kit", identity: .standard)],
+                                   activeSpaceIndex: 0)
+        }
+        if snapshot.spaces.count == 1 { return snapshot }
+
+        var collection = snapshot.spaces[primary.0]
+        collection.identity = primary.1
+        collection.tabs = []
+        collection.groups = []
+        collection.pinnedSites = []
+        collection.archivedTabs = []
+        collection.activeTabIndex = nil
+        var groupIDs = Set<UUID>()
+        var pinIDs = Set<UUID>()
+
+        for (index, identity) in persistent {
+            let source = snapshot.spaces[index]
+            if index == snapshot.activeSpaceIndex, !source.tabs.isEmpty {
+                let activeIndex = source.activeTabIndex ?? 0
+                collection.activeTabIndex = collection.tabs.count
+                    + (source.tabs.indices.contains(activeIndex) ? activeIndex : 0)
+            }
+
+            func preservingIdentity(_ tab: SessionSnapshot.Tab) -> SessionSnapshot.Tab {
+                var tab = tab
+                if tab.websiteDataIdentity == nil, identity != primary.1 {
+                    tab.websiteDataIdentity = identity
+                }
+                return tab
+            }
+
+            collection.tabs.append(contentsOf: source.tabs.map(preservingIdentity))
+            collection.groups?.append(contentsOf: (source.groups ?? []).filter { groupIDs.insert($0.id).inserted })
+            collection.pinnedSites?.append(contentsOf: (source.pinnedSites ?? []).compactMap { pin in
+                guard pinIDs.insert(pin.id).inserted else { return nil }
+                var pin = pin
+                if pin.websiteDataIdentity == nil, identity != primary.1 {
+                    pin.websiteDataIdentity = identity
+                }
+                return pin
+            })
+            collection.archivedTabs?.append(contentsOf: (source.archivedTabs ?? []).map {
+                SessionSnapshot.Archived(tab: preservingIdentity($0.tab), archivedAt: $0.archivedAt)
+            })
+        }
+
+        let retained = Set(snapshot.retainedWebsiteDataIdentities ?? [])
+            .union(persistent.map { $0.1 }).filter { !$0.isPrivate }
+        return SessionSnapshot(spaces: [collection], activeSpaceIndex: 0,
+                               retainedWebsiteDataIdentities: Array(retained))
+    }
+
     /// A data store can belong to only one space now, so the first space that
     /// used a profile keeps its store -- and its logins -- and any other space
     /// that shared it starts signed out with a store of its own. A space whose
     /// profile was private or is missing takes the default store if no space
     /// has it yet, which is where that space's pages were loading from before.
-    static func spaces(from snapshot: SessionSnapshot) -> [Space]? {
+    private static func resolvedIdentities(in snapshot: SessionSnapshot) -> [Space.Identity] {
         let legacyProfiles = snapshot.profiles ?? []
         var claimed: Set<Space.Identity> = []
 
-        func migratedIdentity(for stored: SessionSnapshot.Space) -> Space.Identity {
+        return snapshot.spaces.map { stored in
+            if let identity = stored.identity {
+                claimed.insert(identity)
+                return identity
+            }
             let profile = legacyProfiles.first { $0.id == stored.profileID }
             let inherited: Space.Identity = switch profile?.kind {
             case .isolated(let identifier): .isolated(identifier)
@@ -2174,9 +1921,11 @@ final class BrowserSession {
             }
             return claimed.insert(inherited).inserted ? inherited : .makeIsolated()
         }
+    }
 
-        let spaces = snapshot.spaces.map { stored -> Space in
-            let identity = stored.identity ?? migratedIdentity(for: stored)
+    static func spaces(from snapshot: SessionSnapshot) -> [Space]? {
+        let legacyProfiles = snapshot.profiles ?? []
+        let spaces = zip(snapshot.spaces, resolvedIdentities(in: snapshot)).map { stored, identity -> Space in
             let legacyTheme = legacyProfiles.first { $0.id == stored.profileID }?.theme
             let space = Space(
                 id: stored.id ?? UUID(),
@@ -2209,14 +1958,13 @@ final class BrowserSession {
                     parentID: $0.parentID,
                     symbolName: $0.symbolName,
                     iconFileName: $0.iconFileName,
-                    isLive: $0.isLive ?? false,
                     isLocked: $0.isLocked ?? false
                 )
             }
             space.restore(
                 groups: groups,
                 pinnedSites: (stored.pinnedSites ?? []).map {
-                    PinnedSite(id: $0.id, url: $0.url, title: $0.title)
+                    PinnedSite(id: $0.id, url: $0.url, title: $0.title, websiteDataIdentity: $0.websiteDataIdentity)
                 }
             )
 
@@ -2231,7 +1979,7 @@ final class BrowserSession {
                 // A tab whose group is gone becomes ungrouped rather than
                 // invisible in the sidebar.
                 if let id = tab.groupID, !knownGroupIDs.contains(id) { tab.groupID = nil }
-                space.insert(Tab(restoring: tab, identity: identity), at: space.tabs.count)
+                space.insert(Tab(restoring: tab, identity: tab.websiteDataIdentity ?? identity), at: space.tabs.count)
             }
             if let index = stored.activeTabIndex, space.tabs.indices.contains(index) {
                 space.setActiveTabID(space.tabs[index].id)
@@ -2245,10 +1993,15 @@ final class BrowserSession {
 
     /// Merges spaces, folders, pinned sites, and tabs from a snapshot into the current session.
     func mergeSnapshot(_ snapshot: SessionSnapshot, mergeTabs: Bool = true) {
+        let snapshot = usesSingleBrowsingCollection ? Self.singleBrowsingSnapshot(snapshot) : snapshot
         guard let incomingSpaces = Self.spaces(from: snapshot), !incomingSpaces.isEmpty else { return }
+        if usesSingleBrowsingCollection {
+            retainedWebsiteDataIdentities.formUnion(snapshot.retainedWebsiteDataIdentities ?? [])
+            retainedWebsiteDataIdentities.formUnion(incomingSpaces.map(\.identity))
+        }
 
         for incomingSpace in incomingSpaces {
-            if let existing = spaces.first(where: {
+            if let existing = (usesSingleBrowsingCollection ? activeSpace : nil) ?? spaces.first(where: {
                 $0.name.localizedCaseInsensitiveCompare(incomingSpace.name) == .orderedSame
             }) {
                 // Merge groups
@@ -2258,15 +2011,21 @@ final class BrowserSession {
                 }
 
                 // Merge pinned sites
-                let existingPinnedURLs = Set(existing.pinnedSites.map(\.url.absoluteString))
-                for pin in incomingSpace.pinnedSites where !existingPinnedURLs.contains(pin.url.absoluteString) {
+                let existingPinIDs = Set(existing.pinnedSites.map(\.id))
+                for var pin in incomingSpace.pinnedSites where !existingPinIDs.contains(pin.id) {
+                    let identity = pin.websiteDataIdentity ?? incomingSpace.identity
+                    if existing.pinnedSites.contains(where: {
+                        ($0.websiteDataIdentity ?? existing.identity) == identity && $0.matches(pin.url)
+                    }) { continue }
+                    if identity != existing.identity { pin.websiteDataIdentity = identity }
                     existing.addPinnedSite(pin)
                 }
 
                 // Merge tabs if enabled
                 if mergeTabs {
-                    let existingURLs = Set(existing.tabs.map(\.url.absoluteString))
-                    for tab in incomingSpace.tabs where !existingURLs.contains(tab.url.absoluteString) {
+                    let existingURLs = Dictionary(grouping: existing.tabs, by: \.identity)
+                        .mapValues { Set($0.map(\.url)) }
+                    for tab in incomingSpace.tabs where !(existingURLs[tab.identity]?.contains(tab.url) ?? false) {
                         adopt(tab)
                         existing.insert(tab, at: existing.tabs.count)
                     }
@@ -2290,10 +2049,19 @@ final class BrowserSession {
 
     /// Replaces the session completely with the snapshot.
     func replaceWithSnapshot(_ snapshot: SessionSnapshot) {
+        let snapshot = usesSingleBrowsingCollection ? Self.singleBrowsingSnapshot(snapshot) : snapshot
         guard let newSpaces = Self.spaces(from: snapshot), !newSpaces.isEmpty else { return }
 
-        tabSubscriptions.removeAll()
+        for tab in allTabs { forget(tab) }
         self.spaces = newSpaces
+        if usesSingleBrowsingCollection {
+            retainedWebsiteDataIdentities.formUnion(snapshot.retainedWebsiteDataIdentities ?? [])
+            archivedTabs = zip(newSpaces, snapshot.spaces).flatMap { space, stored in
+                (stored.archivedTabs ?? []).map {
+                    ArchivedTab(snapshot: $0.tab, spaceID: space.id, archivedAt: $0.archivedAt)
+                }
+            }
+        }
         let index = min(max(snapshot.activeSpaceIndex, 0), newSpaces.count - 1)
         self.activeSpaceID = newSpaces[index].id
 
@@ -2334,15 +2102,15 @@ final class BrowserSession {
         return (try? await database.mergeVisits(visits)) ?? 0
     }
 
-    /// Merges bookmarks that arrived from another Mac.
-    ///
-    /// Background, and not something anyone asked for at this moment: the next
-    /// sync carries the same records again, so a failure stays best-effort
-    /// rather than raising a toast about a device nobody is looking at.
-    func importSyncBookmarks(_ items: [SyncBookmark]) async {
-        guard let database, !items.isEmpty else { return }
+    func importBackupBookmarks(_ items: [SyncBookmark]) async throws {
+        guard !items.isEmpty else { return }
+        guard let database else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "Kit’s bookmarks database is unavailable."
+            ])
+        }
         let tuples = items.map { ($0.url, $0.title, $0.folder, $0.created) }
-        _ = try? await database.importBookmarks(tuples)
+        try await database.importBookmarks(tuples)
         loadBookmarks()
     }
 
@@ -2372,15 +2140,17 @@ final class BrowserSession {
         }
     }
 
-    /// Releases everything a tab holds: its WebKit content process first, then
-    /// our subscription to it.
+    /// Stops presenting updates from a tab before releasing its web view.
     private func forget(_ tab: Tab) {
+        // Unload publishes a change while the tab is still selected. Stop
+        // forwarding changes first so the window cannot recreate its page.
+        tabSubscriptions[tab.id] = nil
+        tab.delegate = nil
         if tab.isInPictureInPicture {
             tab.exitPictureInPicture()
         }
-        tab.unload()
-        tab.delegate = nil
-        tabSubscriptions[tab.id] = nil
+        WebNotificationCentre.shared.forget(tabID: tab.id)
+        tab.discard()
         TabNameStore.shared.forget(tab.id)
     }
 }
@@ -2390,9 +2160,17 @@ extension BrowserSession: TabDelegate {
         adoptChildTab(of: tab, configuration: configuration)
     }
 
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool {
+        guard let space = spaces.first(where: { $0.index(of: tab) != nil }),
+              let index = space.index(of: tab) else { return false }
+        let opened = Tab(url: url, identity: tab.identity)
+        insert(opened, into: space, at: index + 1, select: select && space.id == activeSpaceID)
+        return true
+    }
+
     func tab(_ tab: Tab, didVisit url: URL, title: String) {
-        onVisit?(tab, url)
-        guard let database, !settings.historyDisabled, !tab.isPrivate else { return }
+        guard let database, !settings.historyDisabled, !tab.isPrivate,
+              !clearingWebsiteHosts.contains(where: { WebsiteData.contains(url, within: $0) }) else { return }
         let key = AddressFormatter.display(url)
         Task { try? await database.recordVisit(url: url, title: title, key: key) }
     }
@@ -2402,51 +2180,4 @@ extension BrowserSession: TabDelegate {
         Task { try? await database.updateLatestVisitTitle(url: url, title: title) }
     }
 
-    func tab(_ tab: Tab, requestsOpenInSplit url: URL) {
-        openLinkInSplit(url, from: tab)
-    }
-
-    func tab(_ tab: Tab, didExtractContent content: String, for url: URL, title: String) {
-        guard let database, !settings.historyDisabled, !tab.isPrivate else { return }
-        // Indexing is never in the way of the page: background priority.
-        Task(priority: .utility) { try? await database.indexVisitContent(url: url, title: title, content: content) }
-    }
-}
-
-// MARK: - Live folders
-
-/// The manager owns no tabs (D-LF, `LiveFolderManager`); this is where its
-/// requests become tabs in the folder's own space.
-extension BrowserSession: LiveFolderManagerDelegate {
-    func liveFolderManager(
-        _ manager: LiveFolderManager,
-        openTabFor item: LiveFolderItem,
-        inFolder folderID: TabGroup.ID
-    ) -> Tab.ID? {
-        // The folder's space, not the active one: a poll lands whenever it
-        // lands, and the user may be looking somewhere else entirely.
-        guard let space = spaces.first(where: { $0.group(withID: folderID) != nil }) else { return nil }
-        // Restored rather than made from the URL alone, so the row carries the
-        // item's title before the page has loaded -- or without it ever
-        // loading, since a background tab builds no web view.
-        let snapshot = SessionSnapshot.Tab(url: item.url, title: item.title, groupID: folderID)
-        let tab = Tab(restoring: snapshot, identity: space.identity)
-        insert(tab, into: space, at: space.tabs.count, select: false)
-        return tab.id
-    }
-
-    func liveFolderManager(
-        _ manager: LiveFolderManager,
-        closeTabs tabIDs: [Tab.ID],
-        inFolder folderID: TabGroup.ID
-    ) {
-        let gone = Set(tabIDs)
-        for tab in allTabs where gone.contains(tab.id) && tab.groupID == folderID {
-            closeTab(tab)
-        }
-    }
-
-    func liveFolderManager(_ manager: LiveFolderManager, didChange folderID: TabGroup.ID) {
-        changes.send(.structure)
-    }
 }

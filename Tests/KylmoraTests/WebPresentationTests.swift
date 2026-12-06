@@ -1,0 +1,153 @@
+import AppKit
+import Testing
+import WebKit
+@testable import Kylmora
+
+@Suite("Web page presentation")
+@MainActor
+struct WebPresentationTests {
+    @Test("Closing the selected tab does not recreate its web view")
+    func closeDoesNotReloadActivePage() async throws {
+        let session = TestSession.make().0
+        let tab = try #require(session.activeTab)
+        let controller = WebContentViewController(session: session)
+        _ = controller.view
+        try #require(tab.isLoaded)
+        weak let closedView = tab.currentWebView
+
+        #expect(session.closeTab(tab))
+        #expect(!tab.isLoaded)
+        #expect(session.activeTab == nil)
+        #expect(session.recentClosedTabs.count == 1)
+        for _ in 0..<50 where closedView != nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(closedView == nil)
+    }
+
+    @Test("Replacing the session unloads its tabs even if another object still holds them")
+    func replacingSessionDiscardsLoadedTabs() throws {
+        let session = TestSession.make().0
+        let oldTab = try #require(session.activeTab)
+        let controller = WebContentViewController(session: session)
+        _ = controller.view
+        try #require(oldTab.isLoaded)
+
+        session.replaceWithSnapshot(session.snapshot())
+
+        #expect(session.activeTab !== oldTab)
+        #expect(session.activeTab?.isLoaded == true)
+        #expect(!oldTab.isLoaded)
+        #expect(oldTab.delegate == nil)
+    }
+
+    @Test("Fullscreen keeps the same view in WebKit's window and restores its inline size")
+    func preservesFullscreenAcrossPageUpdates() throws {
+        let container = WebContainerView(frame: NSRect(x: 0, y: 0, width: 360, height: 240))
+        let webView = FullscreenWebView()
+        container.show(webView, failure: nil, url: nil, onRetry: nil)
+        let inlineHost = try #require(webView.superview)
+        #expect(webView.frame == inlineHost.bounds)
+
+        let fullscreenHost = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 650))
+        webView.removeFromSuperview()
+        fullscreenHost.addSubview(webView)
+        webView.frame = fullscreenHost.bounds
+        for state in [WKWebView.FullscreenState.enteringFullscreen, .inFullscreen, .exitingFullscreen] {
+            webView.state = state
+            container.show(webView, failure: nil, url: nil, onRetry: nil)
+            #expect(webView.superview === fullscreenHost)
+            #expect(webView.frame == fullscreenHost.bounds)
+            #expect(webView.finishClosing == nil)
+        }
+
+        webView.removeFromSuperview()
+        inlineHost.addSubview(webView)
+        webView.frame = inlineHost.bounds
+        webView.state = .notInFullscreen
+        container.show(webView, failure: nil, url: nil, onRetry: nil)
+        container.setFrameSize(NSSize(width: 600, height: 400))
+        container.layoutSubtreeIfNeeded()
+        #expect(webView.superview === inlineHost)
+        #expect(webView.frame == container.bounds)
+    }
+
+    @Test("A tab switch waits for fullscreen to close and then presents the latest tab")
+    func waitsForFullscreenBeforeSwitchingTabs() throws {
+        let container = WebContainerView(frame: NSRect(x: 0, y: 0, width: 360, height: 240))
+        let first = FullscreenWebView()
+        let second = WKWebView()
+        let third = WKWebView()
+        container.show(first, failure: nil, url: nil, onRetry: nil)
+        let inlineHost = try #require(first.superview)
+        let fullscreenHost = NSView()
+        first.state = .inFullscreen
+        first.removeFromSuperview()
+        fullscreenHost.addSubview(first)
+
+        container.show(second, failure: nil, url: nil, onRetry: nil)
+        first.state = .exitingFullscreen
+        container.show(third, failure: nil, url: nil, onRetry: nil)
+        #expect(first.superview === fullscreenHost)
+        #expect(third.superview == nil)
+        #expect(first.closeRequests == 1)
+
+        first.removeFromSuperview()
+        inlineHost.addSubview(first)
+        first.state = .notInFullscreen
+        let finish = try #require(first.finishClosing)
+        finish()
+        #expect(first.superview == nil)
+        #expect(second.superview == nil)
+        #expect(third.superview === inlineHost)
+    }
+
+    private final class FullscreenWebView: WKWebView {
+        var state: FullscreenState = .notInFullscreen
+        var closeRequests = 0
+        var finishClosing: (() -> Void)?
+        override var fullscreenState: FullscreenState { state }
+
+        override func closeAllMediaPresentations(completionHandler: (@MainActor () -> Void)? = nil) {
+            closeRequests += 1
+            finishClosing = completionHandler
+        }
+    }
+
+    @Test("An incoming page is covered until commit and render, including when tabs change again")
+    func coversOnlyTheUnpaintedPage() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 240),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let container = WebContainerView()
+        window.contentView = container
+        defer { window.orderOut(nil) }
+
+        let first = WKWebView()
+        let second = WKWebView()
+        first.loadHTMLString("<html><body style='background: #111'>First page</body></html>", baseURL: nil)
+        second.loadHTMLString("<html><body style='background: white'>Light page</body></html>", baseURL: nil)
+        container.show(first, failure: nil, url: nil, isAwaitingFirstCommit: true, onRetry: nil)
+        #expect(container.visibleContent === first)
+        #expect(container.isCoveringUnpaintedPage)
+
+        container.show(first, failure: nil, url: nil, onRetry: nil)
+        #expect(container.isCoveringUnpaintedPage)
+        container.show(second, failure: nil, url: nil, isAwaitingFirstCommit: true, onRetry: nil)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(container.visibleContent === second)
+        #expect(container.isCoveringUnpaintedPage)
+
+        container.show(second, failure: nil, url: nil, onRetry: nil)
+        for _ in 0..<45 where container.isCoveringUnpaintedPage {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(!container.isCoveringUnpaintedPage)
+        let background = try await second.evaluateJavaScript("getComputedStyle(document.body).backgroundColor") as? String
+        #expect(background == "rgb(255, 255, 255)")
+
+        container.show(nil, failure: nil, url: nil, onRetry: nil)
+        #expect(!container.isCoveringUnpaintedPage)
+    }
+}

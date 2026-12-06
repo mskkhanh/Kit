@@ -13,6 +13,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
     case readerMode
     case autoPlay
     case pageZoom
+    case darkMode
     case popups
     case notifications
     case downloads
@@ -50,6 +51,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .readerMode: return "Reader Mode"
         case .autoPlay: return "Auto-Play"
         case .pageZoom: return "Page Zoom"
+        case .darkMode: return "Dark Mode"
         case .popups: return "Pop-up Windows"
         case .notifications: return "Notifications"
         case .downloads: return "Downloads"
@@ -84,6 +86,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .readerMode: return "doc.plaintext.fill"
         case .autoPlay: return "play.fill"
         case .pageZoom: return "plus.magnifyingglass"
+        case .darkMode: return "moon.fill"
         case .popups: return "macwindow.on.rectangle"
         case .notifications: return "bell.badge.fill"
         case .downloads: return "arrow.down.circle.fill"
@@ -124,7 +127,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .cookies: return .systemBrown
         case .javaScript: return .systemYellow
         case .compatibilityMode: return .systemTeal
-        case .tabSuspension: return .systemPurple
+        case .darkMode, .tabSuspension: return .systemPurple
         case .forgetWhenClosed, .nativeVideoPlayer: return .systemRed
         }
     }
@@ -135,6 +138,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .readerMode: return "Automatically use Reader Mode on the websites below:"
         case .autoPlay: return "Allow or stop auto-play on the websites below:"
         case .pageZoom: return "Use a different zoom on the websites below:"
+        case .darkMode: return "Choose Dark Mode for each website. Kit saves your choices."
         case .popups: return "Allow or block pop-up windows on the websites below:"
         case .notifications: return "Allow or deny notifications from the websites below:"
         case .downloads: return "Allow or deny downloads from the websites below:"
@@ -154,7 +158,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .pictureInPicture: return "Allow or deny picture in picture on the websites below:"
         case .tabSuspension: return "Allow or prevent tab sleeping and auto-archiving on the websites below:"
         case .forgetWhenClosed: return "Forget cookies and data when the website is closed on the websites below:"
-        case .nativeVideoPlayer: return "Use native HTML5 video player (Vinegar-style: PiP, background playback, no tracking) on the websites below:"
+        case .nativeVideoPlayer: return "Choose which websites use Kit’s native HTML5 video controls:"
         case .antiFingerprinting: return "Protect against device fingerprinting and canvas tracking on the websites below:"
         case .blockHostileBehaviour: return "Protect against text un-selectability, context menu disabling, and clipboard snooping on the websites below:"
         case .pdfDocuments: return "Choose how PDF documents from the websites below are opened:"
@@ -171,6 +175,8 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
     var options: [Option] {
         switch self {
         case .readerMode: return [Option(id: "off", title: "Off"), Option(id: "on", title: "On")]
+        case .darkMode:
+            return [Option(id: "automatic", title: "Automatic"), Option(id: "on", title: "On"), Option(id: "off", title: "Off")]
         case .autoPlay:
             return [
                 Option(id: "allow", title: "Allow All Auto-Play"),
@@ -225,10 +231,8 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
             ]
         case .pdfDocuments:
             return [
-                Option(id: "viewer", title: "Kit's Viewer"),
-                Option(id: "webkit", title: "WebKit's Viewer"),
-                Option(id: "download", title: "Download"),
-                Option(id: "preview", title: "Open in Preview")
+                Option(id: "webkit", title: "Open in Tab"),
+                Option(id: "download", title: "Download")
             ]
         case .images: return [Option(id: "allow", title: "Allow"), Option(id: "block", title: "Block")]
         case .clipboardRead: return [Option(id: "allow", title: "Allow"), Option(id: "deny", title: "Deny")]
@@ -242,6 +246,7 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .readerMode: return "off"
         case .autoPlay: return "allow"
         case .pageZoom: return "1"
+        case .darkMode: return "automatic"
         case .popups: return "allow"
         case .notifications, .camera, .microphone, .screenSharing, .location, .externalApps: return "ask"
         case .downloads: return "allow"
@@ -256,10 +261,10 @@ enum SiteSettingCategory: String, CaseIterable, Codable, Sendable {
         case .pictureInPicture: return "allow"
         case .tabSuspension: return "allow"
         case .forgetWhenClosed: return "off"
-        case .nativeVideoPlayer: return "on"
+        case .nativeVideoPlayer: return "off"
         case .antiFingerprinting: return "on"
         case .blockHostileBehaviour: return "on"
-        case .pdfDocuments: return "viewer"
+        case .pdfDocuments: return "webkit"
         case .images: return "allow"
         case .clipboardRead: return "allow"
         case .referrer: return "default"
@@ -392,7 +397,7 @@ final class SiteSettings {
     func userAgent(for url: URL?) -> String? {
         switch resolve(.userAgent, for: url) {
         case "safari":
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"
+            return Self.desktopSafariUserAgent
         case "chrome":
             return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         case "firefox":
@@ -404,6 +409,28 @@ final class SiteSettings {
             return nil
         }
     }
+
+    /// Google Search uses Safari's version to choose its desktop layout.
+    /// YouTube needs the same version on the watch page and its chat frame.
+    /// Set it on short links too, before they redirect to the watch page.
+    func compatibilityUserAgent(for url: URL?) -> String? {
+        guard let host = url?.host()?.lowercased(),
+              Self.safariCompatibilityHosts.contains(host),
+              resolve(.userAgent, for: url) == "default", !prefersMobile(for: url) else { return nil }
+        return Self.desktopSafariUserAgent
+    }
+
+    private static let safariCompatibilityHosts: Set<String> = [
+        "google.com", "www.google.com", "google.com.vn", "www.google.com.vn", "mail.google.com",
+        "youtube.com", "www.youtube.com", "studio.youtube.com", "youtu.be"
+    ]
+
+    private static let desktopSafariUserAgent: String = {
+        let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")
+            .flatMap(Bundle.init(url:))
+        let version = safari?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "18.6"
+        return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version) Safari/605.1.15"
+    }()
 
     func pageZoom(for url: URL?) -> CGFloat {
         CGFloat(Double(resolve(.pageZoom, for: url)) ?? 1)
@@ -455,10 +482,10 @@ final class SiteSettings {
         return pageZoom(for: url)
     }
 
-    /// How a PDF from `url` is opened. An unknown stored value means the viewer.
-    func pdfHandling(for url: URL?) -> PDFViewing.Handling {
-        PDFViewing.Handling(rawValue: resolve(.pdfDocuments, for: url)) ?? .viewer
+    func downloadsPDF(for url: URL?) -> Bool {
+        resolve(.pdfDocuments, for: url) == "download"
     }
+
     func blocksContent(for url: URL?) -> Bool { resolve(.contentBlockers, for: url) == "on" }
     func allowsJavaScript(for url: URL?) -> Bool { resolve(.javaScript, for: url) == "on" }
     func prefersMobile(for url: URL?) -> Bool { resolve(.compatibilityMode, for: url) == "mobile" }

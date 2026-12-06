@@ -1,20 +1,6 @@
 import AppKit
 
-/// The Settings window: a spine of coloured tiles, a canvas washed in the
-/// space's own colour, and the pane's cards floating on it.
-///
-/// Two earlier attempts at this window were thrown away for being the same
-/// window every Mac app has -- a toolbar over a form, then a source list over
-/// grouped cards under a header band. Both are perfectly good and neither is
-/// Kylmora's. What is here now follows from what the browser actually is: a
-/// thing you customise. So the window is painted in the colour of the space you
-/// are in, every pane has a hue you navigate by, and the miniature browser in
-/// the corner is both the preview and a second way to navigate -- point at the
-/// part you want to change.
-///
-/// What is deliberately absent: a header band. A hundred points of window
-/// carrying a title and a sentence is a hundred points not carrying settings.
-/// The pane's name is set small above its first card, where a name belongs.
+/// Settings navigation and its selected pane.
 @MainActor
 final class SettingsWindowController: NSWindowController {
     /// A group of panes. Drawn as air between tiles rather than as a heading:
@@ -40,25 +26,20 @@ final class SettingsWindowController: NSWindowController {
         case general
         case browsing
         case search
-        case spaces
         case shortcuts
-        case automations
         case privacy
         case passwords
         case websites
-        case extensions
         case importData
-        case sync
         case advanced
-        case taskManager
         case about
 
         var group: PaneGroup {
             switch self {
-            case .general, .browsing, .search, .spaces, .shortcuts, .automations: return .browsing
+            case .general, .browsing, .search, .shortcuts: return .browsing
             case .privacy, .passwords, .websites: return .privacy
-            case .extensions, .importData, .sync: return .content
-            case .advanced, .taskManager, .about: return .system
+            case .importData: return .content
+            case .advanced, .about: return .system
             }
         }
 
@@ -68,16 +49,11 @@ final class SettingsWindowController: NSWindowController {
             case .importData: return "Import"
             case .browsing: return "Browsing"
             case .shortcuts: return "Shortcuts"
-            case .automations: return "Automations"
             case .passwords: return "Passwords"
             case .privacy: return "Privacy"
             case .search: return "Search"
-            case .spaces: return "Spaces"
-            case .extensions: return "Extensions"
             case .websites: return "Websites"
-            case .sync: return "Sync"
             case .advanced: return "Advanced"
-            case .taskManager: return "Task Manager"
             case .about: return "About"
             }
         }
@@ -89,43 +65,34 @@ final class SettingsWindowController: NSWindowController {
             switch self {
             case .general: return "Customize how Kit works and fits your workflow."
             case .importData: return "Bring bookmarks, history and passwords over from another browser."
-            case .browsing: return "The sidebar, the top bar, and how pages behave as you read them."
+            case .browsing: return "The toolbar and how pages behave as you read them."
             case .shortcuts: return "Every keyboard shortcut, and what you have changed."
-            case .automations: return "Which Space a link opens in, and rules that act on tabs when something happens."
             case .passwords: return "Saved logins, autofill, and the manager you use."
             case .privacy: return "Tracking, cookies, website data and what is blocked."
             case .search: return "Your search engine, suggestions, and private-window search."
-            case .spaces: return "Each space's colour, look and window border."
-            case .extensions: return "Extensions you have installed and where to find more."
             case .websites: return "Per-site permissions: zoom, camera, sound, notifications."
-            case .sync: return "Keep tabs, bookmarks and settings together across your Macs."
             case .advanced: return "Developer tools, rendering and everything not settled elsewhere."
-            case .taskManager: return "Memory, processor and graphics, by space and page."
-            case .about: return "Version, updates, and who made this."
+            case .about: return ""
             }
         }
 
 
         /// Words that should find this pane, beyond its name and its subtitle.
         /// What someone types is the thing they want changed, not the heading
-        /// it happens to live under: "cookies" is Privacy, "dark" is General.
+        /// it happens to live under: "cookies" is Privacy and "dark mode" is Websites.
         var searchTerms: [String] {
             switch self {
-            case .general: return ["dark", "light", "appearance", "theme", "startup", "homepage", "downloads", "sleep", "archive"]
-            case .browsing: return ["sidebar", "toolbar", "top bar", "tabs", "split", "zoom", "reader"]
+            case .general: return ["startup", "homepage", "downloads", "sleep", "archive"]
+            case .browsing: return ["toolbar", "top bar", "tabs", "zoom", "reader"]
             case .search: return ["engine", "google", "duckduckgo", "suggestions"]
-            case .spaces: return ["colour", "color", "gradient", "border", "wash", "workspace"]
+
             case .shortcuts: return ["keyboard", "keys", "bindings", "hotkey"]
-            case .automations: return ["rules", "routing", "route", "trigger", "action", "when", "idle", "shortcut", "applescript", "automation"]
             case .privacy: return ["cookies", "tracking", "trackers", "ads", "blocker", "history", "clear"]
             case .passwords: return ["logins", "autofill", "keychain", "touch id"]
-            case .websites: return ["permissions", "camera", "microphone", "location", "notifications", "sound"]
-            case .extensions: return ["add-ons", "plugins", "webextension"]
+            case .websites: return ["dark mode", "permissions", "camera", "microphone", "location", "notifications", "sound"]
             case .importData: return ["safari", "chrome", "firefox", "bookmarks", "migrate"]
-            case .sync: return ["icloud", "devices", "backup"]
             case .advanced: return ["developer", "inspector", "json", "experimental"]
-            case .taskManager: return ["memory", "ram", "cpu", "processor", "gpu", "graphics", "activity", "performance", "usage", "slow", "hog"]
-            case .about: return ["version", "update", "licence", "license", "credits"]
+            case .about: return ["version", "source", "github", "licence", "license", "credits"]
             }
         }
 
@@ -144,16 +111,11 @@ final class SettingsWindowController: NSWindowController {
             case .importData: return "square.and.arrow.down"
             case .browsing: return "menubar.rectangle"
             case .shortcuts: return "keyboard"
-            case .automations: return "bolt.horizontal"
             case .passwords: return "key"
             case .privacy: return "hand.raised"
             case .search: return "magnifyingglass"
-            case .spaces: return "square.stack"
-            case .extensions: return "puzzlepiece.extension"
             case .websites: return "globe"
-            case .sync: return "arrow.triangle.2.circlepath"
             case .advanced: return "slider.horizontal.3"
-            case .taskManager: return "speedometer"
             case .about: return "info.circle"
             }
         }
@@ -165,25 +127,6 @@ final class SettingsWindowController: NSWindowController {
         /// privacy panes are the warm end, the three content panes the cool.
         /// You stop reading the spine after a week and start reaching for
         /// "the orange one", which is the whole point of colouring it.
-        var accent: NSColor {
-            switch self {
-            case .general: return Style.Colors.kylmoraBlue
-            case .browsing: return NSColor(srgbRed: 0.35, green: 0.70, blue: 0.90, alpha: 1)
-            case .search: return NSColor(srgbRed: 0.25, green: 0.72, blue: 0.70, alpha: 1)
-            case .spaces: return NSColor(srgbRed: 0.36, green: 0.74, blue: 0.47, alpha: 1)
-            case .shortcuts: return NSColor(srgbRed: 0.56, green: 0.72, blue: 0.32, alpha: 1)
-            case .automations: return NSColor(srgbRed: 0.76, green: 0.66, blue: 0.28, alpha: 1)
-            case .privacy: return NSColor(srgbRed: 0.91, green: 0.45, blue: 0.32, alpha: 1)
-            case .passwords: return NSColor(srgbRed: 0.93, green: 0.62, blue: 0.24, alpha: 1)
-            case .websites: return NSColor(srgbRed: 0.90, green: 0.76, blue: 0.28, alpha: 1)
-            case .extensions: return NSColor(srgbRed: 0.60, green: 0.47, blue: 0.88, alpha: 1)
-            case .importData: return NSColor(srgbRed: 0.47, green: 0.52, blue: 0.90, alpha: 1)
-            case .sync: return NSColor(srgbRed: 0.42, green: 0.63, blue: 0.94, alpha: 1)
-            case .advanced: return NSColor(srgbRed: 0.55, green: 0.57, blue: 0.64, alpha: 1)
-            case .taskManager: return NSColor(srgbRed: 0.30, green: 0.74, blue: 0.82, alpha: 1)
-            case .about: return NSColor(srgbRed: 0.85, green: 0.48, blue: 0.66, alpha: 1)
-            }
-        }
     }
 
     /// What a pane may assume it has to lay out in. Panes that size themselves
@@ -191,7 +134,6 @@ final class SettingsWindowController: NSWindowController {
     static let windowWidth: CGFloat = Style.SettingsUI.contentMaxWidth
 
     private let session: BrowserSession
-    private let syncCoordinator: SyncCoordinator?
     private let settings: Settings
     private var panes: [Pane: NSViewController] = [:]
     private var shown: Pane?
@@ -216,8 +158,6 @@ final class SettingsWindowController: NSWindowController {
     private let spine = SettingsSpineView()
     private let eyebrow = SettingsPageHeader()
     /// The lake behind the page's title, at the top right of the window.
-    private let scenery = SettingsLandscapeView()
-    private let sceneryLine = NSTextField(labelWithString: "A calmer, smarter\nway to browse.")
     private let scroll = NSScrollView()
     private let pageBody = FlippedView()
     /// The reading width a form is held to. Lifted for a pane that is a wide
@@ -229,12 +169,11 @@ final class SettingsWindowController: NSWindowController {
     /// Where "Set to Current Page" reads from.
     var currentPageURL: (() -> URL?)?
 
-    init(session: BrowserSession, syncCoordinator: SyncCoordinator? = nil, settings: Settings = .shared) {
+    init(session: BrowserSession, settings: Settings = .shared) {
         self.session = session
-        self.syncCoordinator = syncCoordinator
         self.settings = settings
 
-        let window = NSWindow(
+        let window = SettingsWindow(
             contentRect: NSRect(origin: .zero, size: SettingsWindowController.openingSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -243,6 +182,7 @@ final class SettingsWindowController: NSWindowController {
         // Kept for the Window menu and for VoiceOver, hidden from the window:
         // the pane's name is already on the page.
         window.title = "Settings"
+        window.appearance = NSAppearance(named: .darkAqua)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -278,28 +218,13 @@ final class SettingsWindowController: NSWindowController {
     private func buildLayout() {
         root.view = canvas
 
+        filter(by: "")
         spine.onSelect = { [weak self] pane in self?.show(pane) }
         spine.onSearch = { [weak self] query in self?.filter(by: query) }
         canvas.onSearchShortcut = { [weak self] in self?.spine.focusSearch() }
-        // One calm blue wash for the whole window, whichever pane is open.
-        canvas.accentHint = Style.Colors.kylmoraBlue
+        canvas.controlTint = Style.Colors.settingsAction
 
-        sceneryLine.font = .systemFont(ofSize: 13, weight: .medium)
-        sceneryLine.textColor = .white
-        sceneryLine.maximumNumberOfLines = 2
-        sceneryLine.alignment = .left
-        let glow = NSShadow()
-        glow.shadowColor = NSColor(srgbRed: 0.1, green: 0.2, blue: 0.4, alpha: 0.45)
-        glow.shadowBlurRadius = 6
-        sceneryLine.shadow = glow
-        sceneryLine.translatesAutoresizingMaskIntoConstraints = false
-        sceneryLine.setAccessibilityElement(false)
-        spine.onAppearance = { [weak self] preference in
-            self?.settings.settingsWindowAppearance = preference
-            self?.applyAppearance()
-        }
         canvas.addSubview(spine)
-        applyAppearance()
 
         eyebrow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -309,10 +234,6 @@ final class SettingsWindowController: NSWindowController {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = pageBody
-        // The landscape stays put at the top right; the title scrolls with the
-        // page, and the cards slide up over the sky.
-        canvas.addSubview(scenery, positioned: .below, relativeTo: spine)
-        canvas.addSubview(sceneryLine, positioned: .below, relativeTo: spine)
         canvas.addSubview(scroll)
         pageBody.addSubview(eyebrow)
         pageBody.addSubview(paneContainer)
@@ -348,18 +269,11 @@ final class SettingsWindowController: NSWindowController {
             // above or below the field beside it is precisely the sort of
             // near-miss that reads as untidy without being nameable.
             eyebrow.leadingAnchor.constraint(equalTo: paneContainer.leadingAnchor),
-            eyebrow.trailingAnchor.constraint(lessThanOrEqualTo: sceneryLine.leadingAnchor, constant: -16),
+            eyebrow.trailingAnchor.constraint(lessThanOrEqualTo: paneContainer.trailingAnchor),
             eyebrow.topAnchor.constraint(
                 equalTo: pageBody.topAnchor,
                 constant: Style.SettingsUI.titlebarHeight + 6 - Self.pageTop
             ),
-
-            scenery.topAnchor.constraint(equalTo: canvas.topAnchor),
-            scenery.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
-            scenery.widthAnchor.constraint(equalToConstant: 560),
-            scenery.heightAnchor.constraint(equalToConstant: 260),
-            sceneryLine.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -gutter - 110),
-            sceneryLine.topAnchor.constraint(equalTo: canvas.topAnchor, constant: Style.SettingsUI.titlebarHeight + 30),
 
             // Below the titlebar, not under it: a scroll view that reaches up
             // behind the titlebar gets the system's blurred edge band drawn
@@ -388,18 +302,6 @@ final class SettingsWindowController: NSWindowController {
 
     }
 
-    /// The window's own appearance, from the choice at the foot of the spine.
-    ///
-    /// Set on the window rather than on `NSApp`: the application's appearance
-    /// is the General pane's business and every browser window's space has
-    /// the last word on its own. `nil` -- Automatic -- lets the window inherit
-    /// whatever the application is set to.
-    func applyAppearance() {
-        let preference = settings.settingsWindowAppearance
-        window?.appearance = preference.appearance
-        spine.showAppearance(preference)
-    }
-
     /// Filters the list of panes. Nothing else.
     ///
     /// It used to open the pane as soon as the search narrowed to one, which
@@ -413,24 +315,13 @@ final class SettingsWindowController: NSWindowController {
 
     // MARK: - Panes
 
-    /// Brings the window up on a particular pane. The space menu uses it so
-    /// "Space Settings" lands on Spaces rather than on whatever was open the
-    /// last time the window was used.
+    /// Brings the window up on a particular pane.
     func showWindow(_ sender: Any?, on pane: Pane) {
         show(pane)
         showWindow(sender)
         window?.makeKeyAndOrderFront(sender)
     }
 
-    /// Opens Spaces with one space already loaded in the editor.
-    func showSpace(_ space: Space, sender: Any?) {
-        show(.spaces)
-        (panes[.spaces] as? SpacesSettingsViewController)?.select(space)
-        showWindow(sender)
-        window?.makeKeyAndOrderFront(sender)
-    }
-
-    /// Switches panes from inside one: Advanced's "Manage Extensions".
     func select(_ pane: Pane) { show(pane) }
 
     /// Was how a pane asked the window to grow around it. The canvas scrolls
@@ -468,12 +359,8 @@ final class SettingsWindowController: NSWindowController {
         // 22-point `settingsTitle` has existed all along, documented as "the
         // pane's name at the top of the detail side", and was used nowhere.
         eyebrow.show(title: pane.title, subtitle: pane.subtitle)
-        // The pane's hue runs through its page: the eyebrow, and the edge down
-        // every card. It is the same colour as the tile you pressed, which is
-        // what ties the spine to what it opened.
-        (controller.view as? SettingsForm)?.accent = pane.accent
-        (controller.view as? SettingsScrollingPane)?.form.accent = pane.accent
-        spine.accent = pane.accent
+        (controller.view as? SettingsForm)?.accent = Style.Colors.settingsAction
+        (controller.view as? SettingsScrollingPane)?.form.accent = Style.Colors.settingsAction
 
         for view in paneContainer.subviews { view.removeFromSuperview() }
         for child in root.children { child.removeFromParent() }
@@ -528,6 +415,17 @@ final class SettingsWindowController: NSWindowController {
         override var acceptsFirstResponder: Bool { true }
     }
 
+    private final class SettingsWindow: NSWindow {
+        override func sendEvent(_ event: NSEvent) {
+            if event.type == .keyDown, event.keyCode == 53, attachedSheet == nil,
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                performClose(nil)
+                return
+            }
+            super.sendEvent(event)
+        }
+    }
+
     /// Settings pages are read top-down, so every container here is flipped.
     private final class FlippedView: NSView {
         override var isFlipped: Bool { true }
@@ -543,25 +441,20 @@ final class SettingsWindowController: NSWindowController {
     private func make(_ pane: Pane) -> NSViewController {
         switch pane {
         case .general:
-            let general = GeneralSettingsViewController(settings: settings, session: session)
+            let general = GeneralSettingsViewController(settings: settings)
             general.currentPageURL = { [weak self] in self?.currentPageURL?() }
             return general
         case .importData: return ImportSettingsViewController(session: session)
         case .browsing: return BrowsingSettingsViewController(settings: settings, session: session)
         case .shortcuts: return ShortcutsSettingsViewController()
-        case .automations: return AutomationsSettingsViewController(session: session)
-        case .passwords: return PasswordsSettingsViewController(settings: settings, session: session)
+        case .passwords: return PasswordsSettingsViewController(settings: settings)
         case .privacy: return PrivacySettingsViewController(settings: settings, session: session)
         case .search: return SearchSettingsViewController(settings: settings)
-        case .spaces: return SpacesSettingsViewController(session: session)
-        case .extensions: return ExtensionsSettingsViewController(settings: settings)
         case .websites:
             let websites = WebsitesSettingsViewController()
             websites.currentPageURL = { [weak self] in self?.currentPageURL?() }
             return websites
-        case .sync: return SyncSettingsViewController(coordinator: syncCoordinator, settings: settings)
         case .advanced: return AdvancedSettingsViewController(settings: settings)
-        case .taskManager: return TaskManagerSettingsViewController(session: session, settings: settings)
         case .about: return AboutSettingsViewController()
         }
     }

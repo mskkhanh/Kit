@@ -66,22 +66,13 @@ final class SearchSettingsViewController: NSViewController {
             popUp.removeAllItems()
             popUp.addItems(withTitles: engines.map(\.name))
         }
-        if let managedEngineID = EnterprisePolicyManager.shared.defaultSearchEngine {
-            if let index = engines.firstIndex(where: { $0.id.lowercased() == managedEngineID.lowercased() || $0.name.lowercased() == managedEngineID.lowercased() }) {
-                enginePopUp.selectItem(at: index)
-            }
-        } else if let index = engines.firstIndex(of: settings.searchEngine) {
+        if let index = engines.firstIndex(of: settings.searchEngine) {
             enginePopUp.selectItem(at: index)
         }
         if let index = engines.firstIndex(of: settings.chosenPrivateSearchEngine) { privatePopUp.selectItem(at: index) }
         sameInPrivate.state = settings.usesSameSearchEngineInPrivate ? .on : .off
         privatePopUp.isEnabled = !settings.usesSameSearchEngineInPrivate
 
-        if EnterprisePolicyManager.shared.isSearchEngineLocked {
-            enginePopUp.isEnabled = false
-            sameInPrivate.isEnabled = false
-            privatePopUp.isEnabled = false
-        }
 
         let sources = settings.suggestionSources
         topHits.state = sources.topHits ? .on : .off

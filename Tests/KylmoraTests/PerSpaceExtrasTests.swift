@@ -27,24 +27,21 @@ struct PerSpaceExtrasTests {
         #expect(space.effectivePasswordAccount == "My 1Password Vault")
     }
 
-    @Test("BrowserSession persists per-space downloads, bookmarks, extensions, and vault account")
+    @Test("BrowserSession persists per-space downloads, bookmarks, and vault account")
     func sessionPersistence() {
         let session = BrowserSession(database: nil)
         let space = session.addSpace(named: "Work")
 
         let customDownloads = "/tmp/kylmora-work-downloads"
         let customBookmarkFolder = "Work Bookmarks"
-        let testExtID = UUID()
         let customVault = "Work Vault"
 
         session.setDownloadsDirectoryPath(customDownloads, for: space)
         session.setBookmarkFolder(customBookmarkFolder, for: space)
-        session.setEnabledExtensionIDs([testExtID], for: space)
         session.setPasswordVaultAccount(customVault, for: space)
 
         #expect(space.downloadsDirectoryPath == customDownloads)
         #expect(space.bookmarkFolder == customBookmarkFolder)
-        #expect(space.enabledExtensionIDs == [testExtID])
         #expect(space.passwordVaultAccount == customVault)
 
         let snapshot = session.snapshot()
@@ -55,27 +52,9 @@ struct PerSpaceExtrasTests {
 
         #expect(restoredSpace.downloadsDirectoryPath == customDownloads)
         #expect(restoredSpace.bookmarkFolder == customBookmarkFolder)
-        #expect(restoredSpace.enabledExtensionIDs == [testExtID])
         #expect(restoredSpace.passwordVaultAccount == customVault)
     }
 
-    @Test("ExtensionManager checks per-space extension enablement")
-    func extensionPerSpaceFiltering() {
-        if #available(macOS 15.4, *) {
-            let manager = ExtensionManager(controllerConfiguration: .nonPersistent())
-            let extID1 = UUID()
-            let extID2 = UUID()
-
-            let spaceAll = Space(name: "Default Space", identity: .standard)
-            // With enabledExtensionIDs nil, all enabled extensions run
-            #expect(manager.isExtensionEnabled(extID1, in: spaceAll) == false) // not in records
-
-            let spaceRestricted = Space(name: "Restricted", identity: .makeIsolated())
-            spaceRestricted.enabledExtensionIDs = [extID1]
-            #expect(spaceRestricted.enabledExtensionIDs?.contains(extID1) == true)
-            #expect(spaceRestricted.enabledExtensionIDs?.contains(extID2) == false)
-        }
-    }
 
     @Test("Per-space bookmark folder filters bookmarks appropriately")
     func bookmarkFiltering() {

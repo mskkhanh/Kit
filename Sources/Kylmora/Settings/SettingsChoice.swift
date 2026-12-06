@@ -123,6 +123,13 @@ final class SettingsChoiceControl: SettingsPlateView {
         setAccessibilityValue(title ?? "")
     }
 
+    /// Refresh the visible choice after a pane replaces the menu items.
+    func refreshOptions() {
+        sync()
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
     override func viewWillDraw() {
         sync()
         let enabled = popUp.isEnabled

@@ -30,11 +30,6 @@ extension BrowserWindowController {
 
     // MARK: - Tab bar
 
-    @objc func toggleTabStrip(_ sender: Any?) {
-        guard Settings.shared.sidebarMode != .topBarTabs else { return }
-        Settings.shared.showsTabStrip.toggle()
-    }
-
     // MARK: - Printing
 
     @objc func printPage(_ sender: Any?) {

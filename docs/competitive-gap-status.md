@@ -40,7 +40,7 @@ Both spellings: Chrome's `chrome.sidePanel` and Firefox's
 - The panel is styled as the page card is -- same radius, gutters, hairline,
   shadow and header height -- after three rounds of correction.
 - **Verified** with the shim loaded into a real `JSContext`.
-- Docs: `docs/extension-side-panels.md`.
+- Kit removed extension side panels from the browser window.
 
 ### 3. Web notifications — PR #17, `054f2c3`
 

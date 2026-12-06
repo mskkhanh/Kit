@@ -34,7 +34,7 @@ private struct Pane {
             sessionFile = nil
             session = nil
         }
-        controller = GeneralSettingsViewController(settings: settings, session: session)
+        controller = GeneralSettingsViewController(settings: settings)
         let view = controller.view
         view.frame = NSRect(x: 0, y: 0, width: Style.SettingsUI.contentMaxWidth, height: 2400)
         view.layoutSubtreeIfNeeded()
@@ -47,7 +47,7 @@ private struct Pane {
     /// Builds the pane again from the same settings, which is what happens
     /// when the window is reopened: the surest test of what was stored.
     func reopened() -> GeneralSettingsViewController {
-        let fresh = GeneralSettingsViewController(settings: settings, session: session)
+        let fresh = GeneralSettingsViewController(settings: settings)
         let view = fresh.view
         view.frame = NSRect(x: 0, y: 0, width: Style.SettingsUI.contentMaxWidth, height: 2400)
         view.layoutSubtreeIfNeeded()
@@ -134,7 +134,7 @@ struct GeneralPaneWiringTests {
             #expect(popUp.action != nil, "a pop-up offering \(popUp.itemTitles) does nothing")
             #expect(popUp.target != nil, "a pop-up offering \(popUp.itemTitles) has no target")
         }
-        for name in ["safe", "Command Palette", "warning before quitting"] {
+        for name in ["safe", "address prompt", "warning before quitting"] {
             let box = pane.toggle(saying: name)
             #expect(box != nil, "the \(name) switch is missing")
             #expect(box?.action != nil, "the \(name) switch does nothing")
@@ -142,21 +142,19 @@ struct GeneralPaneWiringTests {
         }
         #expect(pane.homepageField?.action != nil)
         #expect(pane.button(titled: "Set to Current Page")?.action != nil)
-        #expect(pane.button(titled: "Manage Spaces\u{2026}")?.action != nil)
+        #expect(pane.button(titled: "Manage Spaces\u{2026}") == nil)
     }
 
     @Test("Each pop-up offers exactly the choices its setting has")
     func everyChoiceIsOffered() {
         let pane = Pane()
         defer { pane.cleanUp() }
-        #expect(pane.popUp(offering: ["Tabs and spaces from last session", "A new tab"]) != nil)
+        #expect(pane.popUp(offering: ["Tabs from last session", "A new tab"]) != nil)
         #expect(pane.popUp(offering: NewTabTarget.allCases.map(\.title)) != nil)
         #expect(pane.popUp(offering: DownloadLocation.allCases.map(\.title)) != nil)
         #expect(pane.popUp(offering: DownloadRemoval.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: AppearancePreference.allCases.map(\.title)) != nil)
+        #expect(pane.popUp(offering: ["Automatic", "Light", "Dark"]) == nil)
         #expect(pane.popUp(offering: TabIdleBadgeMode.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: ExternalLinkTarget.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: SidebarWidthScope.allCases.map(\.title)) != nil)
         #expect(pane.popUp(offering: ["English"]) != nil)
     }
 
@@ -178,14 +176,14 @@ struct GeneralPaneStorageTests {
     func opensWith() {
         let pane = Pane()
         defer { pane.cleanUp() }
-        let popUp = pane.popUp(offering: ["Tabs and spaces from last session", "A new tab"])
+        let popUp = pane.popUp(offering: ["Tabs from last session", "A new tab"])
         choose(popUp, 1)
         #expect(pane.settings.restoresSession == false)
-        #expect(pane.popUp(offering: ["Tabs and spaces from last session", "A new tab"], in: pane.reopened())?
+        #expect(pane.popUp(offering: ["Tabs from last session", "A new tab"], in: pane.reopened())?
             .indexOfSelectedItem == 1)
         choose(popUp, 0)
         #expect(pane.settings.restoresSession)
-        #expect(pane.popUp(offering: ["Tabs and spaces from last session", "A new tab"], in: pane.reopened())?
+        #expect(pane.popUp(offering: ["Tabs from last session", "A new tab"], in: pane.reopened())?
             .indexOfSelectedItem == 0)
     }
 
@@ -199,15 +197,15 @@ struct GeneralPaneStorageTests {
             .titleOfSelectedItem == target.title)
     }
 
-    @Test("The command palette checkbox goes both ways")
-    func commandPalette() {
+    @Test("The new tab address prompt checkbox goes both ways")
+    func newTabAddressPrompt() {
         let pane = Pane()
         defer { pane.cleanUp() }
-        let box = pane.toggle(saying: "Command Palette")
+        let box = pane.toggle(saying: "address prompt")
         #expect(box?.isOn == true, "on unless turned off")
         click(box)
         #expect(pane.settings.openCommandBarOnNewTab == false)
-        #expect(pane.toggle(saying: "Command Palette", in: pane.reopened())?.isOn == false)
+        #expect(pane.toggle(saying: "address prompt", in: pane.reopened())?.isOn == false)
         click(box)
         #expect(pane.settings.openCommandBarOnNewTab)
     }
@@ -308,21 +306,7 @@ struct GeneralPaneStorageTests {
         #expect(pane.settings.opensSafeFilesAfterDownloading == false)
     }
 
-    // MARK: - Appearance and tab lifecycle
-
-    @Test("Appearance: every choice", arguments: Array(AppearancePreference.allCases.enumerated()))
-    func appearance(index: Int, preference: AppearancePreference) {
-        let pane = Pane()
-        defer { pane.cleanUp() }
-        // The pane applies what it stores, which is the whole application's
-        // appearance: put it back the way the test found it.
-        let before = NSApp.appearance
-        defer { NSApp.appearance = before }
-        choose(pane.popUp(offering: AppearancePreference.allCases.map(\.title)), index)
-        #expect(pane.settings.appearance == preference)
-        #expect(pane.popUp(offering: AppearancePreference.allCases.map(\.title), in: pane.reopened())?
-            .titleOfSelectedItem == preference.title)
-    }
+    // MARK: - Tab lifecycle
 
     @Test("Sleep after: every choice, and each says what it means")
     func suspension() {
@@ -374,31 +358,6 @@ struct GeneralPaneStorageTests {
 
     // MARK: - Spaces, links, sidebar, quitting
 
-    @Test("Open external links in: every choice", arguments: Array(ExternalLinkTarget.allCases.enumerated()))
-    func externalLinks(index: Int, target: ExternalLinkTarget) {
-        let pane = Pane()
-        defer { pane.cleanUp() }
-        choose(pane.popUp(offering: ExternalLinkTarget.allCases.map(\.title)), index)
-        #expect(pane.settings.externalLinkTarget == target)
-        #expect(pane.popUp(offering: ExternalLinkTarget.allCases.map(\.title), in: pane.reopened())?
-            .titleOfSelectedItem == target.title)
-    }
-
-    @Test("Sidebar width: shared and its own")
-    func sidebarWidthScope() {
-        let pane = Pane()
-        defer { pane.cleanUp() }
-        let titles = SidebarWidthScope.allCases.map(\.title)
-        choose(pane.popUp(offering: titles), SidebarWidthScope.perSpace.rawValue)
-        #expect(pane.settings.sidebarWidthIsPerSpace)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.indexOfSelectedItem
-            == SidebarWidthScope.perSpace.rawValue)
-        choose(pane.popUp(offering: titles), SidebarWidthScope.shared.rawValue)
-        #expect(pane.settings.sidebarWidthIsPerSpace == false)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.indexOfSelectedItem
-            == SidebarWidthScope.shared.rawValue)
-    }
-
     @Test("The quit warning goes both ways")
     func quitWarning() {
         let pane = Pane()
@@ -413,90 +372,6 @@ struct GeneralPaneStorageTests {
     }
 }
 
-// The default space is the control that was broken: it wrote an identifier
-// that was made fresh at every launch, so the pane came back on the next one
-// saying the first space, whatever had been chosen.
-
-@Suite("The default space", .serialized)
-@MainActor
-struct GeneralPaneDefaultSpaceTests {
-    private func spacePopUp(_ pane: Pane, in controller: NSViewController? = nil) -> NSPopUpButton? {
-        let names = pane.session?.spaces.map(\.name) ?? []
-        return pane.popUp(offering: names, in: controller)
-    }
-
-    @Test("It lists the session's spaces, in order, with their colours")
-    func itListsTheSpaces() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        guard let session = pane.session, let popUp = spacePopUp(pane) else {
-            Issue.record("the pane should offer the session's spaces")
-            return
-        }
-        #expect(popUp.itemTitles == session.spaces.map(\.name))
-        #expect(popUp.itemArray.allSatisfy { $0.image != nil }, "each space is shown by its dot")
-    }
-
-    @Test("Choosing a space stores that space")
-    func choosingWrites() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        guard let session = pane.session else { return }
-        choose(spacePopUp(pane), 2)
-        #expect(pane.settings.defaultSpaceID == session.spaces[2].id)
-        #expect(session.defaultSpace.id == session.spaces[2].id)
-    }
-
-    @Test("Reopening the pane shows the space that was chosen")
-    func theChoiceComesBack() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        choose(spacePopUp(pane), 1)
-        #expect(spacePopUp(pane, in: pane.reopened())?.indexOfSelectedItem == 1)
-    }
-
-    @Test("It survives the session being restored from disk")
-    func theChoiceSurvivesARelaunch() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        guard let session = pane.session else { return }
-        choose(spacePopUp(pane), 1)
-        let chosen = session.spaces[1]
-        session.saveNow()
-
-        // A second session over the same file is what the next launch is.
-        guard let file = pane.sessionFile else {
-            Issue.record("the test session should have a file of its own")
-            return
-        }
-        let restored = BrowserSession(
-            database: nil,
-            sessionStore: SessionStore(fileURL: file),
-            settings: pane.settings
-        )
-        #expect(restored.spaces.map(\.name) == session.spaces.map(\.name))
-        #expect(restored.defaultSpace.id == chosen.id, "the chosen space came back as someone else")
-        #expect(restored.defaultSpace.name == chosen.name)
-    }
-
-    @Test("An identifier for a space that is gone falls back to the first")
-    func aMissingSpaceFallsBack() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        guard let session = pane.session else { return }
-        pane.settings.defaultSpaceID = UUID()
-        #expect(session.defaultSpace.id == session.spaces[0].id)
-        // And the pane says so rather than showing an empty selection.
-        #expect(spacePopUp(pane, in: pane.reopened())?.indexOfSelectedItem == 0)
-    }
-}
-
-// The pane is built once and reopened many times, and the settings behind it
-// can change while it is on screen -- from another window, from a menu, from
-// the companion phone. Everything on it is rebuilt from the settings when it
-// appears, and these are the cases where that used to be the difference
-// between a pane that is right and a pane that merely looks right.
-
 @Suite("The General pane keeps up", .serialized)
 @MainActor
 struct GeneralPaneRefreshTests {
@@ -504,15 +379,11 @@ struct GeneralPaneRefreshTests {
     func thePaneIsNeverStale() {
         let pane = Pane()
         defer { pane.cleanUp() }
-        let before = NSApp.appearance
-        defer { NSApp.appearance = before }
 
-        pane.settings.appearance = .dark
         pane.settings.newTabTarget = .homepage
         pane.settings.tabSuspensionMinutes = 60
         pane.settings.tabArchiveHours = 168
         pane.settings.tabIdleBadgeMode = .all
-        pane.settings.externalLinkTarget = .defaultSpace
         pane.settings.downloadRemoval = .onQuit
         pane.settings.opensSafeFilesAfterDownloading = true
         pane.settings.warnsBeforeQuitting = false
@@ -520,45 +391,17 @@ struct GeneralPaneRefreshTests {
         pane.settings.homepageURL = URL(string: "https://example.com/")
         pane.controller.viewWillAppear()
 
-        #expect(pane.popUp(offering: AppearancePreference.allCases.map(\.title))?.titleOfSelectedItem == "Dark")
         #expect(pane.popUp(offering: NewTabTarget.allCases.map(\.title))?.titleOfSelectedItem == NewTabTarget.homepage.title)
         #expect(pane.popUp(offering: Settings.suspensionChoices.map { $0 == 0 ? "Never" : "\($0) minutes" })?
             .titleOfSelectedItem == "60 minutes")
         #expect(pane.popUp(offering: ["Never", "12 hours", "1 day", "3 days", "1 week", "30 days"])?
             .titleOfSelectedItem == "1 week")
         #expect(pane.popUp(offering: TabIdleBadgeMode.allCases.map(\.title))?.titleOfSelectedItem == TabIdleBadgeMode.all.title)
-        #expect(pane.popUp(offering: ExternalLinkTarget.allCases.map(\.title))?.titleOfSelectedItem == ExternalLinkTarget.defaultSpace.title)
         #expect(pane.popUp(offering: DownloadRemoval.allCases.map(\.title))?.titleOfSelectedItem == DownloadRemoval.onQuit.title)
         #expect(pane.toggle(saying: "safe")?.isOn == true)
         #expect(pane.toggle(saying: "warning before quitting")?.isOn == false)
-        #expect(pane.toggle(saying: "Command Palette")?.isOn == false)
+        #expect(pane.toggle(saying: "address prompt")?.isOn == false)
         #expect(pane.homepageField?.stringValue == "https://example.com/")
-    }
-
-    @Test("A space made after the pane was built is on the list when it appears again")
-    func newSpacesArrive() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        guard let session = pane.session else { return }
-        let before = pane.popUp(offering: session.spaces.map(\.name))
-        #expect(before != nil)
-
-        let added = session.addSpace(named: "Later")
-        pane.controller.viewWillAppear()
-        let after = pane.popUp(offering: session.spaces.map(\.name))
-        #expect(after?.itemTitles.last == "Later")
-        #expect(after?.itemTitles.count == session.spaces.count)
-        #expect(session.spaces.last?.id == added.id)
-    }
-
-    @Test("A renamed space is renamed on the list too")
-    func renamedSpaces() {
-        let pane = Pane(withSession: true)
-        defer { pane.cleanUp() }
-        guard let session = pane.session, let space = session.spaces.last else { return }
-        session.rename(space, to: "Renamed")
-        pane.controller.viewWillAppear()
-        #expect(pane.popUp(offering: session.spaces.map(\.name))?.itemTitles.last == "Renamed")
     }
 
     @Test("Every choice the pane stores is still there for the next launch")
@@ -572,12 +415,9 @@ struct GeneralPaneRefreshTests {
         settings.downloadLocation = .ask
         settings.downloadRemoval = .uponSuccess
         settings.opensSafeFilesAfterDownloading = true
-        settings.appearance = .light
         settings.tabSuspensionMinutes = 30
         settings.tabArchiveHours = 72
         settings.tabIdleBadgeMode = .never
-        settings.externalLinkTarget = .defaultSpace
-        settings.sidebarWidthIsPerSpace = true
         settings.warnsBeforeQuitting = false
 
         // A second `Settings` over the same defaults is what the next launch
@@ -590,12 +430,9 @@ struct GeneralPaneRefreshTests {
         #expect(next.downloadLocation == .ask)
         #expect(next.downloadRemoval == .uponSuccess)
         #expect(next.opensSafeFilesAfterDownloading)
-        #expect(next.appearance == .light)
         #expect(next.tabSuspensionMinutes == 30)
         #expect(next.tabArchiveHours == 72)
         #expect(next.tabIdleBadgeMode == .never)
-        #expect(next.externalLinkTarget == .defaultSpace)
-        #expect(next.sidebarWidthIsPerSpace)
         #expect(next.warnsBeforeQuitting == false)
     }
 
@@ -603,26 +440,20 @@ struct GeneralPaneRefreshTests {
     func noSelectionChangesNothing() {
         let pane = Pane(withSession: true)
         defer { pane.cleanUp() }
-        let before = NSApp.appearance
-        defer { NSApp.appearance = before }
 
         // What a pane sees when a menu is rebuilt and nothing is selected yet.
         // Every action on the pane guards its index; this is that guard.
-        pane.settings.appearance = .dark
         pane.settings.newTabTarget = .homepage
         pane.settings.downloadLocation = .ask
         pane.settings.tabArchiveHours = 72
         pane.settings.restoresSession = true
-        pane.settings.sidebarWidthIsPerSpace = true
         for popUp in pane.popUps where popUp.isEnabled {
             popUp.select(nil)
             if let action = popUp.action { _ = popUp.target?.perform(action, with: popUp) }
         }
-        #expect(pane.settings.appearance == .dark)
         #expect(pane.settings.newTabTarget == .homepage)
         #expect(pane.settings.downloadLocation == .ask)
         #expect(pane.settings.tabArchiveHours == 72)
         #expect(pane.settings.restoresSession, "an empty selection turned session restore off")
-        #expect(pane.settings.sidebarWidthIsPerSpace, "an empty selection reset the sidebar width")
     }
 }

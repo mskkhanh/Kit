@@ -1,12 +1,12 @@
 import AppKit
 
-/// Fills the View menu's Tabs, Pinned Sites and Spaces submenus when they
+/// Fills the View menu's Tabs and Pinned Sites submenus when they
 /// open, and when the menu bar searches them for a key equivalent.
 ///
 /// These used to be hidden menu items carrying the shortcuts alone. A hidden
 /// `NSMenuItem` takes no part in key-equivalent matching, so Cmd-1 through
-/// Cmd-9, Option-Cmd-1 through 9 and Control-1 through 9 never fired. Listing
-/// the real tabs, pins and spaces instead keeps the menu short, shows the
+/// Cmd-9 and Option-Cmd-1 through 9 never fired. Listing
+/// the real tabs and pins instead keeps the menu short, shows the
 /// shortcuts where they can be learnt, and makes them work.
 ///
 /// `menuNeedsUpdate` is enough for the shortcuts: AppKit calls it before
@@ -17,7 +17,6 @@ final class WindowListMenu: NSObject, NSMenuDelegate {
     enum Kind {
         case tabs
         case pinnedSites
-        case spaces
     }
 
     private let kind: Kind
@@ -34,7 +33,6 @@ final class WindowListMenu: NSObject, NSMenuDelegate {
         switch kind {
         case .tabs: items = tabItems()
         case .pinnedSites: items = pinnedSiteItems()
-        case .spaces: items = spaceItems()
         }
         if items.isEmpty {
             let empty = NSMenuItem(title: emptyTitle, action: nil, keyEquivalent: "")
@@ -49,7 +47,6 @@ final class WindowListMenu: NSObject, NSMenuDelegate {
         switch kind {
         case .tabs: return "No Tabs"
         case .pinnedSites: return "No Pinned Sites"
-        case .spaces: return "No Spaces"
         }
     }
 
@@ -83,34 +80,6 @@ final class WindowListMenu: NSObject, NSMenuDelegate {
             item.tag = index + 1
             return item
         }
-    }
-
-    /// Control rather than Command, as the sidebar's space menu advertises:
-    /// Command-1 through 9 belong to the tabs.
-    private func spaceItems() -> [NSMenuItem] {
-        let active = session.activeSpaceID
-        var items = session.spaces.enumerated().map { index, space in
-            let item = NSMenuItem(
-                title: space.name,
-                action: #selector(BrowserWindowController.selectSpaceByNumber(_:)),
-                keyEquivalent: SpaceTheme.shortcut(forIndex: index) ?? ""
-            )
-            item.keyEquivalentModifierMask = .control
-            item.tag = index + 1
-            item.state = space.id == active ? .on : .off
-            item.image = space.isPrivate
-                ? NSImage(systemSymbolName: "eyeglasses", accessibilityDescription: nil)
-                : space.dotImage()
-            return item
-        }
-        items.append(.separator())
-        let clearItem = NSMenuItem(
-            title: "Clear This Space's Data\u{2026}",
-            action: #selector(BrowserWindowController.clearCurrentSpaceData(_:)),
-            keyEquivalent: ""
-        )
-        items.append(clearItem)
-        return items
     }
 
     /// The digit for a position, or none past the ninth. With `lastIsNine`

@@ -23,14 +23,14 @@ extension Style {
         static let cardShadowRadius: CGFloat = 6
         static let cardShadowOffset: CGFloat = 1
 
-        static let spineWidth: CGFloat = 252
+        static let spineWidth: CGFloat = 224
         static let spineRowHeight: CGFloat = 38
-        static let spineRowRadius: CGFloat = 11
+        static let spineRowRadius: CGFloat = 7
         static let spineTileSide: CGFloat = 28
         static let spineTileRadius: CGFloat = 8
         static let spineTileGap: CGFloat = 2
         /// Mark to name.
-        static let spineTileGapToLabel: CGFloat = 12
+        static let spineTileGapToLabel: CGFloat = 6
         /// Air above a group of tiles, which is all that separates one group
         /// from the last now that the headings are gone.
         static let spineGroupGap: CGFloat = 18
@@ -72,7 +72,7 @@ extension Style {
 
         /// The grouped plate a run of rows sits on. Rounder than a system box:
         /// the plates float on the space's wash rather than sitting in a frame.
-        static let cardRadius: CGFloat = 18
+        static let cardRadius: CGFloat = 11
         static let cardSpacing: CGFloat = 18
         /// Inside a card, before the label and after the control.
         static let cardPadding: CGFloat = 14
@@ -128,44 +128,21 @@ extension Style.Fonts {
 }
 
 extension Style.Colors {
-    // The settings window used to define all of these by hand, each one its own
-    // `NSColor(name:)` closure switching on the appearance. That was twelve
-    // copies of the same six lines, and -- worse -- twelve chances for this
-    // window to drift away from the browser window it ships with. They are now
-    // written in the same vocabulary as the rest of the chrome (`veil`, `ink`,
-    // `shade`), and the ones that mean the same thing as a browser surface are
-    // that surface rather than a near-miss of it.
-
-    /// The ground the whole window is painted on, before the space's wash goes
-    /// over it. Deliberately not `windowBackgroundColor`: this window is a
-    /// canvas, not a form, and the system's form grey is the single thing that
-    /// would make it look like a settings panel again.
     static var settingsCanvas: NSColor {
-        dynamic(
-            light: NSColor(srgbRed: 0.925, green: 0.935, blue: 0.955, alpha: 1),
-            dark: NSColor(srgbRed: 0.065, green: 0.075, blue: 0.10, alpha: 1)
-        )
+        dynamic(light: NSColor(white: 0.97, alpha: 1), dark: NSColor(white: 0.045, alpha: 1))
     }
 
-    /// Kylmora's own blue: the chosen pane in the spine, the one button the
-    /// window most wants pressed. Not the user's system accent -- the design
-    /// is blue whatever the Mac is set to, the way the app's icon is.
-    static var kylmoraBlue: NSColor { NSColor(srgbRed: 0.13, green: 0.47, blue: 0.98, alpha: 1) }
-    /// The lighter end of the same blue, for the top of a gradient fill.
-    static var kylmoraBlueLight: NSColor { NSColor(srgbRed: 0.27, green: 0.60, blue: 1.0, alpha: 1) }
+    static var settingsSpineGround: NSColor {
+        dynamic(light: NSColor(white: 0.93, alpha: 1), dark: NSColor(white: 0.065, alpha: 1))
+    }
 
-    /// The spine's ground: a frosted pane over the canvas, a shade lighter in
-    /// light mode and a shade darker in dark.
-    static var settingsSpineGround: NSColor { veil(light: 0.55, dark: 0.03) }
+    static var settingsSectionPanel: NSColor { settingsGlass }
+    static var settingsGlass: NSColor {
+        dynamic(light: .white, dark: NSColor(white: 0.087, alpha: 1))
+    }
 
-    /// A section's outer panel, which holds its header and its card of rows.
-    /// Lighter than the card inside it, so the rows still read as the part
-    /// you act on.
-    static var settingsSectionPanel: NSColor { veil(light: 0.5, dark: 0.035) }
-
-    /// A plate floating on the canvas. Translucent, so the space's wash comes
-    /// through it and every card is quietly the colour of the space you are in.
-    static var settingsGlass: NSColor { veil(light: 0.96, dark: 0.07) }
+    /// Neutral fill for controls that draw white text on their active state.
+    static var settingsAction: NSColor { NSColor(white: 0.34, alpha: 1) }
 
     /// An unselected tile in the spine.
     static var settingsSpineTile: NSColor { ink(light: 0.05, dark: 0.07) }
@@ -195,8 +172,8 @@ extension Style.Colors {
     /// The selected pane in the rail. The browser's selected row, because it
     /// is the same idea -- the one item you are looking at -- and it should
     /// not be a paler thing here than it is there.
-    static var settingsRailSelected: NSColor { rowSelectedFill }
-    static var settingsRailHover: NSColor { rowHoverFill }
+    static var settingsRailSelected: NSColor { ink(light: 0.11, dark: 0.13) }
+    static var settingsRailHover: NSColor { ink(light: 0.055, dark: 0.06) }
 }
 
 /// A layer-backed plate that repaints itself when the appearance changes.
@@ -590,8 +567,7 @@ final class SettingsTableRow: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let plate = bounds.insetBy(dx: 4, dy: 1)
-        let accent = settingsAccent ?? .controlAccentColor
-        accent.withAlphaComponent(0.22).setFill()
+        Style.Colors.settingsRailSelected.setFill()
         NSBezierPath(roundedRect: plate, xRadius: 8, yRadius: 8).fill()
     }
 
@@ -617,7 +593,7 @@ extension NSView {
         var view: NSView? = self
         while let current = view {
             if let form = current as? SettingsForm { return form.accent }
-            if let canvas = current as? SettingsCanvasView { return canvas.accentHint }
+            if let canvas = current as? SettingsCanvasView { return canvas.controlTint ?? canvas.accentHint }
             view = current.superview
         }
         return nil
@@ -912,7 +888,9 @@ final class SettingsCanvasView: NSView {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// The hue of the pane being shown. Changing it repaints the wash.
+    var controlTint: NSColor?
+
+    /// Optional tint used by the separate Task Manager window.
     var accentHint: NSColor? {
         didSet {
             guard accentHint != oldValue else { return }

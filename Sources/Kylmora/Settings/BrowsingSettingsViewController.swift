@@ -3,8 +3,6 @@ import AppKit
 /// The Browsing pane: the small switches that shape everyday use.
 @MainActor
 final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegate {
-    private let densityPopUp = NSPopUpButton()
-    private let tabStripCheckbox = NSButton(checkboxWithTitle: "Show a tab bar above the page", target: nil, action: nil)
     /// The toolbar-button list.
     ///
     /// Rows of the same shape every other list in this window uses: the thing
@@ -28,43 +26,17 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
     /// pop-up can only say one of four presets. A switch now writes its own
     /// setting and nothing else.
     private var switchWriters: [ObjectIdentifier: (Bool) -> Void] = [:]
-    /// Asks before Web Panels are reset. Replaced by tests, which must not
-    /// open a modal sheet.
-    var confirmsWebPanelReset: () -> Bool = {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Reset Web Panels?"
-        alert.informativeText = "The panels you have added are removed and the ones Kit ships with come back. This cannot be undone."
-        alert.addButton(withTitle: "Reset")
-        alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
-    }
     private let https = NSButton(checkboxWithTitle: "Automatic HTTPS upgrade", target: nil, action: nil)
     private let fullAddress = NSButton(checkboxWithTitle: "Show full website address", target: nil, action: nil)
     private let unicodeDomains = NSButton(checkboxWithTitle: "Show Unicode Domains", target: nil, action: nil)
     private let bookmarksInNewTabs = NSButton(checkboxWithTitle: "Open bookmarks in new tabs", target: nil, action: nil)
     private let favourites = NSButton(checkboxWithTitle: "Use \u{2325}\u{2318}-1 to \u{2325}\u{2318}-9 to open pinned sites", target: nil, action: nil)
-    private let wraps = NSButton(checkboxWithTitle: "Wrap around when switching spaces", target: nil, action: nil)
-    private let externalLinks = NSPopUpButton()
-    private let compactButtons = NSButton(checkboxWithTitle: "Show standard window buttons in Compact Mode", target: nil, action: nil)
     private let pictureInPicture = NSButton(checkboxWithTitle: "Confirm closing tabs when Picture in Picture video is playing", target: nil, action: nil)
-    private let sidebarModePopUp = NSPopUpButton()
-    private let sidebarPositionPopUp = NSPopUpButton()
-    private let sidebarHoverDelayPopUp = NSPopUpButton()
-    private let autoPictureInPicture = NSButton(checkboxWithTitle: "Automatically Picture-in-Picture playing video on tab or space switch", target: nil, action: nil)
     private let minimumFont = NSButton(checkboxWithTitle: "Minimum font size", target: nil, action: nil)
     private let fontSize = NSTextField()
     private let fontStepper = NSStepper()
     private let tabFocus = NSButton(checkboxWithTitle: "Press Tab to highlight each item on a web page", target: nil, action: nil)
     private let escape = NSButton(checkboxWithTitle: "Prevent ESC from exiting full screen", target: nil, action: nil)
-    private let mouseGestures = NSButton(checkboxWithTitle: "Enable mouse gestures (Hold right button and swipe)", target: nil, action: nil)
-    private let rockerGestures = NSButton(checkboxWithTitle: "Enable rocker gestures (Right+Left click = Back, Left+Right click = Forward)", target: nil, action: nil)
-    private let gestureTrails = NSButton(checkboxWithTitle: "Show gesture trails and action hints", target: nil, action: nil)
-    private let linkHints = NSButton(checkboxWithTitle: "Enable link hints (⌥F or 'f' in Vim mode)", target: nil, action: nil)
-    private let vimBindings = NSButton(checkboxWithTitle: "Enable Vim-style navigation bindings (j/k scrolling, gg/G, H/L, x, yy)", target: nil, action: nil)
-    private let webPanelEnabled = NSButton(checkboxWithTitle: "Enable Web Panels (side web apps)", target: nil, action: nil)
-    private let webPanelAlwaysOnTop = NSButton(checkboxWithTitle: "Floating Windows remain Always on Top by default", target: nil, action: nil)
-    private let resetWebPanelsButton = NSButton(title: "Reset Web Panels to Defaults", target: nil, action: nil)
     private let customizeContextMenuButton = NSButton(title: "Customize Context Menu…", target: nil, action: nil)
 
     init(settings: Settings = .shared, session: BrowserSession? = nil) {
@@ -100,20 +72,10 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         wire(unicodeDomains) { [weak self] in self?.settings.showsUnicodeDomains = $0 }
         wire(bookmarksInNewTabs) { [weak self] in self?.settings.opensBookmarksInNewTabs = $0 }
         wire(favourites) { [weak self] in self?.settings.favouriteShortcutsEnabled = $0 }
-        wire(wraps) { [weak self] in self?.settings.spaceSwitchWraps = $0 }
-        wire(compactButtons) { [weak self] in self?.settings.compactModeShowsWindowButtons = $0 }
-        wire(autoPictureInPicture) { [weak self] in self?.settings.autoPictureInPicture = $0 }
         wire(pictureInPicture) { [weak self] in self?.settings.confirmsClosingPictureInPicture = $0 }
         wire(minimumFont) { [weak self] in self?.settings.minimumFontSizeEnabled = $0 }
         wire(tabFocus) { [weak self] in self?.settings.tabFocusesLinks = $0 }
         wire(escape) { [weak self] in self?.settings.preventsEscapeExitingFullScreen = $0 }
-        wire(mouseGestures) { [weak self] in self?.settings.mouseGesturesEnabled = $0 }
-        wire(rockerGestures) { [weak self] in self?.settings.rockerGesturesEnabled = $0 }
-        wire(gestureTrails) { [weak self] in self?.settings.gestureTrailsEnabled = $0 }
-        wire(linkHints) { [weak self] in self?.settings.linkHintsEnabled = $0 }
-        wire(vimBindings) { [weak self] in self?.settings.vimBindingsEnabled = $0 }
-        wire(webPanelEnabled) { [weak self] in self?.settings.webPanelEnabled = $0 }
-        wire(webPanelAlwaysOnTop) { [weak self] in self?.settings.webPanelAlwaysOnTop = $0 }
         // Each group under a heading of its own, one switch to a row. The
         // switches used to be handed over three at a time in a stack, which
         // drew them down the left of the card with the text trailing off
@@ -125,40 +87,10 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         form.addRow("", unicodeDomains)
         form.addNote("Show domains with special characters (e.g. na\u{00ef}ve.com) instead of encoded format. May make some spoofed domains harder to recognise.")
 
-        externalLinks.addItems(withTitles: ExternalLinkPresentation.allCases.map(\.title))
-        externalLinks.target = self
-        externalLinks.action = #selector(externalLinksChanged)
 
         form.addSection("Tabs and navigation")
         form.addRow("", bookmarksInNewTabs)
         form.addRow("", favourites)
-        form.addRow("", wraps)
-        form.addRow("Links from other apps", SettingsForm.fill(externalLinks))
-        form.addNote("A Little Arc window opens where you are, so a link from another app does not pull you to the desktop the browser is on. A Glance shows the page over the one you are reading. Hold Shift as the link arrives to open a tab instead.")
-
-        sidebarModePopUp.addItems(withTitles: SidebarMode.allCases.map(\.title))
-        sidebarModePopUp.target = self
-        sidebarModePopUp.action = #selector(sidebarModeChanged)
-        sidebarPositionPopUp.addItems(withTitles: SidebarPosition.allCases.map(\.title))
-        sidebarPositionPopUp.target = self
-        sidebarPositionPopUp.action = #selector(sidebarPositionChanged)
-        sidebarHoverDelayPopUp.addItems(withTitles: SidebarHoverDelayPreset.allCases.map(\.title))
-        sidebarHoverDelayPopUp.target = self
-        sidebarHoverDelayPopUp.action = #selector(sidebarHoverDelayChanged)
-
-        form.addSection("Sidebar and window")
-        densityPopUp.addItems(withTitles: SidebarDensity.allCases.map(\.title))
-        densityPopUp.target = self
-        densityPopUp.action = #selector(densityChanged)
-        form.addRow("Sidebar density", SettingsForm.fill(densityPopUp))
-        tabStripCheckbox.target = self
-        tabStripCheckbox.action = #selector(tabStripChanged)
-        form.addRow("", tabStripCheckbox)
-        form.addRow("Sidebar display", SettingsForm.fill(sidebarModePopUp))
-        form.addRow("Sidebar position", SettingsForm.fill(sidebarPositionPopUp))
-        form.addRow("Hover reveal delay", SettingsForm.fill(sidebarHoverDelayPopUp))
-        form.addNote("Icons-only mode leaves a compact vertical strip that expands to full width on hover. Hover delay prevents accidental reveals when moving the cursor across the edge.")
-        form.addRow("", compactButtons)
 
         form.addSection("Toolbar buttons")
         toolbarList.orientation = .vertical
@@ -176,7 +108,6 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         form.addNote("Untick a button to take it off the bar above the page; the arrows change the order. The navigation buttons and the address stay.")
 
         form.addSection("Picture in Picture")
-        form.addRow("", autoPictureInPicture)
         form.addRow("", pictureInPicture)
 
         fontSize.translatesAutoresizingMaskIntoConstraints = false
@@ -211,26 +142,6 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         form.addRow("", tabFocus)
         form.addRow("", escape)
 
-        form.addSection("Mouse gestures")
-        form.addRow("", mouseGestures)
-        form.addRow("", rockerGestures)
-        form.addRow("", gestureTrails)
-        form.addNote("Perform navigation actions by holding right-click and swiping: ← Back, → Forward, ↓ New Tab, ↓→ Close Tab, ↑↓ Reload, ↑ Scroll to Top.")
-
-        form.addSection("Keyboard navigation")
-        form.addRow("", linkHints)
-        form.addRow("", vimBindings)
-        form.addNote("Use link hints (⌥F or 'f' in Vim mode) to jump to any link or button without the mouse. Vim bindings provide modal j/k scrolling, gg/G, H/L history, and x tab closing.")
-
-        resetWebPanelsButton.target = self
-        resetWebPanelsButton.action = #selector(resetWebPanelsClicked)
-        resetWebPanelsButton.bezelStyle = .rounded
-        form.addSection("Web panels and floating windows")
-        form.addRow("", webPanelEnabled)
-        form.addRow("", webPanelAlwaysOnTop)
-        form.addContinuation(resetWebPanelsButton)
-        form.addNote("Pinned side web apps like ChatGPT, Quick Notes, and DeepL. Detach to an always-on-top floating window using ⌃⌘P or ⌥⌘F.")
-
         customizeContextMenuButton.target = self
         customizeContextMenuButton.action = #selector(openContextMenuSettings)
         customizeContextMenuButton.bezelStyle = .rounded
@@ -240,34 +151,18 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
     }
 
     private func reload() {
-        densityPopUp.selectItem(at: SidebarDensity.allCases.firstIndex(of: settings.sidebarDensity) ?? 1)
-        tabStripCheckbox.state = settings.showsTabStrip ? .on : .off
         rebuildToolbarRows()
         https.state = settings.upgradesToHTTPS ? .on : .off
         fullAddress.state = settings.showsFullAddress ? .on : .off
         unicodeDomains.state = settings.showsUnicodeDomains ? .on : .off
         bookmarksInNewTabs.state = settings.opensBookmarksInNewTabs ? .on : .off
         favourites.state = settings.favouriteShortcutsEnabled ? .on : .off
-        wraps.state = settings.spaceSwitchWraps ? .on : .off
-        externalLinks.selectItem(withTitle: settings.externalLinkPresentation.title)
-        sidebarModePopUp.selectItem(withTitle: settings.sidebarMode.title)
-        sidebarPositionPopUp.selectItem(withTitle: settings.sidebarPosition.title)
-        sidebarHoverDelayPopUp.selectItem(withTitle: SidebarHoverDelayPreset.preset(for: settings.sidebarHoverDelay).title)
-        compactButtons.state = settings.compactModeShowsWindowButtons ? .on : .off
-        autoPictureInPicture.state = settings.autoPictureInPicture ? .on : .off
         pictureInPicture.state = settings.confirmsClosingPictureInPicture ? .on : .off
         minimumFont.state = settings.minimumFontSizeEnabled ? .on : .off
         fontSize.integerValue = settings.minimumFontSize
         fontStepper.integerValue = settings.minimumFontSize
         tabFocus.state = settings.tabFocusesLinks ? .on : .off
         escape.state = settings.preventsEscapeExitingFullScreen ? .on : .off
-        mouseGestures.state = settings.mouseGesturesEnabled ? .on : .off
-        rockerGestures.state = settings.rockerGesturesEnabled ? .on : .off
-        gestureTrails.state = settings.gestureTrailsEnabled ? .on : .off
-        linkHints.state = settings.linkHintsEnabled ? .on : .off
-        vimBindings.state = settings.vimBindingsEnabled ? .on : .off
-        webPanelEnabled.state = settings.webPanelEnabled ? .on : .off
-        webPanelAlwaysOnTop.state = settings.webPanelAlwaysOnTop ? .on : .off
         syncDependentControls()
     }
 
@@ -386,41 +281,6 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         rebuildToolbarRows()
     }
 
-    @objc private func tabStripChanged() {
-        settings.showsTabStrip = tabStripCheckbox.state == .on
-    }
-
-    @objc private func densityChanged() {
-        let index = densityPopUp.indexOfSelectedItem
-        // A pop-up with nothing chosen answers -1, and this used to subscript
-        // the cases with it.
-        guard SidebarDensity.allCases.indices.contains(index) else { return }
-        settings.sidebarDensity = SidebarDensity.allCases[index]
-    }
-
-    @objc private func externalLinksChanged() {
-        let presentations = ExternalLinkPresentation.allCases
-        guard presentations.indices.contains(externalLinks.indexOfSelectedItem) else { return }
-        settings.externalLinkPresentation = presentations[externalLinks.indexOfSelectedItem]
-    }
-
-    @objc private func sidebarModeChanged() {
-        let modes = SidebarMode.allCases
-        guard modes.indices.contains(sidebarModePopUp.indexOfSelectedItem) else { return }
-        settings.sidebarMode = modes[sidebarModePopUp.indexOfSelectedItem]
-    }
-
-    @objc private func sidebarPositionChanged() {
-        let positions = SidebarPosition.allCases
-        guard positions.indices.contains(sidebarPositionPopUp.indexOfSelectedItem) else { return }
-        settings.sidebarPosition = positions[sidebarPositionPopUp.indexOfSelectedItem]
-    }
-
-    @objc private func sidebarHoverDelayChanged() {
-        let delays = SidebarHoverDelayPreset.allCases
-        guard delays.indices.contains(sidebarHoverDelayPopUp.indexOfSelectedItem) else { return }
-        settings.sidebarHoverDelay = delays[sidebarHoverDelayPopUp.indexOfSelectedItem].rawValue
-    }
 
     /// Hands a switch the setting it writes, and nothing else.
     private func wire(_ box: NSButton, _ write: @escaping (Bool) -> Void) {
@@ -439,19 +299,8 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
 
     /// The controls that only mean anything while another switch is on.
     private func syncDependentControls() {
-        rockerGestures.isEnabled = settings.mouseGesturesEnabled
-        gestureTrails.isEnabled = settings.mouseGesturesEnabled
-        webPanelAlwaysOnTop.isEnabled = settings.webPanelEnabled
-        resetWebPanelsButton.isEnabled = settings.webPanelEnabled
         fontSize.isEnabled = settings.minimumFontSizeEnabled
         fontStepper.isEnabled = settings.minimumFontSizeEnabled
-    }
-
-    /// One click used to throw away every panel the user had added, with no
-    /// warning and nothing to undo it with.
-    @objc private func resetWebPanelsClicked() {
-        guard confirmsWebPanelReset() else { return }
-        WebPanelStore.shared.resetToDefaults()
     }
 
     @objc private func fontSizeTyped() {

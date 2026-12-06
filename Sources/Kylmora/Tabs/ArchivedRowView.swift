@@ -28,7 +28,7 @@ final class ArchivedRowView: NSTableCellView {
 
     /// Leading inset. Every archived row is top-level, but the leading edge is
     /// measured the same way a tab row measures it so the two lists line up.
-    var indentation: CGFloat = Style.Metrics.sidebarInset {
+    var indentation: CGFloat = Style.Metrics.chromeInset {
         didSet { leadingConstraint?.constant = contentInset + indentation }
     }
 

@@ -22,11 +22,11 @@ struct PressScaleTests {
 
     @Test("A wide row squeezes by the travel, not by the floor")
     func wideRowsUseTheTravel() {
-        let row = CGSize(width: Style.Metrics.sidebarWidth, height: Style.Metrics.rowHeight)
+        let row = CGSize(width: 245, height: Style.Metrics.rowHeight)
         let scale = Style.Motion.pressScale(for: row)
         #expect(scale > Style.Motion.pressScaleFloor)
         // The long edge gives up exactly the stated travel.
-        let lost = Style.Metrics.sidebarWidth * (1 - scale)
+        let lost = 245 * (1 - scale)
         #expect(abs(lost - Style.Motion.pressTravel) < 0.001)
     }
 

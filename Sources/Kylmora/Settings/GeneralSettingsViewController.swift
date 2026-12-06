@@ -1,7 +1,7 @@
 import AppKit
 
 /// The General pane: what Kylmora opens with, what new tabs open with, the
-/// homepage, appearance, tab suspension, and whether Kylmora is the default
+/// homepage, tab suspension, and whether Kylmora is the default
 /// browser. The search engine is on the Search pane.
 @MainActor
 final class GeneralSettingsViewController: NSViewController {
@@ -9,7 +9,6 @@ final class GeneralSettingsViewController: NSViewController {
     private let opensWithPopUp = NSPopUpButton()
     private let newTabsPopUp = NSPopUpButton()
     private let homepageField = NSTextField()
-    private let appearancePopUp = NSPopUpButton()
     private let suspensionPopUp = NSPopUpButton()
     private let archivePopUp = NSPopUpButton()
     private let idleBadgePopUp = NSPopUpButton()
@@ -21,19 +20,14 @@ final class GeneralSettingsViewController: NSViewController {
     private let removalPopUp = NSPopUpButton()
     private let safeFiles = NSButton(checkboxWithTitle: "Open \u{201c}safe\u{201d} files after downloading", target: nil, action: nil)
     private let languagePopUp = NSPopUpButton()
-    private let spacePopUp = NSPopUpButton()
-    private let sidebarWidthScopePopUp = NSPopUpButton()
-    private let externalPopUp = NSPopUpButton()
     private let quitWarning = NSButton(checkboxWithTitle: "Show warning before quitting", target: nil, action: nil)
-    private let commandBarOnNewTab = NSButton(checkboxWithTitle: "Open Command Palette on New Tab (⌘T)", target: nil, action: nil)
-    private let session: BrowserSession?
+    private let commandBarOnNewTab = NSButton(checkboxWithTitle: "Show address prompt before opening a new tab (⌘T)", target: nil, action: nil)
 
     /// The page in front, for "Set to Current Page". Nil when there is none.
     var currentPageURL: (() -> URL?)?
 
-    init(settings: Settings = .shared, session: BrowserSession? = nil) {
+    init(settings: Settings = .shared) {
         self.settings = settings
-        self.session = session
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -48,8 +42,7 @@ final class GeneralSettingsViewController: NSViewController {
         reload()
     }
 
-    /// Spaces may have been made or renamed since the pane was built, and
-    /// the default browser may have changed outside Kylmora.
+    /// The default browser may have changed outside Kit.
     override func viewWillAppear() {
         super.viewWillAppear()
         reload()
@@ -72,7 +65,7 @@ final class GeneralSettingsViewController: NSViewController {
             symbol: "person.crop.circle",
             tint: Self.purple
         )
-        opensWithPopUp.addItems(withTitles: ["Tabs and spaces from last session", "A new tab"])
+        opensWithPopUp.addItems(withTitles: ["Tabs from last session", "A new tab"])
         opensWithPopUp.target = self
         opensWithPopUp.action = #selector(opensWithChanged)
         form.addRow("Kit opens with", SettingsForm.fill(opensWithPopUp), symbol: "house")
@@ -103,7 +96,7 @@ final class GeneralSettingsViewController: NSViewController {
             "Downloads",
             subtitle: "Manage where files are saved and how they are handled.",
             symbol: "arrow.down.to.line",
-            tint: Style.Colors.kylmoraBlue
+            tint: Style.Colors.settingsAction
         )
         locationPopUp.addItems(withTitles: DownloadLocation.allCases.map(\.title))
         locationPopUp.target = self
@@ -121,7 +114,6 @@ final class GeneralSettingsViewController: NSViewController {
             note: "\u{201c}Safe\u{201d} files include movies, pictures, sounds, PDF and text documents, and archives."
         )
 
-        // Language and Appearance, side by side.
         form.addSection(
             "Language",
             subtitle: "Change the language used in Kit.",
@@ -135,30 +127,6 @@ final class GeneralSettingsViewController: NSViewController {
             note: "Kit is currently in English. More languages will appear here as they are added."
         )
 
-        form.addSection(
-            "Appearance",
-            subtitle: "Customize the look and behavior of Kit.",
-            symbol: "paintpalette",
-            tint: Self.red,
-            beside: true
-        )
-        appearancePopUp.addItems(withTitles: AppearancePreference.allCases.map(\.title))
-        appearancePopUp.target = self
-        appearancePopUp.action = #selector(appearanceChanged)
-        form.addRow("Appearance", SettingsForm.fill(appearancePopUp), symbol: "moon")
-
-        suspensionPopUp.addItems(withTitles: Settings.suspensionChoices.map(Self.suspensionTitle))
-        suspensionPopUp.target = self
-        suspensionPopUp.action = #selector(suspensionChanged)
-        form.addRow(
-            "Put inactive tabs to sleep after", SettingsForm.fill(suspensionPopUp), symbol: "clock",
-            note: """
-                A sleeping tab frees memory back and reopens where you left it. It stays \
-                in the sidebar, dimmed, with a moon beside it. Tabs set to Keep Awake are \
-                left alone, unless macOS itself runs critically short of memory.
-                """
-        )
-
         // Tab lifecycle.
         form.addSection(
             "Sleeping Tabs",
@@ -166,15 +134,26 @@ final class GeneralSettingsViewController: NSViewController {
             symbol: "moon.zzz",
             tint: Self.orange
         )
+        suspensionPopUp.addItems(withTitles: Settings.suspensionChoices.map(Self.suspensionTitle))
+        suspensionPopUp.target = self
+        suspensionPopUp.action = #selector(suspensionChanged)
+        form.addRow(
+            "Put inactive tabs to sleep after", SettingsForm.fill(suspensionPopUp), symbol: "clock",
+            note: """
+                A sleeping tab frees memory back and reopens where you left it. It stays \
+                in the tab bar with a moon beside it. Tabs set to Keep Awake are \
+                left alone, unless macOS itself runs critically short of memory.
+                """
+        )
         archivePopUp.addItems(withTitles: Settings.archiveChoices.map(Self.archiveTitle))
         archivePopUp.target = self
         archivePopUp.action = #selector(archiveChanged)
         form.addRow("Then archive them after", SettingsForm.fill(archivePopUp), symbol: "archivebox", note: """
             Off unless you turn it on. A sleeping tab that stays untouched for this \
             long \u{2014} including one you opened in the background and never read \u{2014} \
-            leaves the sidebar for the Archive, where you can read it or put it \
+            moves to the Archive, where you can read it or put it \
             back. Pinned tabs, Essentials, split panes, Live Folder tabs and tabs you \
-            have set to Keep in Sidebar are never archived, and nothing is archived \
+            have set to Prevent Archiving are never archived, and nothing is archived \
             from a private space.
             """)
 
@@ -185,37 +164,6 @@ final class GeneralSettingsViewController: NSViewController {
             "Show time since last use", SettingsForm.fill(idleBadgePopUp), symbol: "timer",
             note: "A small timer on the tab row, such as 10m or 2h. The tab you are reading never shows one."
         )
-
-        // Spaces & Windows.
-        form.addSection(
-            "Spaces & Windows",
-            subtitle: "Where links land, which space opens first, and how the sidebar sizes.",
-            symbol: "square.stack.3d.up",
-            tint: Self.teal
-        )
-        spacePopUp.target = self
-        spacePopUp.action = #selector(defaultSpaceChanged)
-        spacePopUp.translatesAutoresizingMaskIntoConstraints = false
-        spacePopUp.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        let manageSpaces = NSButton(title: "Manage Spaces\u{2026}", target: self, action: #selector(manageSpaces))
-        manageSpaces.bezelStyle = .rounded
-        form.addRow("Default space", [spacePopUp, manageSpaces], symbol: "square.stack")
-
-        externalPopUp.addItems(withTitles: ExternalLinkTarget.allCases.map(\.title))
-        externalPopUp.target = self
-        externalPopUp.action = #selector(externalChanged)
-        form.addRow("Open external links in", SettingsForm.fill(externalPopUp), symbol: "arrow.up.forward.app")
-
-        sidebarWidthScopePopUp.addItems(withTitles: SidebarWidthScope.allCases.map(\.title))
-        sidebarWidthScopePopUp.target = self
-        sidebarWidthScopePopUp.action = #selector(sidebarWidthScopeChanged)
-        form.addRow("Sidebar width", SettingsForm.fill(sidebarWidthScopePopUp), symbol: "sidebar.left", note: """
-            Drag the edge of the sidebar to set it. Shared, every space opens at \
-            the width you last left it. Its own, each space remembers how wide you \
-            left it and switching spaces restores it -- worth having when one space \
-            is a list of long titles and another is six pinned tabs, and worth \
-            avoiding otherwise, because the sidebar then moves every time you switch.
-            """)
 
         // Quitting.
         form.addSection(
@@ -232,7 +180,6 @@ final class GeneralSettingsViewController: NSViewController {
     /// The section tiles' hues, as the design paints them.
     private static let purple = NSColor(srgbRed: 0.60, green: 0.40, blue: 0.92, alpha: 1)
     private static let green = NSColor(srgbRed: 0.20, green: 0.68, blue: 0.42, alpha: 1)
-    private static let red = NSColor(srgbRed: 0.93, green: 0.30, blue: 0.36, alpha: 1)
     private static let orange = NSColor(srgbRed: 0.95, green: 0.58, blue: 0.20, alpha: 1)
     private static let teal = NSColor(srgbRed: 0.18, green: 0.66, blue: 0.68, alpha: 1)
     private static let grey = NSColor(srgbRed: 0.50, green: 0.53, blue: 0.62, alpha: 1)
@@ -241,27 +188,11 @@ final class GeneralSettingsViewController: NSViewController {
         locationPopUp.selectItem(at: DownloadLocation.allCases.firstIndex(of: settings.downloadLocation) ?? 0)
         removalPopUp.selectItem(at: DownloadRemoval.allCases.firstIndex(of: settings.downloadRemoval) ?? 0)
         safeFiles.state = settings.opensSafeFilesAfterDownloading ? .on : .off
-        externalPopUp.selectItem(at: ExternalLinkTarget.allCases.firstIndex(of: settings.externalLinkTarget) ?? 0)
-        sidebarWidthScopePopUp.selectItem(
-            at: settings.sidebarWidthIsPerSpace ? SidebarWidthScope.perSpace.rawValue : SidebarWidthScope.shared.rawValue
-        )
         quitWarning.state = settings.warnsBeforeQuitting ? .on : .off
-        spacePopUp.removeAllItems()
-        if let session {
-            for space in session.spaces {
-                let item = NSMenuItem(title: space.name, action: nil, keyEquivalent: "")
-                item.image = space.dotImage()
-                spacePopUp.menu?.addItem(item)
-            }
-            if let index = session.spaces.firstIndex(where: { $0.id == session.defaultSpace.id }) {
-                spacePopUp.selectItem(at: index)
-            }
-        }
         opensWithPopUp.selectItem(at: settings.restoresSession ? 0 : 1)
         newTabsPopUp.selectItem(withTitle: settings.newTabTarget.title)
         commandBarOnNewTab.state = settings.openCommandBarOnNewTab ? .on : .off
         homepageField.stringValue = settings.homepageURL?.absoluteString ?? ""
-        appearancePopUp.selectItem(withTitle: settings.appearance.title)
         suspensionPopUp.selectItem(withTitle: Self.suspensionTitle(settings.tabSuspensionMinutes))
         archivePopUp.selectItem(withTitle: Self.archiveTitle(settings.tabArchiveHours))
         idleBadgePopUp.selectItem(withTitle: settings.tabIdleBadgeMode.title)
@@ -312,26 +243,6 @@ final class GeneralSettingsViewController: NSViewController {
         settings.opensSafeFilesAfterDownloading = safeFiles.state == .on
     }
 
-    @objc private func defaultSpaceChanged() {
-        guard let session, session.spaces.indices.contains(spacePopUp.indexOfSelectedItem) else { return }
-        settings.defaultSpaceID = session.spaces[spacePopUp.indexOfSelectedItem].id
-    }
-
-    @objc private func sidebarWidthScopeChanged() {
-        let index = sidebarWidthScopePopUp.indexOfSelectedItem
-        guard SidebarWidthScope.allCases.indices.contains(index) else { return }
-        settings.sidebarWidthIsPerSpace = index == SidebarWidthScope.perSpace.rawValue
-    }
-
-    @objc private func externalChanged() {
-        guard ExternalLinkTarget.allCases.indices.contains(externalPopUp.indexOfSelectedItem) else { return }
-        settings.externalLinkTarget = ExternalLinkTarget.allCases[externalPopUp.indexOfSelectedItem]
-    }
-
-    @objc private func manageSpaces() {
-        (view.window?.windowController as? SettingsWindowController)?.select(.spaces)
-    }
-
     @objc private func quitWarningChanged() {
         settings.warnsBeforeQuitting = quitWarning.state == .on
     }
@@ -340,7 +251,7 @@ final class GeneralSettingsViewController: NSViewController {
         // Nothing chosen is not a choice. Every other action on this pane
         // guards its index; these two read a Bool off it, and an empty
         // selection used to read as "no" -- quietly turning session restore
-        // off, or the sidebar width back to shared.
+        // off.
         guard opensWithPopUp.indexOfSelectedItem >= 0 else { return }
         settings.restoresSession = opensWithPopUp.indexOfSelectedItem == 0
     }
@@ -365,13 +276,6 @@ final class GeneralSettingsViewController: NSViewController {
         guard let url = currentPageURL?() else { return }
         settings.homepageURL = url
         homepageField.stringValue = url.absoluteString
-    }
-
-    @objc private func appearanceChanged() {
-        let index = appearancePopUp.indexOfSelectedItem
-        guard AppearancePreference.allCases.indices.contains(index) else { return }
-        settings.appearance = AppearancePreference.allCases[index]
-        settings.applyAppearance()
     }
 
     @objc private func suspensionChanged() {
@@ -443,19 +347,6 @@ enum NewTabTarget: String, CaseIterable, Sendable {
 }
 
 /// Whether Kylmora handles web links for the system, and asking to.
-/// Whether the sidebar's width is one setting for the whole browser or one per
-/// space. See `Settings.sidebarWidthIsPerSpace` for why the shared one leads.
-enum SidebarWidthScope: Int, CaseIterable {
-    case shared
-    case perSpace
-
-    var title: String {
-        switch self {
-        case .shared: "Shared by every space"
-        case .perSpace: "Each space its own"
-        }
-    }
-}
 
 enum DefaultBrowser {
     enum Outcome: Equatable {

@@ -49,27 +49,4 @@ struct SpaceThemeFileTests {
         #expect(SpaceThemeFile(name: "  ", theme: .blue, look: SpaceLook(), border: .none).suggestedFileName == "Theme.kylmoratheme")
     }
 
-    @Test("Sidebar density sets the row height, and the metrics follow the setting")
-    func density() {
-        let settings = Settings.shared
-        let before = settings.sidebarDensity
-        defer { settings.sidebarDensity = before }
-        #expect(SidebarDensity.compact.rowHeight < SidebarDensity.regular.rowHeight)
-        #expect(SidebarDensity.regular.rowHeight < SidebarDensity.roomy.rowHeight)
-        for density in SidebarDensity.allCases {
-            #expect(density.pillHeight == density.rowHeight - 6)
-        }
-
-        var notified = 0
-        let token = NotificationCenter.default.addObserver(forName: .sidebarDensityDidChange, object: nil, queue: nil) { _ in notified += 1 }
-        defer { NotificationCenter.default.removeObserver(token) }
-        settings.sidebarDensity = .roomy
-        #expect(Style.Metrics.rowHeight == 38)
-        #expect(Style.Metrics.rowPillHeight == 32)
-        settings.sidebarDensity = .roomy
-        #expect(notified == 1, "setting the same density again is not a change")
-        settings.sidebarDensity = .compact
-        #expect(Style.Metrics.rowHeight == 28)
-        #expect(notified == 2)
-    }
 }

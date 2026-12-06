@@ -28,24 +28,11 @@ struct SpaceLook: Codable, Hashable, Sendable {
     /// In macOS full screen, the bar above the page stays. Off, it hides and
     /// comes back on a hover at the top.
     var alwaysShowsToolbarInFullScreen = true
-    /// In macOS full screen, the sidebar hides and comes back on a hover at
-    /// its edge. Off, it stays where it is.
-    var autoShowsSidebarInFullScreen = true
     /// In macOS full screen, the chrome stops showing the desktop through it.
     var isOpaqueInFullScreen = true
     var showsBookmarksBar = false
     var bookmarksBarStyle: BookmarksBarStyle = .iconAndText
     var fonts: WebFonts = .webKitDefaults
-    /// How wide the sidebar rests while this space is in front, or nil to use
-    /// the one width every space shares.
-    ///
-    /// Only consulted when the General pane is set to give each space its own;
-    /// it is remembered either way, so turning the setting off and on again
-    /// does not throw away the widths a user already set. Nil for a space made
-    /// before the setting existed, and for a new one -- a fresh space starts at
-    /// whatever width the window is already showing rather than snapping.
-    var sidebarWidth: Double?
-
     init() {}
 
     var customColor: NSColor? {
@@ -59,8 +46,8 @@ struct SpaceLook: Codable, Hashable, Sendable {
     /// or fewer of them still restores.
     private enum CodingKeys: String, CodingKey {
         case appearance, customColorHex, gradient, washOpacity, allowsWebsiteThemeColor
-        case alwaysShowsToolbarInFullScreen, autoShowsSidebarInFullScreen, isOpaqueInFullScreen
-        case showsBookmarksBar, bookmarksBarStyle, fonts, sidebarWidth
+        case alwaysShowsToolbarInFullScreen, isOpaqueInFullScreen
+        case showsBookmarksBar, bookmarksBarStyle, fonts
     }
 
     init(from decoder: Decoder) throws {
@@ -72,12 +59,10 @@ struct SpaceLook: Codable, Hashable, Sendable {
         washOpacity = (try? container.decodeIfPresent(Double.self, forKey: .washOpacity)).flatMap { $0 }.map { min(max($0, 0), 1) } ?? fallback.washOpacity
         allowsWebsiteThemeColor = (try? container.decodeIfPresent(Bool.self, forKey: .allowsWebsiteThemeColor)) ?? fallback.allowsWebsiteThemeColor
         alwaysShowsToolbarInFullScreen = (try? container.decodeIfPresent(Bool.self, forKey: .alwaysShowsToolbarInFullScreen)) ?? fallback.alwaysShowsToolbarInFullScreen
-        autoShowsSidebarInFullScreen = (try? container.decodeIfPresent(Bool.self, forKey: .autoShowsSidebarInFullScreen)) ?? fallback.autoShowsSidebarInFullScreen
         isOpaqueInFullScreen = (try? container.decodeIfPresent(Bool.self, forKey: .isOpaqueInFullScreen)) ?? fallback.isOpaqueInFullScreen
         showsBookmarksBar = (try? container.decodeIfPresent(Bool.self, forKey: .showsBookmarksBar)) ?? fallback.showsBookmarksBar
         bookmarksBarStyle = (try? container.decodeIfPresent(String.self, forKey: .bookmarksBarStyle)).flatMap { $0 }.flatMap(BookmarksBarStyle.init(rawValue:)) ?? fallback.bookmarksBarStyle
         fonts = (try? container.decodeIfPresent(WebFonts.self, forKey: .fonts)) ?? fallback.fonts
-        sidebarWidth = try? container.decodeIfPresent(Double.self, forKey: .sidebarWidth)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -88,14 +73,12 @@ struct SpaceLook: Codable, Hashable, Sendable {
         try container.encode(washOpacity, forKey: .washOpacity)
         try container.encode(allowsWebsiteThemeColor, forKey: .allowsWebsiteThemeColor)
         try container.encode(alwaysShowsToolbarInFullScreen, forKey: .alwaysShowsToolbarInFullScreen)
-        try container.encode(autoShowsSidebarInFullScreen, forKey: .autoShowsSidebarInFullScreen)
         try container.encode(isOpaqueInFullScreen, forKey: .isOpaqueInFullScreen)
         try container.encode(showsBookmarksBar, forKey: .showsBookmarksBar)
         try container.encode(bookmarksBarStyle.rawValue, forKey: .bookmarksBarStyle)
         try container.encode(fonts, forKey: .fonts)
         // Absent rather than zero when a space has never been sized, so "no
         // width of its own" survives the round trip as itself.
-        try container.encodeIfPresent(sidebarWidth, forKey: .sidebarWidth)
     }
 }
 

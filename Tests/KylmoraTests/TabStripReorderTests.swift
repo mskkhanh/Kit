@@ -60,12 +60,5 @@ struct TabStripReorderTests {
         tab.setEmoji("x")
         #expect(tab.emoji == nil)
 
-        let row = TabRowView()
-        row.configure(TabRowContent(title: "Launch", emoji: "🚀"))
-        #expect(row.showsEmoji)
-        #expect(row.favicon.isHidden)
-        row.configure(TabRowContent(title: "Launch"))
-        #expect(!row.showsEmoji)
-        #expect(!row.favicon.isHidden)
     }
 }

@@ -70,10 +70,16 @@ final class ContentBlocker {
     /// The user's custom ABP cosmetic and network rules.
     private var userRules: WKContentRuleList?
     private var userRulesIdentifier: String?
+    private var requestedUserRulesIdentifier: String?
     private(set) var userRulesCount: Int = 0
+    private var hiddenElements: [HiddenElementRule] = []
+    private var hiddenElementRevision = 0
+    private let webViews = NSHashTable<WKWebView>.weakObjects()
+    private var builtInAdRules: WKContentRuleList?
     /// The per-site cookie and font choices, as one small compiled list.
     private var siteRules: WKContentRuleList?
     private var siteRulesIdentifier: String?
+    private var requestedSiteRulesIdentifier: String?
     /// Controllers whose page is on a site with content blockers off.
     private let exempt = NSHashTable<WKUserContentController>.weakObjects()
     private var identifiers: [String: String] = [:]
@@ -120,28 +126,40 @@ final class ContentBlocker {
         for list in activeLists { ensureCompiled(list) }
         compileCustomLists()
         compileUserRules()
+        compileBuiltInAdRules()
         siteSettingsChanged()
     }
 
     /// The per-site choices changed: recompile their list and reapply.
     func siteSettingsChanged() {
-        let rules = SiteSettings.shared.siteRules()
-        guard !rules.isEmpty, let data = try? JSONSerialization.data(withJSONObject: rules) else {
+        updateSiteRules(SiteSettings.shared.siteRules())
+    }
+
+    @discardableResult
+    func updateSiteRules(_ rules: [[String: Any]]) -> Task<Void, Never>? {
+        guard !rules.isEmpty, let data = try? JSONSerialization.data(withJSONObject: rules, options: .sortedKeys) else {
+            requestedSiteRulesIdentifier = nil
             siteRules = nil
             siteRulesIdentifier = nil
             applyToAll()
-            return
+            return nil
         }
         let json = String(decoding: data, as: UTF8.self)
         let identifier = "kylmora.site-rules.\(Self.fingerprint(json))"
-        guard identifier != siteRulesIdentifier else { return }
-        Task { [weak self] in
+        guard identifier != requestedSiteRulesIdentifier else { return nil }
+        requestedSiteRulesIdentifier = identifier
+        guard identifier != siteRulesIdentifier else { return nil }
+        return Task { [weak self] in
             guard let self else { return }
-            if let list = try? await compileList(identifier: identifier, json: json) {
-                siteRules = list
-                siteRulesIdentifier = identifier
-                applyToAll()
+            let list = try? await compileList(identifier: identifier, json: json)
+            guard requestedSiteRulesIdentifier == identifier else { return }
+            guard let list else {
+                requestedSiteRulesIdentifier = nil
+                return
             }
+            siteRules = list
+            siteRulesIdentifier = identifier
+            applyToAll()
         }
     }
 
@@ -154,6 +172,11 @@ final class ContentBlocker {
         guard wasExempt != isExempt else { return }
         if isExempt { exempt.add(controller) } else { exempt.remove(controller) }
         apply(to: controller)
+        hiddenElementRevision += 1
+        for webView in webViews.allObjects where webView.configuration.userContentController === controller
+            && webView.url?.host() == url?.host() {
+            applyHiddenElements(to: webView)
+        }
     }
 
     /// The preferences changed: bring the set of applied lists in line.
@@ -303,6 +326,69 @@ final class ContentBlocker {
         }
     }
 
+    // A promoted post has a placement wrapper around the article. Regular
+    // videos also use placementTracking, but inside the article.
+    static let xTimelineAdRule = AdblockRuleConverter.Rule(
+        urlFilter: ".*",
+        ifDomain: ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"],
+        actionType: "css-display-none",
+        selector: #"[data-testid="cellInnerDiv"]:has([data-testid="placementTracking"]:not(article *) article[data-testid="tweet"])"#
+    )
+
+    // Facebook marks ads with a disclosure link or a localized accessible
+    // label. Ignore those markers in the post body and in nested articles.
+    static let facebookFeedAdRule: AdblockRuleConverter.Rule = {
+        let article = #":is([role="article"], article)"#
+        let marker = ##":is([aria-label="Được tài trợ" i], [aria-label="Sponsored" i], a[href="/ads/about"], a[href^="/ads/about/"], a[href^="/ads/about?"], a[href^="https://www.facebook.com/ads/about/"])"##
+        let content = #":is([data-ad-preview="message"], [data-ad-comet-preview="message"], [data-testid="post_message"], [role="comment"])"#
+        let adMarker = "\(marker):not(\(content) *, \(article) \(article) *)"
+        let topLevelPost = "\(article):not(\(article) *)"
+        return AdblockRuleConverter.Rule(
+            urlFilter: ".*",
+            ifDomain: ["facebook.com", "www.facebook.com", "web.facebook.com", "m.facebook.com"],
+            actionType: "css-display-none",
+            selector: """
+                [data-pagelet^="FeedUnit_"]:has(\(topLevelPost) \(adMarker)),
+                [role="feed"] \(topLevelPost):has(\(adMarker))
+                """
+        )
+    }()
+
+    // GenK's Admicro slots exist before the ads load and can otherwise leave
+    // empty frames between paragraphs or a blank strip below the article.
+    static let genkAdRule = AdblockRuleConverter.Rule(
+        urlFilter: ".*",
+        ifDomain: ["genk.vn", "www.genk.vn", "m.genk.vn"],
+        actionType: "css-display-none",
+        selector: """
+            zone[id], [id^="admzone"], [id^="admsection"],
+            [id^="admStickyFooter"], [id^="adm_sponsor_footer"],
+            #adhtm1, #adhtm2, #adhtm3, #adhtm4,
+            .ads_detail, .ads-sponsor, .khw-ads-wrapper
+            """
+    )
+
+    static let siteAdRules = [xTimelineAdRule, facebookFeedAdRule, genkAdRule, YouTubeAdBlocking.cosmeticRule]
+        + MovyAdBlocking.rules + SixteenKAdBlocking.rules + EHentaiAdBlocking.rules
+
+    private func compileBuiltInAdRules() {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let identifier = "kylmora.built-in-ad-rules.v7"
+                if let cached = await lookUp(identifier) {
+                    builtInAdRules = cached
+                } else {
+                    let data = try JSONSerialization.data(withJSONObject: Self.siteAdRules.map(\.json))
+                    builtInAdRules = try await compileList(identifier: identifier, json: String(decoding: data, as: UTF8.self))
+                }
+                applyToAll()
+            } catch {
+                NSLog("Kylmora: failed to compile built-in ad rules: \(error.localizedDescription)")
+            }
+        }
+    }
+
     // MARK: - Applying
 
     private func applyToAll() {
@@ -312,6 +398,7 @@ final class ContentBlocker {
     private func apply(to controller: WKUserContentController) {
         controller.removeAllContentRuleLists()
         if !exempt.contains(controller) {
+            if settings.contentBlocking.blocksAds, let builtInAdRules { controller.add(builtInAdRules) }
             for list in activeLists {
                 if let ruleList = compiled[list.id] { controller.add(ruleList) }
             }
@@ -319,15 +406,6 @@ final class ContentBlocker {
                 if let ruleList = customCompiled[customList.id] { controller.add(ruleList) }
             }
             if let userRules { controller.add(userRules) }
-            // An extension's own rules, translated. These are not part of the
-            // user's filter lists and are not switched by them: an extension
-            // the person installed and enabled for this Space blocks what it
-            // says it blocks.
-            if let identity = identities.object(forKey: controller)?.identity {
-                for ruleList in DeclarativeNetRequestService.shared.ruleLists(for: identity) {
-                    controller.add(ruleList)
-                }
-            }
         }
         // The user's own per-site rules apply whatever the filter lists do.
         if let siteRules { controller.add(siteRules) }
@@ -337,45 +415,69 @@ final class ContentBlocker {
 
     /// Recompiles the user's custom ABP rules from Settings.shared.userRulesText.
     func compileUserRules() {
-        let text = settings.userRulesText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        var legacyLines: [String] = []
+        var scoped: [HiddenElementRule] = []
+        var seen: Set<HiddenElementRule> = []
+        settings.userRulesText.enumerateLines { line, _ in
+            if let rule = HiddenElementRule(line: line) {
+                if seen.insert(rule).inserted { scoped.append(rule) }
+            } else {
+                legacyLines.append(line)
+            }
+        }
+        if scoped != hiddenElements {
+            let affected = Set(hiddenElements).symmetricDifference(scoped)
+            hiddenElements = scoped
+            hiddenElementRevision += 1
+            for webView in webViews.allObjects {
+                guard let host = webView.url?.host()?.lowercased(),
+                      affected.contains(where: { $0.matches(host: host) }) else { continue }
+                applyHiddenElements(to: webView)
+            }
+        }
+        let kept = Set(scoped.map(\.line))
+        let descriptions = settings.hiddenElementDescriptions
+        let currentDescriptions = descriptions.filter { kept.contains($0.key) }
+        if descriptions != currentDescriptions { settings.hiddenElementDescriptions = currentDescriptions }
+
+        let text = legacyLines.joined(separator: "\n")
+        let output = AdblockRuleConverter().convert(text)
+        userRulesCount = scoped.count + output.rules.count
+        guard !output.rules.isEmpty else {
+            requestedUserRulesIdentifier = nil
             if let previous = userRulesIdentifier {
                 ruleStore.removeContentRuleList(forIdentifier: previous) { _ in }
+                userRules = nil
+                userRulesIdentifier = nil
+                applyToAll()
             }
-            userRules = nil
-            userRulesIdentifier = nil
-            userRulesCount = 0
-            applyToAll()
             notifyChange()
             return
         }
 
-        let output = AdblockRuleConverter().convert(text)
-        guard !output.rules.isEmpty else {
-            userRules = nil
-            userRulesCount = 0
-            applyToAll()
+        let identifier = "kylmora.user-rules.network.v\(AdblockRuleConverter.version).\(Self.fingerprint(text))"
+        guard identifier != requestedUserRulesIdentifier else {
             notifyChange()
             return
         }
-
-        userRulesCount = output.rules.count
-        let identifier = "kylmora.user-rules.v\(AdblockRuleConverter.version).\(Self.fingerprint(text))"
-        guard identifier != userRulesIdentifier else { return }
+        requestedUserRulesIdentifier = identifier
 
         Task { [weak self] in
             guard let self else { return }
             do {
                 let json = try output.encoded()
                 let ruleList = try await self.compileList(identifier: identifier, json: json)
-                if let previous = self.userRulesIdentifier, previous != identifier {
-                    try? await self.ruleStore.removeContentRuleList(forIdentifier: previous)
-                }
-                self.userRules = ruleList
-                self.userRulesIdentifier = identifier
-                self.applyToAll()
+                guard requestedUserRulesIdentifier == identifier else { return }
+                let previous = userRulesIdentifier
+                userRules = ruleList
+                userRulesIdentifier = identifier
+                applyToAll()
                 notifyChange()
+                if let previous, previous != identifier {
+                    ruleStore.removeContentRuleList(forIdentifier: previous) { _ in }
+                }
             } catch {
+                if requestedUserRulesIdentifier == identifier { requestedUserRulesIdentifier = nil }
                 NSLog("Kylmora: failed to compile user rules: \(error.localizedDescription)")
             }
         }
@@ -392,6 +494,54 @@ final class ContentBlocker {
         current += trimmed + "\n"
         settings.userRulesText = current
         compileUserRules()
+    }
+
+    func hiddenElementRules(for url: URL?) -> [HiddenElementRule] {
+        guard let host = url?.host()?.lowercased(), url?.scheme == "https" || url?.scheme == "http" else { return [] }
+        return hiddenElements.filter { $0.matches(host: host) }
+    }
+
+    func description(for rule: HiddenElementRule) -> String {
+        settings.hiddenElementDescriptions[rule.line] ?? rule.fallbackDescription
+    }
+
+    func addHiddenElement(_ rule: HiddenElementRule, description: String) {
+        let label = description.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if !label.isEmpty {
+            var descriptions = settings.hiddenElementDescriptions
+            descriptions[rule.line] = String(label.prefix(96))
+            settings.hiddenElementDescriptions = descriptions
+        }
+        if !hiddenElements.contains(rule) { addUserRule(rule.line) }
+    }
+
+    func removeHiddenElement(_ rule: HiddenElementRule) {
+        guard hiddenElements.contains(rule) else { return }
+        settings.userRulesText = settings.userRulesText
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .filter { HiddenElementRule(line: String($0)) != rule }
+            .joined(separator: "\n")
+        compileUserRules()
+    }
+
+    func hiddenElementPayload(for url: URL?) -> [String: Any] {
+        let selectors = SiteSettings.shared.blocksContent(for: url)
+            ? hiddenElementRules(for: url).map(\.selector) : []
+        return ["selectors": selectors, "revision": hiddenElementRevision]
+    }
+
+    func track(_ webView: WKWebView) {
+        webViews.add(webView)
+    }
+
+    private func applyHiddenElements(to webView: WKWebView) {
+        guard let url = webView.url, let host = url.host() else { return }
+        var arguments = hiddenElementPayload(for: url)
+        arguments["host"] = host.lowercased()
+        webView.callAsyncJavaScript(
+            "if (location.hostname === host) window.__kitSetHiddenElements?.(selectors, revision);",
+            arguments: arguments, in: nil, in: .defaultClient, completionHandler: nil
+        )
     }
 
     // MARK: - Custom Filter Lists
@@ -497,7 +647,7 @@ final class ContentBlocker {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let failure = error as? LiveFolderFetcher.Failure {
+        if let failure = error as? FilterListFetcher.Failure {
             switch failure {
             case .notFound: return "The list's address was not found."
             case .tooLarge: return "The list is too large to download."

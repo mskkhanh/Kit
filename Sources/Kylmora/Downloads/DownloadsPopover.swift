@@ -344,6 +344,7 @@ extension DownloadsPopover: NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         isShown = false
         updateTicker()
+        manager.listDidClose()
     }
 }
 

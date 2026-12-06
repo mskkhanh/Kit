@@ -13,8 +13,11 @@ enum ElementPickerScript {
 
       var hoveredEl = null;
       var selectedEl = null;
-      var previewHidden = false;
+      var previewedEl = null;
       var originalDisplay = '';
+      var originalPriority = '';
+      var drag = null;
+      var moved = false;
 
       var host = document.createElement('div');
       host.id = 'kylmora-element-picker-root';
@@ -24,6 +27,12 @@ enum ElementPickerScript {
 
       var style = document.createElement('style');
       style.textContent = `
+        .pick-surface {
+          position: fixed;
+          inset: 0;
+          pointer-events: auto;
+          cursor: crosshair;
+        }
         .highlighter {
           position: fixed;
           pointer-events: none;
@@ -69,8 +78,10 @@ enum ElementPickerScript {
           display: flex;
           flex-direction: column;
           gap: 10px;
-          min-width: 480px;
-          max-width: 90vw;
+          width: min(520px, calc(100vw - 24px));
+          max-height: calc(100vh - 24px);
+          box-sizing: border-box;
+          overflow: auto;
         }
         .hud-header {
           display: flex;
@@ -78,6 +89,12 @@ enum ElementPickerScript {
           justify-content: space-between;
           font-size: 13px;
           font-weight: 600;
+          cursor: grab;
+          user-select: none;
+          touch-action: none;
+        }
+        .hud-header.dragging {
+          cursor: grabbing;
         }
         .hud-title {
           display: flex;
@@ -86,11 +103,13 @@ enum ElementPickerScript {
         }
         .hud-selector-row {
           display: flex;
+          flex-wrap: wrap;
           align-items: center;
           gap: 8px;
         }
         .hud-input {
-          flex: 1;
+          flex: 1 1 120px;
+          min-width: 0;
           background: rgba(0, 0, 0, 0.5);
           border: 1px solid rgba(255, 255, 255, 0.25);
           border-radius: 6px;
@@ -105,6 +124,7 @@ enum ElementPickerScript {
         }
         .hud-buttons {
           display: flex;
+          flex-wrap: wrap;
           align-items: center;
           justify-content: flex-end;
           gap: 8px;
@@ -138,6 +158,13 @@ enum ElementPickerScript {
       `;
       shadow.appendChild(style);
 
+      // A click inside a frame never reaches the parent document. Receive it
+      // here and hit-test underneath so the frame itself can be selected.
+      var pickSurface = document.createElement('div');
+      pickSurface.className = 'pick-surface';
+      pickSurface.setAttribute('aria-hidden', 'true');
+      shadow.appendChild(pickSurface);
+
       var highlighter = document.createElement('div');
       highlighter.className = 'highlighter';
       var badge = document.createElement('div');
@@ -147,11 +174,12 @@ enum ElementPickerScript {
 
       var hud = document.createElement('div');
       hud.className = 'hud-bar';
+      hud.tabIndex = -1;
       hud.innerHTML = `
         <div class="hud-header">
-          <div class="hud-title">
+          <div class="hud-title" title="Drag to move the picker">
             <span>🎯 Element Picker</span>
-            <span class="hud-hint">(Click element to target, Esc to exit)</span>
+            <span class="hud-hint">(Click to select, H to block, Esc to exit)</span>
           </div>
           <button class="hud-btn" id="kylmora-close-btn">✕ Esc</button>
         </div>
@@ -162,7 +190,7 @@ enum ElementPickerScript {
         </div>
         <div class="hud-buttons">
           <button class="hud-btn" id="kylmora-preview-btn">Preview Hide</button>
-          <button class="hud-btn hud-btn-primary" id="kylmora-create-btn">Block Element</button>
+          <button class="hud-btn hud-btn-primary" id="kylmora-create-btn" aria-keyshortcuts="H">Block Element</button>
           <button class="hud-btn" id="kylmora-cancel-btn">Cancel</button>
         </div>
       `;
@@ -176,6 +204,38 @@ enum ElementPickerScript {
       var createBtn = shadow.getElementById('kylmora-create-btn');
       var cancelBtn = shadow.getElementById('kylmora-cancel-btn');
       var closeBtn = shadow.getElementById('kylmora-close-btn');
+      var header = shadow.querySelector('.hud-header');
+
+      function moveHUD(left, top) {
+        var bounds = hud.getBoundingClientRect();
+        hud.style.left = Math.max(0, Math.min(left, document.documentElement.clientWidth - bounds.width)) + 'px';
+        hud.style.top = Math.max(0, Math.min(top, document.documentElement.clientHeight - bounds.height)) + 'px';
+        hud.style.bottom = 'auto';
+        hud.style.transform = 'none';
+        moved = true;
+      }
+
+      header.addEventListener('pointerdown', function (event) {
+        if (event.button !== 0 || drag || event.target.closest('button')) return;
+        var bounds = hud.getBoundingClientRect();
+        drag = { id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+        header.setPointerCapture(event.pointerId);
+        header.classList.add('dragging');
+        event.preventDefault();
+      });
+      header.addEventListener('pointermove', function (event) {
+        if (drag && drag.id === event.pointerId) moveHUD(event.clientX - drag.x, event.clientY - drag.y);
+      });
+      header.addEventListener('lostpointercapture', function () {
+        drag = null;
+        header.classList.remove('dragging');
+      });
+
+      function onResize() {
+        if (!moved) return;
+        var bounds = hud.getBoundingClientRect();
+        moveHUD(bounds.left, bounds.top);
+      }
 
       function getSelector(el) {
         if (!el || el === document.body || el === document.documentElement) return '';
@@ -229,70 +289,69 @@ enum ElementPickerScript {
       }
 
       function onMouseMove(e) {
-        if (selectedEl) return;
-        var el = document.elementFromPoint(e.clientX, e.clientY);
-        if (!el || el === host || host.contains(el)) return;
+        if (selectedEl || drag || previewedEl) return;
+        var el = targetAt(e);
+        if (!el) return;
         hoveredEl = el;
         updateHighlighter(el);
         selectorInput.value = getSelector(el);
       }
 
       function onClick(e) {
-        if (host.contains(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
-        var el = document.elementFromPoint(e.clientX, e.clientY);
-        if (!el || el === host || host.contains(el)) return;
+        var el = targetAt(e);
+        if (!el) return;
+        restorePreview();
         selectedEl = el;
         updateHighlighter(el);
         selectorInput.value = getSelector(el);
-        selectorInput.focus();
+        hud.focus({preventScroll: true});
+      }
+
+      function targetAt(event) {
+        return document.elementsFromPoint(event.clientX, event.clientY).find(element => element !== host);
       }
 
       function cleanUp() {
         window.__kylmora_picker_active = false;
-        if (previewHidden && (selectedEl || hoveredEl)) {
-          var target = selectedEl || hoveredEl;
-          if (target) target.style.display = originalDisplay;
-        }
-        window.removeEventListener('mousemove', onMouseMove, true);
-        window.removeEventListener('click', onClick, true);
+        restorePreview();
         window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('resize', onResize);
         if (host.parentNode) host.parentNode.removeChild(host);
       }
 
       function onKeyDown(e) {
         if (e.key === 'Escape') {
           cleanUp();
-          post({ action: 'cancel' });
+        } else if (selectedEl?.isConnected && e.key.toLowerCase() === 'h' &&
+                   !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
+          var focused = e.composedPath()[0];
+          if (focused?.isContentEditable || focused?.matches?.('input, textarea, select')) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) confirmBlock();
         } else if (e.key === 'Enter' && selectedEl) {
           confirmBlock();
         } else if (e.key === 'ArrowUp' && selectedEl && selectedEl.parentElement && selectedEl.parentElement !== document.body) {
           e.preventDefault();
+          restorePreview();
           selectedEl = selectedEl.parentElement;
           updateHighlighter(selectedEl);
           selectorInput.value = getSelector(selectedEl);
         } else if (e.key === 'ArrowDown' && selectedEl && selectedEl.firstElementChild) {
           e.preventDefault();
+          restorePreview();
           selectedEl = selectedEl.firstElementChild;
           updateHighlighter(selectedEl);
           selectorInput.value = getSelector(selectedEl);
         }
       }
 
-      function post(msg) {
-        try {
-          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.elementPicker) {
-            window.webkit.messageHandlers.elementPicker.postMessage(msg);
-          }
-        } catch (err) {
-          console.warn("Kit picker post error:", err);
-        }
-      }
-
       parentBtn.onclick = function () {
         var target = selectedEl || hoveredEl;
         if (target && target.parentElement && target.parentElement !== document.body && target.parentElement !== document.documentElement) {
+          restorePreview();
           selectedEl = target.parentElement;
           updateHighlighter(selectedEl);
           selectorInput.value = getSelector(selectedEl);
@@ -302,51 +361,88 @@ enum ElementPickerScript {
       childBtn.onclick = function () {
         var target = selectedEl || hoveredEl;
         if (target && target.firstElementChild) {
+          restorePreview();
           selectedEl = target.firstElementChild;
           updateHighlighter(selectedEl);
           selectorInput.value = getSelector(selectedEl);
         }
       };
 
+      function restorePreview() {
+        if (!previewedEl) return;
+        previewedEl.style.setProperty('display', originalDisplay, originalPriority);
+        previewedEl = null;
+        previewBtn.textContent = 'Preview Hide';
+      }
+
       previewBtn.onclick = function () {
         var target = selectedEl || hoveredEl;
         if (!target) return;
-        if (!previewHidden) {
-          originalDisplay = target.style.display;
-          target.style.display = 'none';
+        if (!previewedEl) {
+          previewedEl = target;
+          originalDisplay = target.style.getPropertyValue('display');
+          originalPriority = target.style.getPropertyPriority('display');
+          target.style.setProperty('display', 'none', 'important');
           highlighter.style.display = 'none';
-          previewHidden = true;
           previewBtn.textContent = 'Restore Preview';
         } else {
-          target.style.display = originalDisplay;
-          previewHidden = false;
+          restorePreview();
           updateHighlighter(target);
-          previewBtn.textContent = 'Preview Hide';
         }
       };
 
-      function confirmBlock() {
+      function describeElement(element) {
+        if (!element) return '';
+        var label = ['aria-label', 'title', 'alt'].map(name => element.getAttribute(name)).find(value => value?.trim());
+        if (label) return label.trim().replace(/\s+/g, ' ').slice(0, 96);
+        var heading = element.querySelector('h1,h2,h3,h4,figcaption');
+        var walker = document.createTreeWalker(heading || element, NodeFilter.SHOW_TEXT);
+        var words = [];
+        for (var node = walker.nextNode(); node && words.length < 4; node = walker.nextNode()) {
+          if (node.parentElement?.closest('script,style,template,noscript')) continue;
+          var text = node.data.trim();
+          if (text) words.push(text.slice(0, 96));
+        }
+        return words.join(' ').replace(/\s+/g, ' ').slice(0, 96);
+      }
+
+      async function confirmBlock() {
         var selector = selectorInput.value.trim();
-        if (!selector) return;
-        var domain = window.location.hostname;
-        var rule = domain ? (domain + '##' + selector) : ('##' + selector);
+        if (!selector || createBtn.disabled) return;
+        var target;
+        try {
+          var picked = selectedEl || hoveredEl;
+          target = picked?.matches(selector) ? picked : document.querySelector(selector);
+        } catch (_) {
+          selectorInput.setCustomValidity('Enter a valid CSS selector.');
+          selectorInput.reportValidity();
+          return;
+        }
 
-        var styleEl = document.createElement('style');
-        styleEl.setAttribute('data-kylmora-user-rule', rule);
-        styleEl.textContent = selector + ' { display: none !important; }';
-        document.head.appendChild(styleEl);
-
-        cleanUp();
-        post({ action: 'createRule', domain: domain, selector: selector, rule: rule });
+        createBtn.disabled = true;
+        try {
+          var result = await window.webkit.messageHandlers.elementPicker.postMessage({
+            action: 'createRule', selector: selector, description: describeElement(target)
+          });
+          cleanUp();
+          window.__kitSetHiddenElements?.(result.selectors, result.revision);
+        } catch (_) {
+          createBtn.disabled = false;
+          selectorInput.setCustomValidity('This selector cannot be saved.');
+          selectorInput.reportValidity();
+        }
       }
 
       createBtn.onclick = confirmBlock;
-      cancelBtn.onclick = function () { cleanUp(); post({ action: 'cancel' }); };
-      closeBtn.onclick = function () { cleanUp(); post({ action: 'cancel' }); };
+      selectorInput.oninput = function () { selectorInput.setCustomValidity(''); };
+      cancelBtn.onclick = cleanUp;
+      closeBtn.onclick = cleanUp;
 
-      window.addEventListener('mousemove', onMouseMove, true);
-      window.addEventListener('click', onClick, true);
+      pickSurface.addEventListener('mousemove', onMouseMove);
+      pickSurface.addEventListener('click', onClick);
       window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('resize', onResize);
+      hud.focus({preventScroll: true});
     })();
     """#
 }

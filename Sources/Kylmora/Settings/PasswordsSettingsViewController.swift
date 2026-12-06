@@ -2,13 +2,11 @@ import AppKit
 
 /// The Passwords pane: where saved logins come from, the AutoFill switches, and
 /// a way to manage what is stored. Kylmora's own AutoFill is backed by the macOS
-/// login Keychain; other managers plug in as browser extensions.
+/// login Keychain.
 @MainActor
 final class PasswordsSettingsViewController: NSViewController {
     private let settings: Settings
-    private let session: BrowserSession
-    private let providerPopUp = NSPopUpButton()
-    private let providerNote = NSTextField(wrappingLabelWithString: "")
+    private let useKeychain = NSButton(checkboxWithTitle: "Use Kit’s saved passwords", target: nil, action: nil)
     private let offerAutofill = NSButton(checkboxWithTitle: "Offer to AutoFill saved passwords", target: nil, action: nil)
     private let offerSave = NSButton(checkboxWithTitle: "Offer to save passwords", target: nil, action: nil)
     private let submitAutomatically = NSButton(checkboxWithTitle: "Submit form automatically", target: nil, action: nil)
@@ -17,14 +15,9 @@ final class PasswordsSettingsViewController: NSViewController {
     private let identityAutofill = NSButton(checkboxWithTitle: "AutoFill names, addresses and contact details", target: nil, action: nil)
     private let cardAutofill = NSButton(checkboxWithTitle: "AutoFill payment cards", target: nil, action: nil)
     private var autofillManager: AutofillManagerWindowController?
-    /// The rows only Keychain AutoFill uses, and the rows only "Others" uses,
-    /// so the pane can swap one set for the other when the provider changes.
-    private var autofillRows: [SettingsFormRow] = []
-    private var linkRows: [SettingsFormRow] = []
 
-    init(settings: Settings = .shared, session: BrowserSession) {
+    init(settings: Settings = .shared) {
         self.settings = settings
-        self.session = session
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -36,40 +29,26 @@ final class PasswordsSettingsViewController: NSViewController {
         let form = SettingsForm()
         view = form
 
-        providerPopUp.addItems(withTitles: PasswordProvider.allCases.map(\.title))
-        providerPopUp.target = self
-        providerPopUp.action = #selector(providerChanged)
-        form.addRow("Password provider", SettingsForm.fill(providerPopUp))
-        form.addNote(providerNote)
+        form.addNote("Kit stores saved website logins in the macOS Keychain.")
+        form.addRow("", useKeychain)
 
-        form.addSeparator()
-
-        for box in [offerAutofill, offerSave, submitAutomatically, useTouchID] {
+        for box in [useKeychain, offerAutofill, offerSave, submitAutomatically, useTouchID] {
             box.target = self
             box.action = #selector(toggleChanged)
         }
         let manage = NSButton(title: "Manage Passwords\u{2026}", target: self, action: #selector(managePasswords))
         manage.bezelStyle = .rounded
-        autofillRows = [
-            form.addRow("Password AutoFill", offerAutofill),
-            form.addContinuation(offerSave),
-            form.addContinuation(submitAutomatically),
-            form.addContinuation(useTouchID),
-            form.addContinuation(manage)
-        ]
+        form.addRow("Password AutoFill", offerAutofill)
+        form.addContinuation(offerSave)
+        form.addContinuation(submitAutomatically)
+        form.addContinuation(useTouchID)
+        form.addContinuation(manage)
 
-        // "Others": links to the managers Kylmora can point at but cannot read.
-        for (index, link) in PasswordManagerLink.common.enumerated() {
-            let button = NSButton(title: link.name, target: self, action: #selector(openManager(_:)))
-            button.isBordered = false
-            button.tag = index
-            button.attributedTitle = NSAttributedString(string: link.name, attributes: [
-                .foregroundColor: NSColor.linkColor,
-                .font: NSFont.systemFont(ofSize: 13),
-                .underlineStyle: NSUnderlineStyle.single.rawValue
-            ])
-            let row = index == 0 ? form.addRow("Install a manager", button) : form.addContinuation(button)
-            linkRows.append(row)
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Passwords") != nil {
+            form.addSection("Apple Passwords")
+            let openPasswords = NSButton(title: "Open Passwords", target: self, action: #selector(openApplePasswords))
+            openPasswords.bezelStyle = .rounded
+            form.addRow("Passwords app", openPasswords)
         }
 
         form.addSection("Identities and cards")
@@ -93,35 +72,19 @@ final class PasswordsSettingsViewController: NSViewController {
     }
 
     private func reload() {
-        providerPopUp.selectItem(at: PasswordProvider.allCases.firstIndex(of: settings.passwordProvider) ?? 0)
+        useKeychain.state = settings.passwordProvider == .keychain ? .on : .off
         offerAutofill.state = settings.passwordOfferAutofill ? .on : .off
         offerSave.state = settings.passwordOfferSave ? .on : .off
         submitAutomatically.state = settings.passwordSubmitAutomatically ? .on : .off
         useTouchID.state = settings.passwordUsesTouchID ? .on : .off
         identityAutofill.state = settings.formAutofillEnabled ? .on : .off
         cardAutofill.state = settings.cardAutofillEnabled ? .on : .off
-        syncProvider()
     }
 
-    /// Keychain AutoFill shows its switches; "Others" swaps them for a warning
-    /// and the list of managers to install, since Kylmora cannot read their vaults.
-    private func syncProvider() {
-        let usesKeychain = settings.passwordProvider == .keychain
-        providerNote.stringValue = usesKeychain
-            ? "Passwords are saved in your macOS login Keychain and synced with iCloud Keychain \u{2014} the same store Safari uses. Kit keeps no separate password database."
-            : "Kit can\u{2019}t read another manager\u{2019}s vault directly \u{2014} you need its browser extension. Click one below to open its page in Kit, download the extension, then load it from the Extensions pane."
-        for row in autofillRows { row.isHidden = !usesKeychain }
-        for row in linkRows { row.isHidden = usesKeychain }
-    }
 
-    @objc private func providerChanged() {
-        let index = providerPopUp.indexOfSelectedItem
-        guard PasswordProvider.allCases.indices.contains(index) else { return }
-        settings.passwordProvider = PasswordProvider.allCases[index]
-        syncProvider()
-    }
 
     @objc private func toggleChanged() {
+        settings.passwordProvider = useKeychain.state == .on ? .keychain : .others
         settings.passwordOfferAutofill = offerAutofill.state == .on
         settings.passwordOfferSave = offerSave.state == .on
         settings.passwordSubmitAutomatically = submitAutomatically.state == .on
@@ -144,16 +107,11 @@ final class PasswordsSettingsViewController: NSViewController {
         controller.window?.makeKeyAndOrderFront(self)
     }
 
-    /// Opens a manager's install page in a Kylmora tab and brings the browser
-    /// window forward so the download is right there.
-    @objc private func openManager(_ sender: NSButton) {
-        guard PasswordManagerLink.common.indices.contains(sender.tag) else { return }
-        session.newTab(url: PasswordManagerLink.common[sender.tag].url)
-        for window in NSApp.windows where window.windowController is BrowserWindowController {
-            window.makeKeyAndOrderFront(nil)
-            break
-        }
+    @objc private func openApplePasswords() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Passwords") else { return }
+        NSWorkspace.shared.open(url)
     }
+
 }
 
 /// A small window listing the logins Kylmora has saved to the Keychain, with a way

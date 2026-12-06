@@ -269,7 +269,7 @@ final class ImportSettingsViewController: NSViewController {
             case .success(let cookies):
                 self.cookiesStatus.stringValue = "Importing \(cookies.count) cookies\u{2026}"
                 let added = await self.session.importCookies(cookies)
-                self.cookiesStatus.stringValue = "Imported \(added) logins from \(source.sentenceName) into this space. You should be signed in on those sites now."
+                self.cookiesStatus.stringValue = "Imported \(added) logins from \(source.sentenceName) into Kit. You should be signed in on those sites now."
             }
         }
     }

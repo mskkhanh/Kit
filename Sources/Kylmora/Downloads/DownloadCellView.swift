@@ -139,7 +139,7 @@ final class DownloadCellView: NSTableCellView {
     /// The pill behind a hovered or selected row, inset from the row on all
     /// four sides -- the shape the sidebar's rows and the New Tab row use.
     var pillRect: NSRect {
-        bounds.insetBy(dx: Style.Metrics.sidebarInset, dy: 3)
+        bounds.insetBy(dx: Style.Metrics.chromeInset, dy: 3)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -206,7 +206,7 @@ final class DownloadCellView: NSTableCellView {
             // `Progress` already localises "2.4 MB of 9.1 MB" and a time
             // estimate. Formatting bytes by hand would be a worse version of a
             // string the system produces for free.
-            download.progress?.localizedAdditionalDescription ?? "Starting\u{2026}"
+            download.progress?.localizedAdditionalDescription ?? "Downloading\u{2026}"
         case .finished:
             [download.finalByteCount.map(byteCount), download.sourceURL.host()]
                 .compactMap { $0 }

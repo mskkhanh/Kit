@@ -94,15 +94,4 @@ struct SyncHistoryPasswordsTests {
         let suggestions = try await database.suggestions(matching: "there")
         #expect(suggestions.first?.url.host() == "there.example")
     }
-
-    @Test("The sync switches default to off for history and passwords")
-    @MainActor
-    func defaults() {
-        let settings = Settings(defaults: UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!)
-        #expect(!settings.syncHistory)
-        #expect(!settings.syncPasswords)
-        #expect(settings.syncBookmarks)
-        settings.syncHistory = true
-        #expect(settings.syncHistory)
-    }
 }

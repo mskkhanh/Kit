@@ -10,7 +10,7 @@ import AppKit
 /// It takes a closure instead of a target/action pair so the surrounding views
 /// can stay free of the session model.
 @MainActor
-final class IconButton: NSButton {
+class IconButton: NSButton {
     /// Drawn as on. For a button that toggles what the window is showing -- the
     /// sidebar's Archive -- so the state is legible from the button rather than
     /// only from the list it changed.
@@ -59,6 +59,7 @@ final class IconButton: NSButton {
         symbolName: String,
         label: String,
         side: CGFloat = Style.Metrics.iconButtonSide,
+        symbolScale: CGFloat = 1,
         onClick: (() -> Void)? = nil
     ) {
         self.label = label
@@ -85,7 +86,7 @@ final class IconButton: NSButton {
         // frame amounts to on the smallest buttons, produces a glyph that is
         // both too small to hit and too thin to see.
         glyph.symbolConfiguration = NSImage.SymbolConfiguration(
-            pointSize: Self.symbolPointSize(forSide: side), weight: .medium
+            pointSize: Self.symbolPointSize(forSide: side) * symbolScale, weight: .medium
         )
         glyph.imageScaling = .scaleProportionallyDown
         glyph.contentTintColor = Style.Colors.secondaryText

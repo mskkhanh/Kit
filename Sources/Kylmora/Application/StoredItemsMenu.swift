@@ -27,21 +27,27 @@ final class StoredItemsMenu: NSObject, NSMenuDelegate {
 
         switch kind {
         case .bookmarks:
-            rebuildTree(menu, header: bookmarkCommands(), tree: BookmarkTree.build(from: session.bookmarks))
+            rebuildTree(menu, tree: BookmarkTree.build(from: session.bookmarks, folders: session.bookmarkFolders))
         case .history:
             // Already-loaded results would be stale; fetch, then fill in place.
-            rebuild(menu, header: historyCommands(), entries: [])
+            rebuild(menu, entries: [])
             Task { [weak self] in
                 guard let self else { return }
                 let entries = await self.session.recentHistory(limit: 20)
-                self.rebuild(menu, header: self.historyCommands(), entries: entries.map { ($0.title, $0.url) })
+                self.rebuild(menu, entries: entries.map { ($0.title, $0.url) })
             }
         }
     }
 
+    func addCommands(to menu: NSMenu) {
+        let commands = kind == .bookmarks ? bookmarkCommands() : historyCommands()
+        commands.forEach { menu.addItem($0) }
+        ShortcutManager.shared.apply(to: menu)
+    }
+
     private func bookmarkCommands() -> [NSMenuItem] {
         [
-            item("Add Bookmark", #selector(BrowserWindowController.toggleBookmark(_:)), "d"),
+            item("Add Bookmark…", #selector(BrowserWindowController.saveBookmark(_:)), "d"),
             item("Bookmark Manager & Search\u{2026}", #selector(BrowserWindowController.openBookmarkManager(_:)), "b", modifiers: [.command, .shift]),
             item("Clean Up Duplicate Bookmarks", #selector(BrowserWindowController.cleanupDuplicateBookmarks(_:)))
         ]
@@ -49,7 +55,7 @@ final class StoredItemsMenu: NSObject, NSMenuDelegate {
 
     private func historyCommands() -> [NSMenuItem] {
         [
-            item("Search History (Full-Text)\u{2026}", #selector(BrowserWindowController.openHistorySearch(_:)), "y", modifiers: [.command, .option]),
+            item("Search History (Full-Text)\u{2026}", #selector(BrowserWindowController.openHistorySearch(_:)), "y"),
             item("Clear History\u{2026}", #selector(BrowserWindowController.clearHistory(_:))),
             .separator(),
             recentlyClosedMenuItem()
@@ -136,9 +142,9 @@ final class StoredItemsMenu: NSObject, NSMenuDelegate {
         return String(string.prefix(maxLength - 1)) + "\u{2026}"
     }
 
-    private func rebuild(_ menu: NSMenu, header: [NSMenuItem], entries: [(String, URL)]) {
+    private func rebuild(_ menu: NSMenu, entries: [(String, URL)]) {
         menu.removeAllItems()
-        header.forEach { menu.addItem($0) }
+        addCommands(to: menu)
         menu.addItem(.separator())
 
         guard !entries.isEmpty else {
@@ -153,10 +159,10 @@ final class StoredItemsMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    /// The bookmarks menu, with imported folders as submenus.
-    private func rebuildTree(_ menu: NSMenu, header: [NSMenuItem], tree: [BookmarkTree]) {
+    /// The bookmarks menu, with folders as submenus.
+    private func rebuildTree(_ menu: NSMenu, tree: [BookmarkTree]) {
         menu.removeAllItems()
-        header.forEach { menu.addItem($0) }
+        addCommands(to: menu)
         menu.addItem(.separator())
 
         guard !tree.isEmpty else {
@@ -178,6 +184,11 @@ final class StoredItemsMenu: NSObject, NSMenuDelegate {
                 folder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
                 let submenu = NSMenu(title: name)
                 fill(submenu, with: children)
+                if children.isEmpty {
+                    let empty = NSMenuItem(title: "Empty", action: nil, keyEquivalent: "")
+                    empty.isEnabled = false
+                    submenu.addItem(empty)
+                }
                 folder.submenu = submenu
                 menu.addItem(folder)
             }

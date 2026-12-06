@@ -51,7 +51,6 @@ final class Space: Identifiable {
     /// people actually use ("Personal", "Work", "Daily Dashboard", "Read Later
     /// BF9059") with room to spare, and it is short enough that a card sized
     /// to hold the longest legal name is still a card rather than a column.
-    /// `SpaceGrid` takes its cell width from exactly this number.
     nonisolated static let maximumNameLength = 24
 
     /// A name as it will actually be stored: trimmed, and cut to the limit.

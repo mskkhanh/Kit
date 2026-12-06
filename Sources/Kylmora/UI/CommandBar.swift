@@ -71,26 +71,41 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     /// space. Nil falls back to the ordinary engine.
     var searchEngineProvider: (() -> SearchEngine)?
 
-    var resultsProvider: (@MainActor (String) async -> [CommandResult])?
+    var resultsProvider: (@MainActor (_ query: String, _ websiteOnly: Bool) async -> [CommandResult])?
 
     /// Performs a chosen row, or the address the user typed. The bar resolves
     /// text into a `URL` itself so that the caller has one case to handle
     /// rather than two, but it never navigates: it has no session to navigate.
     var onRun: ((CommandAction) -> Void)?
+    var onRemoveHistorySuggestion: ((URL) async -> Void)?
 
     private let shadowHost = NSView()
-    private let panel = NSVisualEffectView()
+    private let panel = NSView()
+    private lazy var panelWidth = shadowHost.widthAnchor.constraint(equalToConstant: CommandBarMetrics.panelWidth)
     private let fieldRow = NSView()
-    private let fieldStack = NSStackView()
+    private lazy var leadingInput = field.leadingAnchor.constraint(equalTo: fieldRow.leadingAnchor, constant: CommandBarMetrics.fieldInset)
+    private lazy var leadingAfterPill = field.leadingAnchor.constraint(equalTo: siteSearchPill.trailingAnchor, constant: 8)
+    private lazy var trailingInput = field.trailingAnchor.constraint(equalTo: fieldRow.trailingAnchor, constant: -CommandBarMetrics.fieldInset)
+    private lazy var trailingBeforeHint = field.trailingAnchor.constraint(equalTo: siteSearchHint.leadingAnchor, constant: -8)
     private let siteSearchPill = NSTextField(labelWithString: "")
     private let siteSearchHint = NSTextField(labelWithString: "")
     private let field = NSTextField()
+    private let completionLabel = NSTextField(labelWithString: "")
     private(set) var activeSiteSearch: SiteSearch?
     private let divider = NSBox()
     private let rowsStack = NSStackView()
     private let resultsContainer = NSStackView()
+    private lazy var collapsedResultsHeight = resultsContainer.heightAnchor.constraint(equalToConstant: 0)
 
     private var queryTask: Task<Void, Never>?
+    private var resultsQuery: String?
+    private var removingHistoryIDs: Set<String> = []
+    private var websiteOnly = false
+    private enum Selection {
+        case automatic
+        case manual(Int?)
+    }
+    private var selection = Selection.automatic
     /// Whatever held focus when the bar opened -- in practice the page. Weak
     /// because a tab can close while the bar is open, and the bar has no
     /// business keeping that view alive.
@@ -101,14 +116,19 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     /// The rows actually built, which is `results` clipped to what fits the
     /// window. See `maximumVisibleRows(inHeight:)`.
     private(set) var visibleResults: [CommandResult] = []
-    /// nil means the query line itself is selected: Return navigates to what
-    /// was typed rather than to a row.
-    private(set) var selectedIndex: Int?
+    var selectedIndex: Int? {
+        switch selection {
+        case .automatic: automaticSelection
+        case .manual(let index): index.flatMap { visibleResults.indices.contains($0) ? $0 : nil }
+        }
+    }
 
     /// Whether this opening was triggered to create a new tab (e.g. Cmd-T).
     private(set) var isNewTabMode = false
 
     var queryText: String { field.stringValue }
+
+    var inlineCompletionSuffix: String? { inlineCompletion?.suffix }
 
     var isOpen: Bool { !isHidden }
 
@@ -118,6 +138,10 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         isHidden = true
         buildPanel()
         applyShadowColor()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(fieldEditorSelectionChanged(_:)),
+            name: NSTextView.didChangeSelectionNotification, object: nil
+        )
         setAccessibilityRole(.group)
         setAccessibilityLabel("Command Bar")
     }
@@ -137,15 +161,11 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         shadowHost.layer?.shadowOffset = CommandBarMetrics.shadowOffset
         shadowHost.translatesAutoresizingMaskIntoConstraints = false
 
-        // The material has to clip to the rounded corners, and a layer that
-        // masks its bounds cannot also cast a shadow -- hence the extra host.
-        panel.material = .hudWindow
-        // Within-window, so the panel is vibrant over the *page* beneath it.
-        // Behind-window would sample the desktop, which an opaque page hides.
-        panel.blendingMode = .withinWindow
-        panel.state = .active
-        panel.maskImage = nil
+        // Keep text contrast independent of the page. The shadow belongs to
+        // the outer host so the black panel can clip to its rounded corners.
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.wantsLayer = true
+        panel.layer?.backgroundColor = NSColor.black.cgColor
         panel.layer?.cornerCurve = .continuous
         panel.layer?.cornerRadius = CommandBarMetrics.cornerRadius
         panel.layer?.masksToBounds = true
@@ -157,19 +177,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         buildFieldRow()
         buildResultsContainer()
 
-        let content = NSStackView(views: [fieldRow, resultsContainer])
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 0
-        content.translatesAutoresizingMaskIntoConstraints = false
-        panel.addSubview(content)
-
-        let preferredWidth = shadowHost.widthAnchor.constraint(
-            equalToConstant: CommandBarMetrics.panelWidth
-        )
-        // Loses to the window, wins over everything else: a narrow window
-        // shrinks the panel instead of pushing it off screen.
-        preferredWidth.priority = .defaultHigh
+        panel.addSubview(fieldRow)
+        panel.addSubview(resultsContainer)
 
         NSLayoutConstraint.activate([
             shadowHost.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -177,26 +186,21 @@ final class CommandBar: NSView, NSTextFieldDelegate {
                 equalTo: topAnchor,
                 constant: CommandBarMetrics.topInset
             ),
-            preferredWidth,
-            shadowHost.widthAnchor.constraint(
-                lessThanOrEqualTo: widthAnchor,
-                constant: -2 * CommandBarMetrics.minimumSideGap
-            ),
+            panelWidth,
 
             panel.topAnchor.constraint(equalTo: shadowHost.topAnchor),
             panel.leadingAnchor.constraint(equalTo: shadowHost.leadingAnchor),
             panel.trailingAnchor.constraint(equalTo: shadowHost.trailingAnchor),
             panel.bottomAnchor.constraint(equalTo: shadowHost.bottomAnchor),
 
-            content.topAnchor.constraint(equalTo: panel.topAnchor),
-            content.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
-
-            // Both rows span the panel. Activated here because a constraint
-            // between two views needs them to share an ancestor first.
-            fieldRow.widthAnchor.constraint(equalTo: content.widthAnchor),
-            resultsContainer.widthAnchor.constraint(equalTo: content.widthAnchor)
+            fieldRow.topAnchor.constraint(equalTo: panel.topAnchor),
+            fieldRow.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            fieldRow.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            resultsContainer.topAnchor.constraint(equalTo: fieldRow.bottomAnchor),
+            resultsContainer.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            resultsContainer.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            resultsContainer.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            collapsedResultsHeight
         ])
     }
 
@@ -207,7 +211,10 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         field.font = .systemFont(ofSize: CommandBarMetrics.queryFontSize)
         field.textColor = Style.Colors.primaryText
         field.lineBreakMode = .byTruncatingTail
-        field.cell?.usesSingleLineMode = true
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.placeholderString = "Search, enter address, or type a command"
         field.delegate = self
         field.setAccessibilityLabel("Search, enter address, or type a command")
@@ -228,28 +235,32 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         siteSearchHint.setContentHuggingPriority(.required, for: .horizontal)
         siteSearchHint.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        fieldStack.orientation = .horizontal
-        fieldStack.alignment = .centerY
-        fieldStack.spacing = 8
-        fieldStack.translatesAutoresizingMaskIntoConstraints = false
-        fieldStack.addArrangedSubview(siteSearchPill)
-        fieldStack.addArrangedSubview(field)
-        fieldStack.addArrangedSubview(siteSearchHint)
-
         fieldRow.translatesAutoresizingMaskIntoConstraints = false
-        fieldRow.addSubview(fieldStack)
+        siteSearchPill.translatesAutoresizingMaskIntoConstraints = false
+        siteSearchHint.translatesAutoresizingMaskIntoConstraints = false
+        fieldRow.addSubview(siteSearchPill)
+        fieldRow.addSubview(field)
+        fieldRow.addSubview(siteSearchHint)
+        completionLabel.font = field.font
+        completionLabel.lineBreakMode = .byClipping
+        completionLabel.cell?.usesSingleLineMode = true
+        completionLabel.setAccessibilityElement(false)
+        completionLabel.translatesAutoresizingMaskIntoConstraints = false
+        completionLabel.isHidden = true
+        fieldRow.addSubview(completionLabel, positioned: .below, relativeTo: field)
 
         NSLayoutConstraint.activate([
+            completionLabel.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            completionLabel.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            completionLabel.firstBaselineAnchor.constraint(equalTo: field.firstBaselineAnchor),
             fieldRow.heightAnchor.constraint(equalToConstant: CommandBarMetrics.fieldHeight),
-            fieldStack.leadingAnchor.constraint(
-                equalTo: fieldRow.leadingAnchor,
-                constant: CommandBarMetrics.fieldInset
-            ),
-            fieldStack.trailingAnchor.constraint(
-                equalTo: fieldRow.trailingAnchor,
-                constant: -CommandBarMetrics.fieldInset
-            ),
-            fieldStack.centerYAnchor.constraint(equalTo: fieldRow.centerYAnchor)
+            leadingInput,
+            trailingInput,
+            field.centerYAnchor.constraint(equalTo: fieldRow.centerYAnchor),
+            siteSearchPill.leadingAnchor.constraint(equalTo: fieldRow.leadingAnchor, constant: CommandBarMetrics.fieldInset),
+            siteSearchPill.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            siteSearchHint.trailingAnchor.constraint(equalTo: fieldRow.trailingAnchor, constant: -CommandBarMetrics.fieldInset),
+            siteSearchHint.centerYAnchor.constraint(equalTo: field.centerYAnchor)
         ])
     }
 
@@ -268,14 +279,17 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         resultsContainer.edgeInsets = NSEdgeInsets(
             top: 0,
             left: CommandBarMetrics.listInset,
-            bottom: CommandBarMetrics.listInset,
+            bottom: 0,
             right: CommandBarMetrics.listInset
         )
+        resultsContainer.detachesHiddenViews = true
         resultsContainer.setViews([divider, rowsStack], in: .top)
         resultsContainer.translatesAutoresizingMaskIntoConstraints = false
         // Hidden, and therefore collapsed by the enclosing stack: with nothing
         // to show, the panel is exactly one row tall.
         resultsContainer.isHidden = true
+        divider.isHidden = true
+        rowsStack.isHidden = true
 
         let inset = -2 * CommandBarMetrics.listInset
         NSLayoutConstraint.activate([
@@ -306,16 +320,24 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     // MARK: - Opening and closing
 
     /// Opens the bar with `text` selected, so the first keystroke replaces it.
-    func open(text: String = "", openInNewTab: Bool = false) {
+    func open(text: String = "", openInNewTab: Bool = false, websiteOnly: Bool = false) {
         isNewTabMode = openInNewTab
+        self.websiteOnly = websiteOnly || openInNewTab
         if !isOpen {
             previousResponder = window?.firstResponder
         }
         isHidden = false
+        updateFieldPrompt()
         field.stringValue = text
         setResults([])
-        window?.makeFirstResponder(field)
-        field.currentEditor()?.selectAll(nil)
+        // AppKit sizes the field editor when it takes focus. Lay out the
+        // expanded bar first so the editor has the full address field width.
+        // The overlay's constraints may have been laid out while it was
+        // hidden. Refresh both its window-sized frame and its internal layout.
+        window?.contentView?.layoutSubtreeIfNeeded()
+        updatePanelWidth()
+        layoutSubtreeIfNeeded()
+        focusField()
         if !text.isEmpty { scheduleQuery(for: text) }
     }
 
@@ -325,6 +347,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     func close() {
         guard isOpen else { return }
         isNewTabMode = false
+        websiteOnly = false
         queryTask?.cancel()
         queryTask = nil
         isHidden = true
@@ -357,6 +380,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private func focusField() {
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
+        updateInlineCompletion()
     }
 
     /// Hands first responder back to whatever had it, which is the page.
@@ -379,14 +403,11 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     // MARK: - Results
 
-    /// Replaces the list, rebuilds the rows and drops any selection.
-    ///
-    /// The selection is not carried across: after a keystroke the row that was
-    /// under the cursor may mean something else entirely, and a launcher that
-    /// keeps a stale selection is one that opens the wrong page on Return.
+    /// Replaces the list and computes the default from the new ranking.
     func setResults(_ newResults: [CommandResult]) {
-        results = newResults
-        selectedIndex = nil
+        results = newResults.filter { !removingHistoryIDs.contains($0.id) }
+        resultsQuery = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        selection = .automatic
         rebuildRows()
     }
 
@@ -401,12 +422,25 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         for (index, result) in visibleResults.enumerated() {
             let row = CommandRowView()
             row.configure(result)
-            row.onHover = { [weak self] in self?.select(index) }
+            // AppKit sends mouseEntered when a new row appears under a still
+            // pointer. Keep the address prompt's keyboard choice independent.
+            if !websiteOnly { row.onHover = { [weak self] in self?.select(index) } }
             row.onClick = { [weak self] in self?.run(at: index) }
+            if result.kind == .history, onRemoveHistorySuggestion != nil {
+                row.onRemove = { [weak self] in self?.removeHistorySuggestion(result) }
+            }
             rowsStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: rowsStack.widthAnchor).isActive = true
         }
-        resultsContainer.isHidden = visibleResults.isEmpty
+        let collapsed = visibleResults.isEmpty
+        if resultsContainer.isHidden != collapsed {
+            if !collapsed { collapsedResultsHeight.isActive = false }
+            divider.isHidden = collapsed
+            rowsStack.isHidden = collapsed
+            resultsContainer.isHidden = collapsed
+            resultsContainer.edgeInsets.bottom = collapsed ? 0 : CommandBarMetrics.listInset
+            if collapsed { collapsedResultsHeight.isActive = true }
+        }
         applySelectionToRows()
     }
 
@@ -426,9 +460,16 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         return max(0, Int((available + CommandBarMetrics.rowSpacing) / pitch))
     }
 
+    private func updatePanelWidth() {
+        let available = max(0, bounds.width - 2 * CommandBarMetrics.minimumSideGap)
+        let width = min(CommandBarMetrics.panelWidth, available)
+        if panelWidth.constant != width { panelWidth.constant = width }
+    }
+
     /// A resize can change how many rows fit, and the list has to follow it or
     /// a taller window keeps a truncated list forever.
     override func layout() {
+        updatePanelWidth()
         super.layout()
         let expected = min(Self.maximumVisibleRows(inHeight: bounds.height), results.count)
         if expected != visibleResults.count { rebuildRows() }
@@ -454,83 +495,157 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     }
 
     func select(_ index: Int?) {
-        guard let index else {
-            selectedIndex = nil
-            applySelectionToRows()
-            return
-        }
-        guard visibleResults.indices.contains(index) else { return }
-        selectedIndex = index
+        if let index, !visibleResults.indices.contains(index) { return }
+        selection = .manual(index)
         applySelectionToRows()
     }
 
     private func applySelectionToRows() {
+        let selectedIndex = selectedIndex
         for (index, view) in rowsStack.arrangedSubviews.enumerated() {
             (view as? CommandRowView)?.isSelected = index == selectedIndex
         }
+        updateInlineCompletion()
+    }
+
+    private var canCompleteAtCaret: Bool {
+        guard let editor = field.currentEditor() as? NSTextView else { return window == nil }
+        return !editor.hasMarkedText() && editor.selectedRange() == NSRange(location: editor.string.utf16.count, length: 0)
+    }
+
+    private var automaticSelection: Int? {
+        let query = queryText
+        guard websiteOnly, isOpen, activeSiteSearch == nil, canCompleteAtCaret,
+              !query.isEmpty, resultsQuery == query,
+              let first = visibleResults.first, first.kind != .search else { return nil }
+        if suggestedCompletion != nil { return 0 }
+        // A complete typed URL or an engine keyword remains a direct action.
+        guard !URLResolver.isAddressInput(query),
+              URLResolver.quickSearch(query, engines: Settings.shared.searchEngines) == nil else { return nil }
+        return 0
+    }
+
+    private var inlineCompletion: (result: CommandResult, suffix: String)? {
+        if case .manual(let index) = selection, websiteOnly || index != nil { return nil }
+        return suggestedCompletion
+    }
+
+    private var suggestedCompletion: (result: CommandResult, suffix: String)? {
+        let query = queryText
+        guard isOpen, activeSiteSearch == nil, canCompleteAtCaret, !query.isEmpty,
+              query == resultsQuery, let result = results.first, let address = result.completionAddress,
+              let prefix = address.range(of: query, options: [.anchored, .caseInsensitive]),
+              prefix.upperBound < address.endIndex else { return nil }
+        return (result, String(address[prefix.upperBound...]))
+    }
+
+    private func updateInlineCompletion() {
+        guard let suffix = inlineCompletionSuffix, let font = field.font else {
+            completionLabel.isHidden = true
+            field.setAccessibilityHelp(nil)
+            return
+        }
+        // The editor still owns just the typed text. The transparent prefix
+        // places the preview after it without changing the selection or undo.
+        let preview = NSMutableAttributedString(string: queryText, attributes: [.font: font, .foregroundColor: NSColor.clear])
+        preview.append(NSAttributedString(string: suffix, attributes: [.font: font, .foregroundColor: Style.Colors.secondaryText]))
+        completionLabel.attributedStringValue = preview
+        completionLabel.isHidden = false
+        field.setAccessibilityHelp("Press Return to open \(queryText)\(suffix).")
+    }
+
+    @objc private func fieldEditorSelectionChanged(_ notification: Notification) {
+        guard notification.object as? NSTextView === field.currentEditor() else { return }
+        applySelectionToRows()
     }
 
     // MARK: - Running
 
     private func run(at index: Int) {
         guard visibleResults.indices.contains(index) else { return }
-        let action = visibleResults[index].action
-        close()
-        onRun?(action)
+        run(visibleResults[index].action, openInNewTab: isNewTabMode)
     }
 
-    /// Return. A selected row wins; otherwise the typed text is resolved the
-    /// same way the omnibox resolves it, so "kylmora" searches and "kylmora.dev"
-    /// navigates without the two needing different keystrokes.
-    func submit() {
-        if let site = activeSiteSearch {
-            guard let url = site.searchURL(for: field.stringValue) else { return }
-            if NSEvent.modifierFlags.contains(.command) {
-                isNewTabMode = true
+    private func removeHistorySuggestion(_ result: CommandResult) {
+        guard let onRemoveHistorySuggestion, case .openURL(let url) = result.action,
+              removingHistoryIDs.insert(result.id).inserted else { return }
+        results.removeAll { $0.id == result.id }
+        selection = .automatic
+        rebuildRows()
+
+        Task { [weak self] in
+            await onRemoveHistorySuggestion(url)
+            guard let self else { return }
+            self.removingHistoryIDs.remove(result.id)
+            if self.isOpen, self.activeSiteSearch == nil {
+                self.scheduleQuery(for: self.queryText)
             }
-            let openInNewTab = isNewTabMode
-            close()
-            isNewTabMode = openInNewTab
-            onRun?(.openURL(url))
-            isNewTabMode = false
-            return
         }
-        if let selectedIndex {
-            run(at: selectedIndex)
-            return
-        }
-        let text = field.stringValue
-        let engine = searchEngineProvider?() ?? Settings.shared.searchEngine
-        guard let url = URLResolver.resolve(text, using: engine, engines: Settings.shared.searchEngines) else { return }
-        if NSEvent.modifierFlags.contains(.command) {
-            isNewTabMode = true
-        }
-        let openInNewTab = isNewTabMode
+    }
+
+    private func run(_ action: CommandAction, openInNewTab: Bool) {
         close()
         isNewTabMode = openInNewTab
-        onRun?(.openURL(url))
+        onRun?(action)
         isNewTabMode = false
+    }
+
+    /// Return opens the selected row, then the inline suggestion, then the raw query.
+    func submit() {
+        let openInNewTab = isNewTabMode || NSEvent.modifierFlags.contains(.command)
+        if let site = activeSiteSearch {
+            guard let url = site.searchURL(for: field.stringValue) else { return }
+            run(.openURL(url), openInNewTab: openInNewTab)
+            return
+        }
+        let query = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if canCompleteAtCaret, query == queryText, !query.isEmpty, resultsQuery != query, resultsProvider != nil {
+            // If Return beats the typing debounce, ask for the latest results now.
+            scheduleQuery(for: query, submitInNewTab: openInNewTab)
+            return
+        }
+        submitResolved(openInNewTab: openInNewTab)
+    }
+
+    private func submitResolved(openInNewTab: Bool) {
+        if resultsQuery == queryText.trimmingCharacters(in: .whitespacesAndNewlines),
+           let selectedIndex, visibleResults.indices.contains(selectedIndex) {
+            run(visibleResults[selectedIndex].action, openInNewTab: openInNewTab)
+            return
+        }
+        if let completion = inlineCompletion {
+            run(completion.result.action, openInNewTab: openInNewTab)
+            return
+        }
+        let engine = searchEngineProvider?() ?? Settings.shared.searchEngine
+        guard let url = URLResolver.resolve(queryText, using: engine, engines: Settings.shared.searchEngines) else { return }
+        run(.openURL(url), openInNewTab: openInNewTab)
     }
 
     // MARK: - Querying
 
-    private func scheduleQuery(for text: String) {
+    private func scheduleQuery(for text: String, submitInNewTab: Bool? = nil) {
         queryTask?.cancel()
+        resultsQuery = nil
+        selection = .automatic
+        applySelectionToRows()
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, let resultsProvider else {
             setResults([])
             return
         }
+        let websiteOnly = self.websiteOnly
         queryTask = Task { [weak self] in
-            try? await Task.sleep(for: CommandBarMetrics.typingDelay)
+            if submitInNewTab == nil { try? await Task.sleep(for: CommandBarMetrics.typingDelay) }
             guard !Task.isCancelled, let self else { return }
-            let found = await resultsProvider(query)
+            let found = await resultsProvider(query, websiteOnly)
             // The text can have moved on while the database was read; showing
             // rows for a query that is no longer on screen is worse than none.
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, self.websiteOnly == websiteOnly,
                   self.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == query
             else { return }
             self.setResults(found)
+            if let submitInNewTab { self.submitResolved(openInNewTab: submitInNewTab) }
         }
     }
 
@@ -566,18 +681,32 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     func setSiteSearch(_ site: SiteSearch?) {
         activeSiteSearch = site
+        updateFieldPrompt()
         if let site {
+            queryTask?.cancel()
             siteSearchPill.stringValue = "  Search \(site.name)  "
             siteSearchPill.layer?.backgroundColor = site.badgeColor.cgColor
             siteSearchPill.isHidden = false
             siteSearchHint.isHidden = true
-            field.placeholderString = "Search \(site.name)..."
+            updateInputInsets()
             setResults([])
         } else {
             siteSearchPill.isHidden = true
-            field.placeholderString = "Search, enter address, or type a command"
             updateSiteSearchHint(for: field.stringValue)
         }
+    }
+
+    private func updateFieldPrompt() {
+        let prompt: String
+        if let site = activeSiteSearch {
+            prompt = "Search \(site.name)..."
+        } else if websiteOnly {
+            prompt = "Search or enter address"
+        } else {
+            prompt = "Search, enter address, or type a command"
+        }
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
     }
 
     private func updateSiteSearchHint(for text: String) {
@@ -587,6 +716,15 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         } else {
             siteSearchHint.isHidden = true
         }
+        updateInputInsets()
+    }
+
+    private func updateInputInsets() {
+        NSLayoutConstraint.deactivate([leadingInput, leadingAfterPill, trailingInput, trailingBeforeHint])
+        NSLayoutConstraint.activate([
+            siteSearchPill.isHidden ? leadingInput : leadingAfterPill,
+            siteSearchHint.isHidden ? trailingInput : trailingBeforeHint
+        ])
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -624,7 +762,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
                 switch item.kind {
                 case .search, .command, .space:
                     fillText = item.title
-                case .openTab, .history, .bookmark:
+                case .openTab, .history, .bookmark, .blockedWebsite:
                     fillText = item.subtitle
                 }
                 field.stringValue = fillText
@@ -634,6 +772,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             }
             return false
         case #selector(NSResponder.insertNewline(_:)):
+            guard !textView.hasMarkedText() else { return false }
             submit()
             return true
         case #selector(NSResponder.deleteBackward(_:)):

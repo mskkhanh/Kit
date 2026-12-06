@@ -22,62 +22,13 @@ enum Style {
         /// why the chrome reads as one system rather than several.
         static let elementSeparation: CGFloat = 8
 
-        /// Resting sidebar width.
-        ///
-        /// Twenty per cent under the 306 this was measured at, at the user's
-        /// request. The page is what the window is for, and 306 points of
-        /// chrome beside it claimed more of the window than a list of tab
-        /// titles needs. Titles truncate sooner at this width and the pinned
-        /// strip fits fewer tiles across before it wraps, which is the trade
-        /// being made rather than an oversight.
-        ///
-        /// Still comfortably above `sidebarMinWidth`, so nothing that degrades
-        /// gracefully further down has to start doing so here.
-        ///
-        /// This is where every window opens, not only a first launch: an
-        /// autosaved divider position outranks a split item's own thickness
-        /// bounds, so `BrowserWindowController.buildSplitView` sets the divider
-        /// from this number explicitly each time it builds one.
-        static let sidebarWidth: CGFloat = 245
-        /// Our own floor. A common floor is 150; some designs let it go about
-        /// a third narrower still, and the tile strip already wraps to one
-        /// column before this, so nothing breaks down there.
-        static let sidebarMinWidth: CGFloat = 105
-        static let sidebarMaxWidth: CGFloat = 500
-        /// Collapsed: one tab pill plus the padding either side of it.
-        static let sidebarCollapsedWidth: CGFloat = 60
-        /// Gap between the floating compact sidebar and the window edge. The
-        /// same 8 points as `elementSeparation`, named separately because
-        /// compact mode is free to change it without moving every other
-        /// gutter in the window.
-        static let compactFloat: CGFloat = 8
-        /// Width of a collapsed sidebar while compact mode is on. Wider than
-        /// the ordinary 60 because the floating plate carries its own padding.
-        static let sidebarCollapsedCompactWidth: CGFloat = 74
-        /// The floating plate: rounder than the page card, because it is
-        /// smaller and it floats.
-        static let compactPlateCornerRadius: CGFloat = 12
-        /// The plate's lift off the page.
-        static let compactPlateShadowRadius: CGFloat = 18
-        /// Distance from the sidebar's edge to the pinned tiles and the group
-        /// headers. Tab rows sit further in again, by `rowIndent`.
-        ///
-        /// Eight, matching `elementSeparation`, so the gutter inside the
-        /// sidebar is the same measure as the gutter between the sidebar and
-        /// the page. At six the pills cleared the window edge by less than the
-        /// page card did, and the two gutters disagreeing by two points is
-        /// exactly the kind of thing that reads as "off" without being
-        /// nameable.
-        static let sidebarInset: CGFloat = elementSeparation
+        static let chromeInset: CGFloat = elementSeparation
 
         /// One device pixel on a Retina display. Hairlines are drawn at this
         /// rather than at 1, which on a 2x screen is two pixels and reads as a
         /// drawn border rather than as an edge.
         static let hairline: CGFloat = 0.5
 
-        /// Height of the strip the traffic lights float over. The sidebar owns
-        /// it because the window has no titlebar of its own.
-        static let titlebarHeight: CGFloat = 53
         /// Space the traffic lights need before anything else may be placed on
         /// the titlebar row.
         static let trafficLightWidth: CGFloat = 78
@@ -106,10 +57,9 @@ enum Style {
         /// text in a 28-point pill still has seven points above and below it,
         /// so the rows read as a list rather than a stack of buttons, and
         /// eight more of them fit on a screen.
-        /// Set by the sidebar density in Settings; 32 is the regular one.
-        @MainActor static var rowHeight: CGFloat { Settings.shared.sidebarDensity.rowHeight }
+        static let rowHeight: CGFloat = 34
         /// The filled rounded rectangle drawn behind the selected row.
-        @MainActor static var rowPillHeight: CGFloat { Settings.shared.sidebarDensity.pillHeight }
+        static let rowPillHeight: CGFloat = rowHeight - 6
         /// A reference pill radius is 9 on a 34-point pill; the same
         /// proportion on a 28-point one. A larger radius like 14 looked right
         /// at that bigger size, but turns a pill this short into a capsule.
@@ -175,6 +125,8 @@ enum Style {
         /// Height of the bar above the page: navigation, breadcrumb, actions.
         /// A common value is 42 on macOS and 38 elsewhere.
         static let topBarHeight: CGFloat = 42
+        static let compactTopBarScale: CGFloat = 0.75
+        static let compactTopBarHeight = topBarHeight * compactTopBarScale
         /// A 17-point glyph with 6 points of padding on each side.
         static let iconButtonSide: CGFloat = 29
         static let iconButtonSpacing: CGFloat = 4
@@ -200,36 +152,8 @@ enum Style {
         /// sidebar, the trailing one against the screen.
         static let topBarTrailingInset: CGFloat = 14
 
-        /// The window's own corner, for anything drawn against the window
-        /// edge. Measured off this build's window on macOS 26 by capturing
-        /// it with its alpha and fitting the opaque boundary: a continuous
-        /// curve of this radius matches to within a fifth of a pixel, a
-        /// circular arc of any radius does not. There is no API for it.
-        static let windowCornerRadius: CGFloat = 12.5
-
-        /// One approach derives this from the window radius and the gutter:
-        /// `max(5, (10 - 8/2) x 1.3)` = 7.8, drawn as a superellipse. AppKit's
-        /// `.continuous` corner curve is the same shape, so the number carries
-        /// over directly rather than being converted to a plain-round 6.
+        /// Rounded corner radius for split panes and page previews.
         static let contentCornerRadius: CGFloat = 8
-        /// How far the page card's shadow spreads, and how far it is pushed
-        /// down. Larger than a row's, because the card is the largest surface
-        /// in the window and a shadow has to scale with what casts it: the
-        /// same three points that lift a 26-point pill are invisible under a
-        /// thousand-point sheet.
-        static let cardShadowRadius: CGFloat = 10
-        static let cardShadowOffset: CGFloat = 2
-
-        /// The card is inset by the same gutter on all four edges.
-        ///
-        /// A zero top margin on the page wrapper is common elsewhere, and
-        /// copying that number directly was a mistake here: in that layout
-        /// the toolbar is a separate row *above* the wrapper, so the window's
-        /// top edge shows chrome. Our card carries its own toolbar inside it,
-        /// so a zero top margin puts the card itself against the window edge
-        /// while the other three sides float, which reads as a missing gap
-        /// rather than as a design.
-        static let contentTopInset: CGFloat = elementSeparation
     }
 
     // MARK: - Fonts
@@ -386,6 +310,7 @@ enum Style {
         }
 
         static var pageFill: NSColor { .textBackgroundColor }
+        static let pageLoadingFill = NSColor(srgbRed: 0.08, green: 0.08, blue: 0.08, alpha: 1)
 
         /// The plate a panel or popover of Kylmora's own controls is drawn on.
         ///

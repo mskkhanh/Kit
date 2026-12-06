@@ -41,14 +41,18 @@ final class DownloadManager {
     var listAnchor: (() -> NSView?)?
 
     /// Resolves which space initiated a download, allowing per-space downloads folder override.
-    var spaceResolver: ((WKDownload) -> Space?)?
+    var spaceResolver: ((WKWebView?) -> Space?)?
 
     private let store: DownloadStore
     private var delegate: DownloadDelegate?
+    private var youtubeTransfers: [UUID: YouTubeMP3Transfer] = [:]
     /// Held between openings, so the list keeps its scroll position and the
     /// manager has one thing to talk to rather than a window and a view.
     private var listPopover: NSPopover?
     private var listContent: DownloadsPopover?
+    private weak var listHostWindow: NSWindow?
+    private var listEventMonitor: Any?
+    private var automaticListDismissal: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
 
@@ -67,7 +71,21 @@ final class DownloadManager {
         // on the posting thread, which for this notification is the main
         // one, with no unchecked escape hatch.
         NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
-            .sink { [weak self] _ in self?.saveNow() }
+            .sink { [weak self] _ in
+                self?.youtubeTransfers.values.forEach { $0.cancel() }
+                self?.saveNow()
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { [weak self] _ in self?.closeList() }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification))
+            .sink { [weak self] notification in
+                guard let self, let window = notification.object as? NSWindow,
+                      window === self.listHostWindow else { return }
+                self.closeList()
+            }
             .store(in: &cancellables)
     }
 
@@ -106,7 +124,93 @@ final class DownloadManager {
 
     // MARK: - User actions
 
+    func downloadYouTubeMP3(from source: URL, title: String?, host: WKWebView) {
+        guard !showActiveYouTubeDownload(for: source) else { return }
+        let videoTitle = title?.replacingOccurrences(of: " - YouTube$", with: "", options: .regularExpression)
+        let stem = videoTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = (stem.isEmpty ? "YouTube \(source.query()?.dropFirst(2) ?? "")" : stem) + ".mp3"
+        let directory = spaceResolver?(host)?.effectiveDownloadsDirectory ?? DownloadDestination.downloadsDirectory()
+
+        let chosenName: String
+        let chosenDirectory: URL
+        if Settings.shared.downloadLocation == .ask {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.mp3]
+            panel.directoryURL = directory
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = DownloadDestination.sanitized(name)
+            guard panel.runModal() == .OK, let url = panel.url,
+                  !showActiveYouTubeDownload(for: source) else { return }
+            chosenName = url.lastPathComponent
+            chosenDirectory = url.deletingLastPathComponent()
+        } else {
+            guard let directory else {
+                record(failure: "Could not open the Downloads folder", source: source, name: name)
+                return
+            }
+            chosenName = name
+            chosenDirectory = directory
+        }
+        guard let destination = availableYouTubeDestination(named: chosenName, in: chosenDirectory) else {
+            record(failure: "Could not find a safe name for this file", source: source, name: name)
+            return
+        }
+
+        let download = Download(record: DownloadRecord(
+            id: UUID(), sourceURL: source, destination: destination, state: .running,
+            startedAt: .now, finishedAt: nil, byteCount: nil
+        ))
+        do {
+            let transfer = try YouTubeMP3Transfer(source: source)
+            try transfer.start { [weak self] result in
+                guard let self else { return }
+                self.youtubeTransfers.removeValue(forKey: download.id)
+                guard download.state == .running else { return }
+                do {
+                    let file = try result.get()
+                    var target = download.destination
+                    if FileManager.default.fileExists(atPath: target.path(percentEncoded: false)) {
+                        guard let unused = self.availableYouTubeDestination(
+                            named: chosenName, in: chosenDirectory
+                        ) else { throw YouTubeMP3Transfer.Failure("Could not find a safe name for this file") }
+                        target = unused
+                    }
+                    try FileManager.default.moveItem(at: file, to: target)
+                    download.relocate(to: target)
+                    self.finish(download)
+                } catch {
+                    download.fail(error.localizedDescription, resumeData: nil)
+                    self.changed(download)
+                }
+            }
+            youtubeTransfers[download.id] = transfer
+        } catch {
+            download.fail(error.localizedDescription, resumeData: nil)
+        }
+        insert(download)
+    }
+
+    private func showActiveYouTubeDownload(for source: URL) -> Bool {
+        guard downloads.contains(where: { $0.sourceURL == source && youtubeTransfers[$0.id] != nil }) else { return false }
+        showList()
+        return true
+    }
+
+    private func availableYouTubeDestination(named name: String, in directory: URL) -> URL? {
+        DownloadDestination.resolve(suggested: name, in: directory) { url in
+            FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ||
+                downloads.contains { $0.state == .running && $0.destination == url }
+        }?.url
+    }
+
     func cancel(_ download: Download) {
+        if let transfer = youtubeTransfers[download.id] {
+            guard download.state == .running else { return }
+            transfer.cancel()
+            download.markCancelled(resumeData: nil)
+            changed(download)
+            return
+        }
         guard let webKitDownload = download.webKitDownload else { return }
         Task { [weak self] in
             // WebKit hands back resume data here rather than through the
@@ -158,14 +262,25 @@ final class DownloadManager {
         scheduleSave()
     }
 
-    /// Opens the downloads list beside the sidebar's Downloads button, building
-    /// the popover the first time.
-    ///
-    /// The manager owns the popover rather than the other way round so that the
-    /// menu command, the button and the automatic reveal below are one call,
-    /// and so the integration surface is a closure rather than a stored
-    /// property and an action.
+    var isListShown: Bool { listPopover?.isShown == true }
+
+    func toggleList() {
+        if isListShown {
+            closeList()
+        } else {
+            showList()
+        }
+    }
+
+    /// Opens the downloads list below its toolbar button.
     func showList(activating: Bool = true) {
+        if isListShown {
+            if activating {
+                keepListOpen()
+                listContent?.view.window?.makeKey()
+            }
+            return
+        }
         guard let target = listTarget() else { return }
         let content = listContent ?? DownloadsPopover(manager: self)
         listContent = content
@@ -178,40 +293,106 @@ final class DownloadManager {
 
         let popover = listPopover ?? NSPopover()
         popover.contentViewController = content
-        // Semitransient, not transient: Show in Finder and Open hand the user
-        // to another app, and having the list vanish behind them would lose
-        // the place they were reading. A click back into the page closes it.
-        popover.behavior = .semitransient
+        // Own dismissal so clicking the anchor cannot dismiss the popover on
+        // mouse-down and then reopen it when the button fires.
+        popover.behavior = .applicationDefined
         popover.delegate = content
         listPopover = popover
-        popover.show(relativeTo: target.rect, of: target.view, preferredEdge: .maxX)
+        listHostWindow = target.view.window
+        let lowerEdge: NSRectEdge = target.view.isFlipped ? .maxY : .minY
+        popover.show(relativeTo: target.rect, of: target.view, preferredEdge: lowerEdge)
+
+        guard popover.isShown else { return }
+        listEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        ) { [weak self] event in
+            guard let self else { return event }
+            return self.handleListEvent(event)
+        }
 
         // A download that appeared on its own must not take the keyboard off
         // the page it was started from; a button the user pressed by hand may.
-        if activating { popover.contentViewController?.view.window?.makeKey() }
+        if activating {
+            content.view.window?.makeKey()
+        } else {
+            automaticListDismissal = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                while !Task.isCancelled {
+                    guard self?.isListShown == true else { return }
+                    if self?.listContent?.view.window?.frame.contains(NSEvent.mouseLocation) != true {
+                        self?.closeList()
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
     }
 
-    /// The button the list hangs from, or the edge it lives on when the sidebar
-    /// is out of the way. A fallback rather than a second window: the list is
-    /// always attached to something the user can see, never floating free.
+    private func handleListEvent(_ event: NSEvent) -> NSEvent? {
+        guard isListShown, let listWindow = listContent?.view.window else { return event }
+
+        if event.type == .keyDown {
+            if event.keyCode == 53,
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+               let window = event.window ?? NSApp.keyWindow,
+               window === listWindow || window === listHostWindow {
+                closeList()
+                return nil
+            }
+            return event
+        }
+
+        if event.window === listWindow {
+            keepListOpen()
+        } else if event.type != .leftMouseDown || !hitsListAnchor(event) {
+            closeList()
+        }
+        return event
+    }
+
+    private func hitsListAnchor(_ event: NSEvent) -> Bool {
+        guard let button = listAnchor?(), let window = button.window, window === event.window,
+              !button.isHiddenOrHasHiddenAncestor else { return false }
+        return button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+    }
+
+    private func closeList() {
+        cleanupListPresentation()
+        listPopover?.close()
+    }
+
+    func listDidClose() {
+        if !isListShown { cleanupListPresentation() }
+    }
+
+    private func keepListOpen() {
+        automaticListDismissal?.cancel()
+        automaticListDismissal = nil
+    }
+
+    private func cleanupListPresentation() {
+        keepListOpen()
+        if let listEventMonitor {
+            NSEvent.removeMonitor(listEventMonitor)
+            self.listEventMonitor = nil
+        }
+        listHostWindow = nil
+    }
+
+    /// Uses the upper-right window edge when the toolbar is hidden.
     private func listTarget() -> (view: NSView, rect: NSRect)? {
-        // In the window, not merely in the view tree: compact mode parks the
-        // sidebar outside the window's bounds, and a popover hung off a button
-        // that is out there would land wherever AppKit clamps it -- which is the
-        // floating list this exists to avoid.
-        if let button = listAnchor?(), let window = button.window,
-           let host = window.contentView,
-           !button.isHiddenOrHasHiddenAncestor,
-           host.bounds.intersects(button.convert(button.bounds, to: host)) {
+        if let button = listAnchor?(), button.window != nil, !button.isHiddenOrHasHiddenAncestor {
             return (button, button.bounds)
         }
         guard let window = NSApp?.keyWindow ?? NSApp?.mainWindow,
               let content = window.contentView
         else { return nil }
-        // Where the footer would be, in the strip the button lives in.
-        let footer = Style.Metrics.footerHeight
-        let y = content.isFlipped ? content.bounds.height - footer : 0
-        return (content, NSRect(x: 0, y: y, width: 1, height: footer))
+        let bounds = content.bounds
+        let height = window is BrowserWindow ? Style.Metrics.compactTopBarHeight : Style.Metrics.topBarHeight
+        let y = content.isFlipped ? bounds.minY : bounds.maxY - height
+        let x = bounds.maxX - Style.Metrics.topBarTrailingInset - 1
+        return (content, NSRect(x: x, y: y, width: 1, height: height))
     }
 
     func revealInFinder(_ download: Download) {
@@ -237,7 +418,7 @@ final class DownloadManager {
         // A resumed transfer must continue into the partial file it already
         // wrote, so the existing row's destination wins over a fresh name. A
         // row that is starting over instead needs a new one, because the old
-        let space = spaceResolver?(webKitDownload)
+        let space = spaceResolver?(webKitDownload.webView)
         let defaultDirectory = space?.effectiveDownloadsDirectory ?? DownloadDestination.downloadsDirectory()
 
         // path may now hold the bytes of the attempt that failed.
@@ -332,6 +513,10 @@ final class DownloadManager {
 
     fileprivate func didFinish(_ webKitDownload: WKDownload) {
         guard let download = row(for: webKitDownload) else { return }
+        finish(download)
+    }
+
+    private func finish(_ download: Download) {
         let attributes = try? FileManager.default.attributesOfItem(
             atPath: download.destination.path(percentEncoded: false)
         )

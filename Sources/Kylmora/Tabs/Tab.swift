@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import PDFKit
 import WebKit
 
 @MainActor
@@ -18,16 +17,15 @@ protocol TabDelegate: AnyObject {
     /// moment carries the host as its title until this corrects it.
     func tab(_ tab: Tab, didRetitle url: URL, to title: String)
 
-    /// A link was modifier-clicked (Option-Shift or Option-Command) to open in split view.
-    func tab(_ tab: Tab, requestsOpenInSplit url: URL)
+
+    /// A user opened a link in a separate tab.
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool
 
     /// A page finished loading and its plain-text content was extracted for local full-text search indexing.
-    func tab(_ tab: Tab, didExtractContent content: String, for url: URL, title: String)
 }
 
 extension TabDelegate {
-    func tab(_ tab: Tab, requestsOpenInSplit url: URL) {}
-    func tab(_ tab: Tab, didExtractContent content: String, for url: URL, title: String) {}
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool { false }
 }
 
 /// One browsable page.
@@ -48,6 +46,19 @@ final class Tab: Identifiable {
 
     private(set) var url: URL
     private(set) var pageTitle: String?
+    private let websiteBlocks: WebsiteBlocks
+    private var websiteBlockObservation: AnyCancellable?
+    private var websiteBlockedView: WebsiteBlockedView?
+
+    var isWebsiteBlocked: Bool { websiteBlocks.contains(displayURL) }
+
+    private(set) var isYouTubeTheaterMode = false
+
+    func setYouTubeTheaterMode(_ enabled: Bool) {
+        guard enabled != isYouTubeTheaterMode else { return }
+        isYouTubeTheaterMode = enabled
+        didChange.send()
+    }
 
     /// The identity this tab's pages load under: its space's. Fixed, because
     /// WebKit binds a web view to its data store at creation and there is no
@@ -72,9 +83,6 @@ final class Tab: Identifiable {
     private(set) var mediaTitle: String = ""
     /// Media artist/creator reported by page or MediaSession.
     private(set) var mediaArtist: String = ""
-    /// Tracks if Picture-in-Picture was automatically activated on tab/space switch,
-    /// so switching back automatically restores it to the page.
-    var wasAutoPictureInPicture = false
 
     func setMediaState(isPlaying: Bool, hasAudio: Bool, hasVideo: Bool, isMuted: Bool, title: String, artist: String) {
         let changed = (isPlayingMedia != isPlaying) || (isPlayingAudio != hasAudio) || (hasPlayingVideo != hasVideo) || (self.isMuted != isMuted) || (mediaTitle != title) || (mediaArtist != artist)
@@ -97,10 +105,7 @@ final class Tab: Identifiable {
         }
     }
 
-    func requestPictureInPicture(autoTriggered: Bool = false) {
-        if autoTriggered {
-            wasAutoPictureInPicture = true
-        }
+    func requestPictureInPicture() {
         guard let webView = currentWebView else { return }
         let script = """
         (function() {
@@ -119,7 +124,6 @@ final class Tab: Identifiable {
     }
 
     func exitPictureInPicture() {
-        wasAutoPictureInPicture = false
         guard let webView = currentWebView else { return }
         let script = """
         (function() {
@@ -178,10 +182,6 @@ final class Tab: Identifiable {
 
     /// Opens the Web Inspector developer tools for this tab.
     func showWebInspector() {
-        guard !EnterprisePolicyManager.shared.isDeveloperToolsDisabled else {
-            NSSound.beep()
-            return
-        }
         let wv = webView()
         if #available(macOS 13.3, *) {
             wv.isInspectable = true
@@ -199,10 +199,6 @@ final class Tab: Identifiable {
 
     /// Opens the JavaScript developer console for this tab.
     func showJavaScriptConsole() {
-        guard !EnterprisePolicyManager.shared.isDeveloperToolsDisabled else {
-            NSSound.beep()
-            return
-        }
         let wv = webView()
         if #available(macOS 13.3, *) {
             wv.isInspectable = true
@@ -216,81 +212,6 @@ final class Tab: Identifiable {
         showWebInspector()
     }
 
-    /// Renders an enterprise-blocked interstitial when a URL is restricted by corporate policy.
-    func showBlockedByPolicy(url: URL) {
-        let wv = webView()
-        let org = EnterprisePolicyManager.shared.organizationName
-        let escapedURL = url.absoluteString
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-        let html = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Blocked by Organization Policy</title>
-        <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background-color: #1c1c1e;
-            color: #f2f2f7;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            height: 100vh;
-            margin: 0;
-            padding: 20px;
-            box-sizing: border-box;
-        }
-        @media (prefers-color-scheme: light) {
-            body { background-color: #f2f2f7; color: #1c1c1e; }
-            .card { background-color: #ffffff !important; border-color: #d1d1d6 !important; box-shadow: 0 4px 20px rgba(0,0,0,0.08) !important; }
-            .url-box { background-color: #e5e5ea !important; color: #d70015 !important; }
-        }
-        .card {
-            background-color: #2c2c2e;
-            border: 1px solid #3a3a3c;
-            border-radius: 16px;
-            padding: 40px;
-            max-width: 500px;
-            text-align: center;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.4);
-        }
-        .icon { font-size: 48px; margin-bottom: 16px; }
-        h1 { font-size: 20px; margin: 0 0 12px; font-weight: 600; }
-        p { font-size: 14px; color: #8e8e93; line-height: 1.5; margin: 0 0 20px; }
-        .url-box {
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            font-size: 12px;
-            background-color: #1c1c1e;
-            padding: 8px 14px;
-            border-radius: 8px;
-            color: #ff453a;
-            word-break: break-all;
-            margin-bottom: 24px;
-            display: inline-block;
-        }
-        .footer { font-size: 12px; color: #636366; margin: 0; }
-        </style>
-        </head>
-        <body>
-        <div class="card">
-        <div class="icon">🛡️</div>
-        <h1>Website Blocked by Policy</h1>
-        <p>Your organization (\(org)) has restricted access to this website in accordance with corporate security and acceptable use policies.</p>
-        <div class="url-box">\(escapedURL)</div>
-        <p class="footer">If you need access to this resource for business purposes, please contact your IT administrator.</p>
-        </div>
-        </body>
-        </html>
-        """
-        wv.loadHTMLString(html, baseURL: url)
-        self.url = url
-        self.pageTitle = "Blocked by Policy"
-    }
 
     /// Captures a screenshot of this tab.
     func captureScreenshot(scope: ScreenshotScope) async throws -> NSImage {
@@ -350,9 +271,6 @@ final class Tab: Identifiable {
     /// The colour the user tagged this tab with, if any.
     private(set) var colorTag: TabColorTag?
 
-    /// The last page whose text went to the full-text index, and when.
-    private var lastIndexedURL: URL?
-    private var lastIndexedAt: Date = .distantPast
 
     /// A note the user attached to this tab, shown in its tooltip.
     private(set) var note: String?
@@ -400,17 +318,25 @@ final class Tab: Identifiable {
     }
 
     private func scheduleAutoReload() {
-        autoReloadTimer?.invalidate()
-        autoReloadTimer = nil
-        guard let interval = autoReloadInterval, interval > 0 else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        stopAutoReload()
+        guard loadedWebView != nil, let interval = autoReloadInterval, interval > 0 else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
             MainActor.assumeIsolated {
-                guard let self, self.loadedWebView != nil, !self.isLoading else { return }
+                guard self.loadedWebView != nil, !self.isLoading else { return }
                 self.reload()
             }
         }
         timer.tolerance = interval / 10
         autoReloadTimer = timer
+    }
+
+    private func stopAutoReload() {
+        autoReloadTimer?.invalidate()
+        autoReloadTimer = nil
     }
 
     /// What a space sets for every page in it, looked up by identity.
@@ -447,16 +373,6 @@ final class Tab: Identifiable {
         titleChangedAt = .now
     }
 
-    /// A PDF the tab is showing in its own viewer instead of a web page.
-    ///
-    /// The document is fetched as a WebKit download of the navigation's
-    /// response, so it carries the tab's cookies, and shown in `documentView`
-    /// over the web view. While it is set, the tab's address and title are
-    /// the document's, whatever the web view underneath reports.
-    private(set) var document: TabDocument?
-    private(set) var documentView: PDFDocumentView?
-    private var inlineDownload: InlinePDFDownload?
-
     /// The tab is on Kylmora's own new-tab page, which is drawn in the
     /// window rather than loaded; the web view underneath stays blank.
     private(set) var showsStartPage = false
@@ -468,7 +384,12 @@ final class Tab: Identifiable {
     /// Whatever is drawn over the web view for this tab: a document it is
     /// showing, or the start page. Nil for an ordinary web page.
     var contentOverlay: NSView? {
-        if let documentView { return documentView }
+        if isWebsiteBlocked {
+            if let websiteBlockedView { return websiteBlockedView }
+            let view = WebsiteBlockedView()
+            websiteBlockedView = view
+            return view
+        }
         if showsStartPage {
             if let startPageView { return startPageView }
             let view = StartPageView()
@@ -483,6 +404,8 @@ final class Tab: Identifiable {
     /// Only ever set from `load(_:)`, which is reached from the omnibox, a
     /// restored session or a new tab. A page can never set it, which is what
     /// makes it safe to display before commit.
+    /// A freshly opened, restored or suspended tab has no page to display yet.
+    private(set) var hasCommittedWebPage = false
     private var pendingUserURL: URL?
 
     /// The address that failed, so retrying goes to the right place. `url`
@@ -490,30 +413,8 @@ final class Tab: Identifiable {
     private var failedURL: URL?
 
     private var loadedWebView: WKWebView?
-    /// Whether this tab's page is currently barred from playing media. A tab
-    /// that is not on screen is suspended so a video or audio in it pauses the
-    /// instant it leaves the front and does not play on behind whatever
-    /// replaced it -- and so two YouTube tabs cannot play at once. Held here so
-    /// the state survives the web view being unloaded and is reapplied when a
-    /// new one attaches.
-    private var mediaSuspended = false
     /// The colour the page declares for the chrome around it, if any.
     private(set) var themeColor: NSColor?
-
-    /// Pauses or resumes all audio and video in the page. Suspending pauses
-    /// what is playing and holds it paused -- the page cannot restart it -- until
-    /// this is called again with `false`, at which point playback resumes where
-    /// it left off. A tab with no live web view records the wish and applies it
-    /// when one attaches.
-    func setMediaSuspended(_ suspended: Bool) {
-        guard mediaSuspended != suspended else { return }
-        mediaSuspended = suspended
-        loadedWebView?.setAllMediaPlaybackSuspended(suspended)
-    }
-
-    /// Whether media in this tab is currently barred from playing. Read-only;
-    /// the state is driven by `BrowserSession.updateMediaSuspension`.
-    var isMediaSuspended: Bool { mediaSuspended }
 
     /// Records the page's colour and announces it like a title change, so
     /// the chrome can follow it when the space allows.
@@ -639,7 +540,6 @@ final class Tab: Identifiable {
     /// which produce no navigation callbacks at all. Both behaviours were
     /// verified rather than assumed.
     var displayURL: URL {
-        if let document { return document.url }
         if showsStartPage { return StartPage.url }
         return pendingUserURL ?? loadedWebView?.backForwardList.currentItem?.url ?? url
     }
@@ -653,9 +553,6 @@ final class Tab: Identifiable {
         if failure != nil, let failedURL {
             return TabNaming.displayTitle(customName: customName, pageTitle: nil, url: failedURL)
         }
-        if let document {
-            return TabNaming.displayTitle(customName: customName, pageTitle: document.title, url: document.url)
-        }
         if showsStartPage {
             return TabNaming.displayTitle(customName: customName, pageTitle: StartPage.title, url: StartPage.url)
         }
@@ -667,25 +564,28 @@ final class Tab: Identifiable {
     /// of fact, and a page must never be able to overwrite the first.
     var customName: String? { TabNameStore.shared.name(for: id) }
 
-    init(url: URL, identity: Space.Identity) {
+    init(url: URL, identity: Space.Identity, websiteBlocks: WebsiteBlocks = .shared) {
         showsStartPage = StartPage.isStartPage(url)
         blankIsStartPage = showsStartPage
         self.url = url
         self.identity = identity
+        self.websiteBlocks = websiteBlocks
+        observeWebsiteBlocks()
     }
 
     /// Rebuilds a tab from a saved session. The web view is still not created
     /// until the tab is shown, so restoring twenty tabs costs twenty small
     /// objects rather than twenty content processes.
-    init(restoring snapshot: SessionSnapshot.Tab, identity: Space.Identity) {
+    init(restoring snapshot: SessionSnapshot.Tab, identity: Space.Identity, websiteBlocks: WebsiteBlocks = .shared) {
         showsStartPage = StartPage.isStartPage(snapshot.url)
         blankIsStartPage = showsStartPage
         self.url = snapshot.url
         self.pageTitle = snapshot.title
         self.identity = identity
+        self.websiteBlocks = websiteBlocks
         self.groupID = snapshot.groupID
         self.pinnedSiteID = snapshot.pinnedSiteID
-        self.savedInteractionState = snapshot.interactionState
+        self.savedInteractionState = websiteBlocks.contains(snapshot.url) ? nil : snapshot.interactionState
         // A session written before the clock was persisted restores as "just
         // now", which is the safe direction to be wrong in: a tab is never
         // archived for idleness it accrued while nobody was measuring.
@@ -698,21 +598,18 @@ final class Tab: Identifiable {
         self.emoji = snapshot.emoji
         self.autoReloadInterval = snapshot.autoReloadSeconds.map { TimeInterval($0) }
         TabNameStore.shared.restore(snapshot.customName, for: id)
-        scheduleAutoReload()
+        observeWebsiteBlocks()
     }
 
     /// The state needed to bring this tab back after a relaunch.
     func snapshot() -> SessionSnapshot.Tab {
         SessionSnapshot.Tab(
-            url: document?.url ?? url,
-            title: document?.title ?? pageTitle,
+            url: url,
+            title: pageTitle,
             groupID: groupID,
             customName: TabNameStore.shared.name(for: id),
             pinnedSiteID: pinnedSiteID,
-            // A PDF was never a WebKit navigation, so the web view's saved
-            // state belongs to the page underneath; restoring the address
-            // fetches the document again.
-            interactionState: document != nil ? nil : (loadedWebView?.interactionState as? Data ?? savedInteractionState as? Data),
+            interactionState: loadedWebView?.interactionState as? Data ?? savedInteractionState as? Data,
             lastActiveAt: lastActiveAt,
             // Written only when set, so a session file does not grow a pair of
             // `false`s on every tab the user never touched.
@@ -722,18 +619,24 @@ final class Tab: Identifiable {
             colorTag: colorTag?.rawValue,
             note: note,
             autoReloadSeconds: autoReloadInterval.map { Int($0) },
-            emoji: emoji
+            emoji: emoji,
+            websiteDataIdentity: identity.isPrivate ? nil : identity
         )
     }
 
     /// Adopts a web view WebKit asked us to create for `window.open`.
-    init(adopting webView: WKWebView, identity: Space.Identity) {
+    init(adopting webView: WKWebView, identity: Space.Identity, websiteBlocks: WebsiteBlocks = .shared) {
         self.url = webView.url ?? URL(string: "about:blank")!
         self.identity = identity
+        self.websiteBlocks = websiteBlocks
         attach(webView)
+        observeWebsiteBlocks()
+        if isWebsiteBlocked { showWebsiteBlocked(at: url) }
     }
 
     // MARK: - Web view lifecycle
+
+    func webViewForPresentation() -> WKWebView? { isWebsiteBlocked ? nil : webView() }
 
     /// The live web view, created on first use.
     func webView() -> WKWebView {
@@ -742,10 +645,15 @@ final class Tab: Identifiable {
         let webView = WebEnvironment.shared.makeWebView(identity: identity)
         attach(webView)
 
-        if showsStartPage {
-            // The start page is drawn over the web view; WebKit gets a blank
-            // document so there is a page to navigate away from.
-            webView.load(URLRequest(url: URL(string: "about:blank")!))
+        if isWebsiteBlocked {
+            return webView
+        } else if showsStartPage {
+            // The native start page covers this document until navigation.
+            // Match the browser appearance while the next page is loading.
+            webView.loadSimulatedRequest(
+                URLRequest(url: URL(string: "about:blank")!),
+                responseHTML: "<!doctype html><meta name=\"color-scheme\" content=\"light dark\">"
+            )
         } else if let savedInteractionState {
             isRestoringDocument = true
             webView.interactionState = savedInteractionState
@@ -757,10 +665,12 @@ final class Tab: Identifiable {
 
     /// Releases the web view and the WebKit content process backing it, keeping
     /// enough state to restore the page exactly where the user left it.
-    func unload() {
+    func unload(preservingWebState: Bool = true) {
+        stopAutoReload()
+        if !preservingWebState { savedInteractionState = nil }
         guard let webView = loadedWebView else { return }
         failure = nil
-        savedInteractionState = webView.interactionState
+        if preservingWebState { savedInteractionState = webView.interactionState }
         pendingUserURL = nil
         failedURL = nil
         cancellables.removeAll()
@@ -768,29 +678,40 @@ final class Tab: Identifiable {
         webView.uiDelegate = nil
         webView.navigationDelegate = nil
         webView.stopLoading()
-        webView.removeFromSuperview()
+        webView.pauseAllMediaPlayback(completionHandler: nil)
+        webView.closeAllMediaPresentations(completionHandler: nil)
+        if webView.fullscreenState == .notInFullscreen {
+            webView.removeFromSuperview()
+        }
         loadedWebView = nil
+        isYouTubeTheaterMode = false
+        hasCommittedWebPage = false
         isLoading = false
         estimatedProgress = 0
         didChange.send()
     }
 
+    /// The session has removed this tab. It can be reopened from a snapshot.
+    func discard() {
+        websiteBlockObservation = nil
+        unload(preservingWebState: false)
+    }
+
     private func attach(_ webView: WKWebView) {
+        hasCommittedWebPage = webView.backForwardList.currentItem != nil
         loadedWebView = webView
         let handler = TabNavigationHandler(tab: self)
         navigationHandler = handler
         webView.uiDelegate = handler
         webView.navigationDelegate = handler
-        // A tab restored while still in the background must stay muted; only
-        // becoming visible clears the suspension.
-        if mediaSuspended { webView.setAllMediaPlaybackSuspended(true) }
         observe(webView)
+        scheduleAutoReload()
     }
 
     private func observe(_ webView: WKWebView) {
         webView.publisher(for: \.url, options: [.initial, .new])
             .sink { [weak self] url in
-                guard let self, let url, self.document == nil, !self.showsStartPage else { return }
+                guard let self, let url, !self.showsStartPage else { return }
                 if self.blankIsStartPage, url.absoluteString == "about:blank" {
                     self.showsStartPage = true
                     self.url = StartPage.url
@@ -805,7 +726,7 @@ final class Tab: Identifiable {
 
         webView.publisher(for: \.title, options: [.initial, .new])
             .sink { [weak self] title in
-                guard let self, self.document == nil, !self.showsStartPage else { return }
+                guard let self, !self.showsStartPage else { return }
                 self.noteTitleChanged(title)
                 self.pageTitle = title
                 self.didChange.send()
@@ -823,7 +744,7 @@ final class Tab: Identifiable {
 
         webView.publisher(for: \.isLoading, options: [.initial, .new])
             .sink { [weak self] isLoading in
-                guard let self, self.document == nil else { return }
+                guard let self else { return }
                 self.isLoading = isLoading
                 self.didChange.send()
             }
@@ -845,8 +766,47 @@ final class Tab: Identifiable {
 
     // MARK: - Navigation
 
+    private func observeWebsiteBlocks() {
+        websiteBlockObservation = websiteBlocks.changes.sink { [weak self] previous in
+            guard let self else { return }
+            let target = self.displayURL
+            let wasBlocked = WebsiteBlocks.isBlocked(target, by: previous)
+            if self.isWebsiteBlocked, !wasBlocked {
+                self.showWebsiteBlocked(at: target)
+            } else if !self.isWebsiteBlocked, wasBlocked {
+                self.websiteBlockedView = nil
+                self.load(target)
+            }
+        }
+    }
+
+    fileprivate func blocksWebsite(_ url: URL) -> Bool { websiteBlocks.contains(url) }
+
+    fileprivate func showWebsiteBlocked(at target: URL) {
+        if WebsiteBlocks.host(for: target) != WebsiteBlocks.host(for: displayURL) { pageTitle = nil }
+        url = target
+        showsStartPage = false
+        startPageView = nil
+        pendingUserURL = target
+        failure = nil
+        failedURL = nil
+        isLoading = false
+        isRestoringDocument = false
+        suppressesNextVisit = false
+        let wasLoaded = loadedWebView != nil
+        setPictureInPicture(false)
+        setMediaState(isPlaying: false, hasAudio: false, hasVideo: false, isMuted: isMuted, title: "", artist: "")
+        unload(preservingWebState: false)
+        if !wasLoaded { didChange.send() }
+    }
+
     func load(_ url: URL) {
-        clearDocument()
+        if blocksWebsite(url) {
+            showWebsiteBlocked(at: url)
+            return
+        }
+        websiteBlockedView = nil
+        isYouTubeTheaterMode = false
         if StartPage.isStartPage(url) {
             showsStartPage = true
             blankIsStartPage = true
@@ -861,6 +821,7 @@ final class Tab: Identifiable {
         if showsStartPage {
             showsStartPage = false
             startPageView = nil
+            hasCommittedWebPage = false
         }
         self.url = url
         pendingUserURL = url
@@ -888,15 +849,7 @@ final class Tab: Identifiable {
     }
 
     func reload() {
-        if showsStartPage { return }
-        // A document is fetched again from its address; the web view
-        // underneath has nothing to do with it.
-        if let document {
-            let target = document.url
-            clearDocument()
-            load(target)
-            return
-        }
+        if showsStartPage || isWebsiteBlocked { return }
         // A failed load leaves nothing to reload, so retry the address itself.
         if failure != nil, let loadedWebView {
             let target = failedURL ?? url
@@ -908,17 +861,8 @@ final class Tab: Identifiable {
         }
         loadedWebView?.reload()
     }
-    /// Back from a document returns to the page under it, which is what
-    /// WebKit still shows: the document was never in its history.
     func goBack() {
         if showsStartPage { return }
-        if document != nil {
-            clearDocument()
-            if let webURL = loadedWebView?.url { url = webURL }
-            pageTitle = loadedWebView?.title
-            didChange.send()
-            return
-        }
         loadedWebView?.goBack()
     }
     func goForward() { loadedWebView?.goForward() }
@@ -932,88 +876,14 @@ final class Tab: Identifiable {
         // A navigation that begins after the restore committed is the user's
         // own, whatever started it; only the restore itself is silent.
         if !isRestoringDocument { suppressesNextVisit = false }
-        // A new page replaces whatever document was showing.
-        let hadDocument = document != nil
-        clearDocument()
-        guard failure != nil || hadDocument else { return }
+        guard failure != nil else { return }
         failure = nil
         didChange.send()
-    }
-
-    // MARK: - Documents
-
-    /// Starts showing the PDF at `url`, whose bytes arrive through
-    /// `adoptInlineDownload`.
-    func beginDocument(at url: URL) {
-        inlineDownload = nil
-        document = TabDocument(url: url, title: TabDocument.title(for: url), state: .loading)
-        self.url = url
-        pendingUserURL = nil
-        failure = nil
-        failedURL = nil
-        isLoading = true
-        let view = documentView ?? PDFDocumentView()
-        documentView = view
-        view.showLoading(url: url)
-        didChange.send()
-    }
-
-    /// Takes a download with a delegate the caller made.
-    func adoptInlineDownload(_ download: WKDownload, using fetch: InlinePDFDownload) {
-        inlineDownload = fetch
-        download.delegate = fetch
-    }
-
-    /// Takes the WebKit download that carries the document's bytes.
-    func adoptInlineDownload(_ download: WKDownload, for url: URL) {
-        let fetch = InlinePDFDownload(
-            url: url,
-            onFinish: { [weak self] file in self?.documentArrived(at: file, from: url) },
-            onFail: { [weak self] error in self?.documentFailed(error, from: url) }
-        )
-        inlineDownload = fetch
-        download.delegate = fetch
-    }
-
-    /// The document's bytes are on disk; show them, or say why not.
-    func documentArrived(at file: URL, from url: URL) {
-        guard document?.url == url else { return }
-        guard let pdf = PDFDocument(url: file) else {
-            documentFailed(TabDocument.Failure.unreadable, from: url)
-            return
-        }
-        document?.state = .ready(fileURL: file, pageCount: pdf.pageCount)
-        isLoading = false
-        documentView?.show(pdf, fileURL: file)
-        didChange.send()
-        // A document is a visit like any page.
-        reportedVisitURL = url
-        delegate?.tab(self, didVisit: url, title: displayTitle)
-    }
-
-    func documentFailed(_ error: any Error, from url: URL) {
-        guard document?.url == url else { return }
-        document?.state = .failed(error.localizedDescription)
-        isLoading = false
-        documentView?.showFailure("Could not open the PDF: \(error.localizedDescription)")
-        didChange.send()
-    }
-
-    /// Drops the document and its temporary file; the web view underneath
-    /// becomes the tab's content again.
-    func clearDocument() {
-        guard let document else { return }
-        if case .ready(let file, _) = document.state {
-            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-        }
-        self.document = nil
-        inlineDownload = nil
-        documentView?.removeFromSuperview()
-        documentView = nil
-        isLoading = loadedWebView?.isLoading ?? false
     }
 
     fileprivate func navigationCommitted() {
+        isYouTubeTheaterMode = false
+        hasCommittedWebPage = !showsStartPage
         if isRestoringDocument {
             isRestoringDocument = false
             suppressesNextVisit = true
@@ -1051,18 +921,6 @@ final class Tab: Identifiable {
         let title = displayTitle
         delegate?.tab(self, didVisit: url, title: title)
 
-        // The page's text goes to the full-text index once per page, not
-        // once per reload: a page reloaded every thirty seconds would
-        // otherwise pull its whole body over and re-index it each time.
-        if !isPrivate, url != lastIndexedURL || Date.now.timeIntervalSince(lastIndexedAt) > 300 {
-            lastIndexedURL = url
-            lastIndexedAt = .now
-            let script = "(function() { var b = document.body; if (!b) return ''; var t = b.innerText || b.textContent || ''; return t.length > 65536 ? t.slice(0, 65536) : t; })()"
-            currentWebView?.evaluateJavaScript(script) { [weak self, weak delegate] result, _ in
-                guard let self, let text = result as? String, !text.isEmpty else { return }
-                delegate?.tab(self, didExtractContent: text, for: url, title: title)
-            }
-        }
     }
 }
 
@@ -1083,9 +941,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
     /// is one the browser could have shown inline.
     private var pendingDownloadURLs: Set<URL> = []
 
-    /// PDF responses turned into downloads so the tab can show them itself.
-    private var pendingDocumentURLs: Set<URL> = []
-
     init(tab: Tab) {
         self.tab = tab
     }
@@ -1097,15 +952,17 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        if openLinkInNewTab(navigationAction) { return nil }
         // A site set to block pop-ups gets nothing back, which WebKit reports
         // to the page as the window failing to open.
         guard SiteSettings.shared.allowsPopups(for: webView.url) else { return nil }
+        if let tab, let url = navigationAction.request.url, tab.blocksWebsite(url) {
+            _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true)
+            return nil
+        }
         // WebKit performs the navigation itself once we hand back a web view
         // built from its configuration, so nothing is loaded here.
         guard let child = tab?.makeChildTab(with: configuration) else { return nil }
-        if let parentId = tab?.id {
-            AgentController.shared.recordPopup(from: parentId, childTab: child)
-        }
         return child.webView()
     }
 
@@ -1142,11 +999,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         tab?.navigationFailed(error)
     }
 
-    private static func isSplitLinkChord(_ flags: NSEvent.ModifierFlags) -> Bool {
-        let considered: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
-        let masked = flags.intersection(considered)
-        return masked == [.option, .shift] || masked == [.option, .command] || masked == [.control, .option]
-    }
 
     /// `<a download>` and anything else WebKit marks as a download before the
     /// navigation starts.
@@ -1157,27 +1009,22 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
-        // Modifier-click (Option-Shift or Option-Command) opens the link in the other split pane,
-        // or splits the tab side-by-side if not already in a split.
-        if navigationAction.navigationType == .linkActivated,
-           let url = navigationAction.request.url,
-           Self.isSplitLinkChord(navigationAction.modifierFlags),
-           GlanceInvocation.isPermittedTarget(url) {
+        if openLinkInNewTab(navigationAction) {
             decisionHandler(.cancel, preferences)
-            if let tab {
-                tab.delegate?.tab(tab, requestsOpenInSplit: url)
-            }
             return
         }
 
-        // Option-click on a link opens a glance instead of navigating. Decided
-        // here because this is the only place that sees the modifier flags and
-        // the destination before anything is loaded.
-        if GlanceLinkMonitor.shared.intercept(navigationAction) {
+        let url = navigationAction.request.url
+        if let tab, let url, tab.blocksWebsite(url) {
             decisionHandler(.cancel, preferences)
+            if navigationAction.targetFrame?.isMainFrame == true {
+                tab.showWebsiteBlocked(at: url)
+            } else if navigationAction.targetFrame == nil,
+                      SiteSettings.shared.allowsPopups(for: webView.url) {
+                _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true)
+            }
             return
         }
-        let url = navigationAction.request.url
         let sites = SiteSettings.shared
         // A link into another app: mailto, a meeting client, a music app.
         // The page's site decides whether it may hand off.
@@ -1185,36 +1032,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
             handOff(url, from: webView.url)
             decisionHandler(.cancel, preferences)
             return
-        }
-        // Enterprise corporate policy URL filtering
-        if let url,
-           navigationAction.targetFrame?.isMainFrame ?? true,
-           EnterprisePolicyManager.shared.isURLBlocked(url) {
-            decisionHandler(.cancel, preferences)
-            tab?.showBlockedByPolicy(url: url)
-            return
-        }
-        // An extension's redirect or header rule. WebKit's content matcher can
-        // do neither, so they are settled here, where a navigation can still
-        // be cancelled and re-issued. A subresource never reaches this point,
-        // which is why those rules are reported as page-and-frame only.
-        if let identity = tab?.identity, DeclarativeNetRequestService.shared.hasNavigationRules {
-            switch DeclarativeNetRequestService.shared.navigationDecision(
-                request: navigationAction.request,
-                isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
-                pageURL: webView.url,
-                identity: identity
-            ) {
-            case .block:
-                decisionHandler(.cancel, preferences)
-                return
-            case .replace(let replacement):
-                decisionHandler(.cancel, preferences)
-                webView.load(replacement)
-                return
-            case .proceed:
-                break
-            }
         }
         if navigationAction.targetFrame?.isMainFrame ?? true,
            let url, Settings.shared.trackerRemoval.applies(isPrivate: tab?.isPrivate ?? false),
@@ -1232,8 +1049,10 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
             preferences.preferredContentMode = sites.prefersMobile(for: url) ? .mobile : .desktop
             // A per-site choice first, then the space's, then WebKit's own.
             webView.customUserAgent = sites.userAgent(for: url) ?? tab?.overrides?.userAgent
+                ?? sites.compatibilityUserAgent(for: url)
             ContentBlocker.shared.applySiteChoice(for: url, to: webView.configuration.userContentController)
             SitePolicy.shared.apply(for: url, to: webView.configuration.userContentController, spaceIdentity: tab?.identity)
+            FormAutofill.shared.apply(to: webView.configuration.userContentController)
             BoostCoordinator.shared.apply(for: url, to: webView.configuration.userContentController)
         }
         if navigationAction.shouldPerformDownload {
@@ -1252,6 +1071,15 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
             return
         }
         decisionHandler(DownloadManager.shared.policy(for: navigationAction), preferences)
+    }
+
+    @MainActor
+    private func openLinkInNewTab(_ action: WKNavigationAction) -> Bool {
+        guard action.navigationType == .linkActivated, !action.shouldPerformDownload,
+              let url = action.request.url,
+              let target = LinkTabDestination(url: url, modifiers: action.modifierFlags),
+              let tab else { return false }
+        return tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: target == .foreground) ?? false
     }
 
     private static let webSchemes: Set<String> = ["http", "https", "about", "blob", "data", "file", "javascript", "ws", "wss"]
@@ -1334,30 +1162,21 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         // A `<a download>` click that was allowed through to here becomes a
         // download whatever its type, because the page asked for one.
         let responseURL = navigationResponse.response.url
+        if let tab, let responseURL, tab.blocksWebsite(responseURL) {
+            decisionHandler(.cancel)
+            if navigationResponse.isForMainFrame { tab.showWebsiteBlocked(at: responseURL) }
+            return
+        }
         if let responseURL, pendingDownloadURLs.remove(responseURL) != nil {
             decisionHandler(.download)
             return
         }
-        // A PDF for the tab itself: shown in Kylmora's viewer unless the
-        // site's setting says otherwise. The bytes come as a download of this
-        // same response, which is the one fetch that carries the tab's cookies.
-        if let tab, let responseURL, PDFViewing.isPDF(navigationResponse) {
-            switch SiteSettings.shared.pdfHandling(for: responseURL) {
-            case .viewer, .preview:
-                pendingDocumentURLs.insert(responseURL)
-                tab.beginDocument(at: responseURL)
-                decisionHandler(.download)
-                return
-            case .download:
-                guard SiteSettings.shared.allowsDownloads(for: responseURL) else {
-                    decisionHandler(.cancel)
-                    return
-                }
-                decisionHandler(.download)
-                return
-            case .webkit:
-                break
-            }
+        if let responseURL,
+           navigationResponse.isForMainFrame,
+           ["application/pdf", "application/x-pdf"].contains(navigationResponse.response.mimeType?.lowercased()),
+           SiteSettings.shared.downloadsPDF(for: responseURL) {
+            decisionHandler(SiteSettings.shared.allowsDownloads(for: responseURL) ? .download : .cancel)
+            return
         }
         let policy = DownloadManager.shared.policy(for: navigationResponse)
         if policy == .download, !SiteSettings.shared.allowsDownloads(for: responseURL) {
@@ -1369,38 +1188,11 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
 
     @MainActor
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        if let tabId = tab?.id, AgentDownloadManager.shared.shouldIntercept(tabId: tabId) {
-            AgentDownloadManager.shared.attach(download, tabId: tabId)
-            return
-        }
         DownloadManager.shared.adopt(download)
     }
 
     @MainActor
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        if let tab, let url = navigationResponse.response.url, pendingDocumentURLs.remove(url) != nil {
-            if SiteSettings.shared.pdfHandling(for: url) == .preview {
-                // Fetched the same way, then handed to whatever opens PDFs;
-                // the tab goes back to the page it was on.
-                let fetch = InlinePDFDownload(
-                    url: url,
-                    onFinish: { [weak tab] file in
-                        tab?.clearDocument()
-                        tab?.goBack()
-                        NSWorkspace.shared.open(file)
-                    },
-                    onFail: { [weak tab] error in tab?.documentFailed(error, from: url) }
-                )
-                tab.adoptInlineDownload(download, using: fetch)
-            } else {
-                tab.adoptInlineDownload(download, for: url)
-            }
-            return
-        }
-        if let tabId = tab?.id, AgentDownloadManager.shared.shouldIntercept(tabId: tabId) {
-            AgentDownloadManager.shared.attach(download, tabId: tabId)
-            return
-        }
         DownloadManager.shared.adopt(download)
     }
 
@@ -1411,10 +1203,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor () -> Void
     ) {
-        if let tabId = tab?.id,
-           AgentController.shared.interceptDialog(tabId: tabId, type: "alert", message: message, defaultText: nil, resolve: { _, _ in completionHandler() }) {
-            return
-        }
         let alert = NSAlert()
         alert.messageText = webView.url?.host ?? "Page Alert"
         alert.informativeText = message
@@ -1434,10 +1222,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor (Bool) -> Void
     ) {
-        if let tabId = tab?.id,
-           AgentController.shared.interceptDialog(tabId: tabId, type: "confirm", message: message, defaultText: nil, resolve: { accepted, _ in completionHandler(accepted) }) {
-            return
-        }
         let alert = NSAlert()
         alert.messageText = webView.url?.host ?? "Confirm"
         alert.informativeText = message
@@ -1458,10 +1242,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor (String?) -> Void
     ) {
-        if let tabId = tab?.id,
-           AgentController.shared.interceptDialog(tabId: tabId, type: "prompt", message: prompt, defaultText: defaultText, resolve: { accepted, text in completionHandler(accepted ? (text ?? defaultText ?? "") : nil) }) {
-            return
-        }
         let alert = NSAlert()
         alert.messageText = webView.url?.host ?? "Prompt"
         alert.informativeText = prompt
@@ -1486,15 +1266,6 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor ([URL]?) -> Void
     ) {
-        if let tabId = tab?.id,
-           AgentController.shared.interceptOpenPanel(
-               tabId: tabId,
-               allowsMultiple: parameters.allowsMultipleSelection,
-               allowsDirectories: parameters.allowsDirectories,
-               completionHandler: completionHandler
-           ) {
-            return
-        }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories

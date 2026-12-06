@@ -252,12 +252,82 @@ struct CommandBarViewTests {
         return bar
     }
 
+    @Test("The address panel stays opaque black over a light page")
+    func opaqueBlackPanel() throws {
+        let bar = bar()
+        bar.appearance = NSAppearance(named: .aqua)
+        bar.open()
+        defer { bar.close() }
+        let views = UITestSupport.descendants(of: bar)
+        #expect(!views.contains { $0 is NSVisualEffectView })
+        let panel = try #require(views.first { $0.layer?.backgroundColor == NSColor.black.cgColor })
+        #expect(panel.layer?.backgroundColor?.alpha == 1)
+        #expect(panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
+
     @Test("With nothing to show the panel is one row: the list is collapsed")
     func emptyResultsCollapseTheList() {
         let bar = bar()
         bar.setResults([])
         #expect(bar.visibleResults.isEmpty)
         #expect(bar.selectedIndex == nil)
+    }
+
+    @Test("Only removable rows reveal a history button on hover")
+    func historyButtonAppearsOnHover() throws {
+        let row = CommandRowView()
+        let button = try #require(row.subviews.compactMap { $0 as? IconButton }.first)
+        let entered = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        let exited = try #require(NSEvent.enterExitEvent(
+            with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        row.mouseEntered(with: entered)
+        #expect(button.isHidden)
+        row.mouseExited(with: exited)
+
+        var removed = false
+        var opened = false
+        row.onRemove = { removed = true }
+        row.onClick = { opened = true }
+        #expect(button.isHidden)
+        row.mouseEntered(with: entered)
+        #expect(!button.isHidden)
+        button.performClick(nil)
+        #expect(removed)
+        #expect(!opened)
+        row.mouseExited(with: exited)
+        #expect(button.isHidden)
+    }
+
+    @Test("New Tab gives the placeholder and field editor the full input width", arguments: [360, 1_200])
+    func newTabInputUsesThePanel(width: Int) throws {
+        let size = NSRect(x: 0, y: 0, width: width, height: 500)
+        let host = NSView(frame: size)
+        let window = NSWindow(contentRect: size, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        let bar = CommandBar()
+        bar.install(in: host)
+
+        func fields(in view: NSView) -> [NSTextField] {
+            view.subviews.flatMap { child in
+                (child as? NSTextField).map { [$0] } ?? fields(in: child)
+            }
+        }
+
+        bar.open(openInNewTab: true)
+        let input = fields(in: bar).first { $0.isEditable }
+        let field = try #require(input)
+        #expect(field.placeholderString == "Search or enter address")
+        #expect(abs(field.bounds.width - (min(bar.bounds.width - 2 * CommandBarMetrics.minimumSideGap,
+                                              CommandBarMetrics.panelWidth) - 2 * CommandBarMetrics.fieldInset)) < 5)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(editor.visibleRect.width >= field.bounds.width - 12)
+        editor.insertText("https://example.com/articles/latest", replacementRange: editor.selectedRange())
+        #expect(editor.string == "https://example.com/articles/latest")
     }
 
     @Test("Rows appear when there is something to show")
@@ -267,11 +337,67 @@ struct CommandBarViewTests {
         #expect(bar.visibleResults.count == 3)
     }
 
-    @Test("Nothing is preselected: Return goes to what was typed until an arrow is pressed")
-    func nothingIsPreselected() {
+    @Test("The command palette leaves results unselected")
+    func commandPaletteDoesNotPreselect() {
         let bar = bar()
+        bar.open(text: "example")
         bar.setResults(results(3))
         #expect(bar.selectedIndex == nil)
+    }
+
+    @Test("The address prompt selects the shortest match and ignores hover from rebuilt rows",
+          arguments: [true, false])
+    func addressPromptSelectsBestMatch(openInNewTab: Bool) throws {
+        let bar = bar()
+        let field = try #require(UITestSupport.textFields(in: bar).first { $0.delegate === bar })
+        let home = history("Tủ Sách Nhỏ — những ghi chép", "tusachnho.pages.dev/")
+        let pages = [
+            history("Nháp — Bài học — Tủ Sách Nhỏ", "tusachnho.pages.dev/hoc/nhap/", visits: 40),
+            history("Học — Tủ Sách Nhỏ", "tusachnho.pages.dev/hoc/", visits: 30),
+            home
+        ]
+        bar.open(text: "t", openInNewTab: openInNewTab, websiteOnly: true)
+        bar.setResults(CommandRanker.rank(query: "t", tabs: [], history: pages))
+        #expect(bar.selectedIndex == 0)
+        bar.moveSelection(by: 1)
+        #expect(bar.selectedIndex == 1)
+
+        field.stringValue = "tu"
+        bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        bar.setResults(CommandRanker.rank(query: "tu", tabs: [], history: pages))
+        let rows = UITestSupport.descendants(of: bar).compactMap { $0 as? CommandRowView }
+        let hovered = try #require(rows.last)
+        hovered.mouseEntered(with: try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        )))
+        #expect(rows.first?.isSelected == true)
+        #expect(!hovered.isSelected)
+        #expect(bar.selectedIndex == 0)
+        #expect(bar.inlineCompletionSuffix == "sachnho.pages.dev")
+
+        var performed: CommandAction?
+        bar.onRun = { performed = $0 }
+        bar.submit()
+        #expect(performed == .openURL(home.url))
+    }
+
+    @Test("A complete address takes precedence over a similar history result")
+    func completeAddressOpensAsTyped() {
+        let bar = bar()
+        let address = "https://example.com/news"
+        bar.open(text: address, openInNewTab: true)
+        let matches = CommandRanker.rank(
+            query: address, tabs: [],
+            history: [history("Latest news", "example.com/new-search")]
+        )
+        #expect(!matches.isEmpty)
+        bar.setResults(matches)
+        #expect(bar.selectedIndex == nil)
+        var performed: CommandAction?
+        bar.onRun = { performed = $0 }
+        bar.submit()
+        #expect(performed == .openURL(URL(string: address)!))
     }
 
     @Test("Down walks the list and stops at the end rather than wrapping")
@@ -364,6 +490,102 @@ struct CommandBarViewTests {
         bar.open(text: "example.com")
         bar.submit()
         #expect(performed == .openURL(URL(string: "https://example.com")!))
+    }
+
+    @Test("A faded completion keeps the typed prefix and Return opens the original address")
+    func inlineCompletionOpensHistory() throws {
+        let bar = bar()
+        let entry = history("YouTube", "www.youtube.com/", visits: 3)
+        let field = try #require(UITestSupport.textFields(in: bar).first { $0.delegate === bar })
+        var performed: CommandAction?
+        bar.onRun = { performed = $0 }
+        bar.open(text: "y")
+        bar.setResults(CommandRanker.rank(query: "y", tabs: [], history: [entry]))
+        #expect(bar.queryText == "y")
+        #expect(bar.inlineCompletionSuffix == "outube.com")
+
+        field.stringValue = "you"
+        bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        #expect(bar.inlineCompletionSuffix == nil)
+        bar.setResults(CommandRanker.rank(query: "you", tabs: [], history: [entry]))
+        #expect(bar.inlineCompletionSuffix == "tube.com")
+        bar.submit()
+        #expect(performed == .openURL(entry.url))
+    }
+
+    @Test("Return before the debounce uses the current query's address suggestion")
+    func rapidReturnAcceptsCompletion() async throws {
+        let bar = bar()
+        let entry = history("YouTube", "www.youtube.com/")
+        var requestedWebsitesOnly = false
+        bar.resultsProvider = { query, websiteOnly in
+            requestedWebsitesOnly = websiteOnly
+            return CommandRanker.rank(query: query, tabs: [], history: [entry])
+        }
+        var performed: CommandAction?
+        var usedNewTab = false
+        bar.onRun = {
+            performed = $0
+            usedNewTab = bar.isNewTabMode
+        }
+        bar.open(text: "y", openInNewTab: true)
+        bar.submit()
+        for _ in 0..<100 {
+            if performed != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(performed == .openURL(entry.url))
+        #expect(requestedWebsitesOnly)
+        #expect(usedNewTab)
+    }
+
+    @Test("The browser's New Tab prompt sends website-only results from its real field editor")
+    func browserNewTabOnlySuggestsWebsites() async throws {
+        let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent("kit-omnibox-\(UUID()).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let database = try BrowserDatabase(path: databaseURL)
+        let site = try #require(URL(string: "https://www.youtube.com/"))
+        try await database.recordVisit(url: site, title: "YouTube", key: AddressFormatter.display(site))
+        let (_, store) = TestSession.make()
+        let session = BrowserSession(database: database, sessionStore: store)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        let windowButtons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for button in windowButtons {
+            #expect(window.standardWindowButton(button)?.isHidden == true)
+        }
+        let root = try #require(window.contentView)
+        let bar = try #require(UITestSupport.descendants(of: root).compactMap { $0 as? CommandBar }.first)
+        controller.newTab(nil)
+        defer { bar.close() }
+        let field = try #require(UITestSupport.textFields(in: bar).first { $0.delegate === bar })
+        #expect(field.placeholderString == "Search or enter address")
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        func type(_ text: String) {
+            field.stringValue = text
+            editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+            bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        }
+
+        type("z")
+        for _ in 0..<100 {
+            if bar.results.contains(where: { $0.kind == .search }) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(bar.results.map(\.kind) == [.search])
+
+        type("y")
+        for _ in 0..<100 {
+            if bar.inlineCompletionSuffix != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(editor.string == "y")
+        #expect(bar.inlineCompletionSuffix == "outube.com")
+        #expect(bar.selectedIndex == 0)
+        var performed: CommandAction?
+        bar.onRun = { performed = $0 }
+        bar.submit()
+        #expect(performed == .openURL(site))
     }
 
     @Test("Return with a row selected runs that row and nothing else")
@@ -499,6 +721,20 @@ struct CommandSourcesTests {
         let promoted = results.first!.score
         let unpromoted = plain.first { $0.subtitle == "apple.example" }!.score
         #expect(promoted == unpromoted + CommandRanker.topHitBonus)
+    }
+
+    @Test("Completion follows a tab's real address and respects the Top Hits setting")
+    func tabCompletionUsesAddress() throws {
+        let url = try #require(URL(string: "https://www.youtube.com/"))
+        let tab = TabCandidate(id: UUID(), title: "YouTube", address: "www.youtube.com/", url: url,
+                               isActive: false, spaceName: "Personal")
+        let result = CommandRanker.rank(query: "Y", tabs: [tab], history: []).first
+        #expect(result?.action == .switchToTab(tab.id))
+        #expect(result?.completionAddress == "youtube.com")
+        #expect(CommandRanker.rank(query: "www.y", tabs: [tab], history: []).first?.completionAddress == "www.youtube.com")
+        var sources = CommandSources()
+        sources.topHits = false
+        #expect(CommandRanker.rank(query: "y", tabs: [tab], history: [], sources: sources).first?.completionAddress == nil)
     }
 
     @Test("Spaces are ranked and switch space action is returned")

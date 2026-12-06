@@ -28,7 +28,6 @@ private struct Pane {
         controller = BrowsingSettingsViewController(settings: settings, session: nil)
         // Nothing here may open a sheet: a test that asks the user a question
         // waits for an answer that never comes.
-        controller.confirmsWebPanelReset = { false }
         let view = controller.view
         view.frame = NSRect(x: 0, y: 0, width: Style.SettingsUI.contentMaxWidth, height: 3200)
         view.layoutSubtreeIfNeeded()
@@ -38,7 +37,6 @@ private struct Pane {
     /// window is closed and reopened, and the surest test of what was stored.
     func reopened() -> BrowsingSettingsViewController {
         let fresh = BrowsingSettingsViewController(settings: settings, session: nil)
-        fresh.confirmsWebPanelReset = { false }
         let view = fresh.view
         view.frame = NSRect(x: 0, y: 0, width: Style.SettingsUI.contentMaxWidth, height: 3200)
         view.layoutSubtreeIfNeeded()
@@ -165,21 +163,10 @@ private enum SwitchLabels {
         "Show Unicode Domains",
         "Open bookmarks in new tabs",
         "to open pinned sites",
-        "Wrap around when switching spaces",
-        "Show a tab bar above the page",
-        "standard window buttons in Compact Mode",
-        "Automatically Picture-in-Picture",
         "Confirm closing tabs when Picture in Picture",
         "Minimum font size",
         "Press Tab to highlight",
         "Prevent ESC",
-        "Enable mouse gestures",
-        "Enable rocker gestures",
-        "Show gesture trails",
-        "Enable link hints",
-        "Enable Vim-style navigation",
-        "Enable Web Panels",
-        "Always on Top"
     ]
 }
 
@@ -203,14 +190,6 @@ private enum Switches {
                    read: { $0.opensBookmarksInNewTabs }, write: { $0.opensBookmarksInNewTabs = $1 }),
         SwitchCase("to open pinned sites",
                    read: { $0.favouriteShortcutsEnabled }, write: { $0.favouriteShortcutsEnabled = $1 }),
-        SwitchCase("Wrap around when switching spaces",
-                   read: { $0.spaceSwitchWraps }, write: { $0.spaceSwitchWraps = $1 }),
-        SwitchCase("Show a tab bar above the page",
-                   read: { $0.showsTabStrip }, write: { $0.showsTabStrip = $1 }),
-        SwitchCase("standard window buttons in Compact Mode",
-                   read: { $0.compactModeShowsWindowButtons }, write: { $0.compactModeShowsWindowButtons = $1 }),
-        SwitchCase("Automatically Picture-in-Picture",
-                   read: { $0.autoPictureInPicture }, write: { $0.autoPictureInPicture = $1 }),
         SwitchCase("Confirm closing tabs when Picture in Picture",
                    read: { $0.confirmsClosingPictureInPicture }, write: { $0.confirmsClosingPictureInPicture = $1 }),
         SwitchCase("Minimum font size",
@@ -219,20 +198,6 @@ private enum Switches {
                    read: { $0.tabFocusesLinks }, write: { $0.tabFocusesLinks = $1 }),
         SwitchCase("Prevent ESC",
                    read: { $0.preventsEscapeExitingFullScreen }, write: { $0.preventsEscapeExitingFullScreen = $1 }),
-        SwitchCase("Enable mouse gestures",
-                   read: { $0.mouseGesturesEnabled }, write: { $0.mouseGesturesEnabled = $1 }),
-        SwitchCase("Enable rocker gestures", requires: ("Enable mouse gestures", true),
-                   read: { $0.rockerGesturesEnabled }, write: { $0.rockerGesturesEnabled = $1 }),
-        SwitchCase("Show gesture trails", requires: ("Enable mouse gestures", true),
-                   read: { $0.gestureTrailsEnabled }, write: { $0.gestureTrailsEnabled = $1 }),
-        SwitchCase("Enable link hints",
-                   read: { $0.linkHintsEnabled }, write: { $0.linkHintsEnabled = $1 }),
-        SwitchCase("Enable Vim-style navigation",
-                   read: { $0.vimBindingsEnabled }, write: { $0.vimBindingsEnabled = $1 }),
-        SwitchCase("Enable Web Panels",
-                   read: { $0.webPanelEnabled }, write: { $0.webPanelEnabled = $1 }),
-        SwitchCase("Always on Top", requires: ("Enable Web Panels", true),
-                   read: { $0.webPanelAlwaysOnTop }, write: { $0.webPanelAlwaysOnTop = $1 })
     ]
 
     static var indices: [Int] { Array(all.indices) }
@@ -262,11 +227,6 @@ struct BrowsingPaneWiringTests {
     @Test("Each pop-up offers exactly the choices its setting has")
     func everyChoiceIsOffered() {
         let pane = Pane()
-        #expect(pane.popUp(offering: ExternalLinkPresentation.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: SidebarDensity.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: SidebarMode.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: SidebarPosition.allCases.map(\.title)) != nil)
-        #expect(pane.popUp(offering: SidebarHoverDelayPreset.allCases.map(\.title)) != nil)
     }
 
     @Test("Nothing on the pane is decorative")
@@ -276,7 +236,7 @@ struct BrowsingPaneWiringTests {
             #expect(popUp.action != nil, "a pop-up offering \(popUp.itemTitles) does nothing")
             #expect(popUp.target != nil, "a pop-up offering \(popUp.itemTitles) has no target")
         }
-        for title in ["Restore Default Toolbar", "Reset Web Panels to Defaults", "Customize Context Menu\u{2026}"] {
+        for title in ["Restore Default Toolbar", "Customize Context Menu\u{2026}"] {
             let button = pane.button(titled: title)
             #expect(button != nil, "the \(title) button is missing")
             #expect(button?.action != nil, "the \(title) button does nothing")
@@ -365,83 +325,7 @@ struct BrowsingPaneStorageTests {
         }
     }
 
-    @Test("Links from other apps: every presentation",
-          arguments: Array(ExternalLinkPresentation.allCases.enumerated()))
-    func externalLinks(index: Int, presentation: ExternalLinkPresentation) {
-        let pane = Pane()
-        let titles = ExternalLinkPresentation.allCases.map(\.title)
-        choose(pane.popUp(offering: titles), index)
-        #expect(pane.settings.externalLinkPresentation == presentation)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.titleOfSelectedItem == presentation.title)
-    }
 
-    @Test("Sidebar density: every density",
-          arguments: Array(SidebarDensity.allCases.enumerated()))
-    func density(index: Int, density: SidebarDensity) {
-        let pane = Pane()
-        let titles = SidebarDensity.allCases.map(\.title)
-        choose(pane.popUp(offering: titles), index)
-        #expect(pane.settings.sidebarDensity == density)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.titleOfSelectedItem == density.title)
-    }
-
-    @Test("Sidebar display: every mode",
-          arguments: Array(SidebarMode.allCases.enumerated()))
-    func sidebarMode(index: Int, mode: SidebarMode) {
-        let pane = Pane()
-        let titles = SidebarMode.allCases.map(\.title)
-        choose(pane.popUp(offering: titles), index)
-        #expect(pane.settings.sidebarMode == mode)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.titleOfSelectedItem == mode.title)
-    }
-
-    @Test("Sidebar position: both edges",
-          arguments: Array(SidebarPosition.allCases.enumerated()))
-    func sidebarPosition(index: Int, position: SidebarPosition) {
-        let pane = Pane()
-        let titles = SidebarPosition.allCases.map(\.title)
-        choose(pane.popUp(offering: titles), index)
-        #expect(pane.settings.sidebarPosition == position)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.titleOfSelectedItem == position.title)
-    }
-
-    @Test("Hover reveal delay: every preset",
-          arguments: Array(SidebarHoverDelayPreset.allCases.enumerated()))
-    func hoverDelay(index: Int, preset: SidebarHoverDelayPreset) {
-        let pane = Pane()
-        let titles = SidebarHoverDelayPreset.allCases.map(\.title)
-        choose(pane.popUp(offering: titles), index)
-        #expect(pane.settings.sidebarHoverDelay == preset.rawValue)
-        #expect(pane.popUp(offering: titles, in: pane.reopened())?.titleOfSelectedItem == preset.title)
-    }
-
-    @Test("A pop-up with nothing chosen writes nothing rather than going out of range")
-    func popUpWithNoSelection() {
-        let pane = Pane()
-        let density = pane.settings.sidebarDensity
-        let mode = pane.settings.sidebarMode
-        let position = pane.settings.sidebarPosition
-        let delay = pane.settings.sidebarHoverDelay
-        let presentation = pane.settings.externalLinkPresentation
-        for titles in [SidebarDensity.allCases.map(\.title), SidebarMode.allCases.map(\.title),
-                       SidebarPosition.allCases.map(\.title), SidebarHoverDelayPreset.allCases.map(\.title),
-                       ExternalLinkPresentation.allCases.map(\.title)] {
-            choose(pane.popUp(offering: titles), -1)
-        }
-        #expect(pane.settings.sidebarDensity == density)
-        #expect(pane.settings.sidebarMode == mode)
-        #expect(pane.settings.sidebarPosition == position)
-        #expect(pane.settings.sidebarHoverDelay == delay)
-        #expect(pane.settings.externalLinkPresentation == presentation)
-    }
-
-    @Test("The default hover delay is one the pop-up can say")
-    func theDefaultDelayIsAPreset() {
-        let pane = Pane()
-        let delay = pane.settings.sidebarHoverDelay
-        #expect(SidebarHoverDelayPreset.preset(for: delay).rawValue == delay,
-                "the pop-up shows \(SidebarHoverDelayPreset.preset(for: delay).title) for a delay of \(delay)s")
-    }
 
     @Test("Opening the pane changes nothing by itself")
     func openingThePaneIsNotAnEdit() {
@@ -467,7 +351,6 @@ struct BrowsingPaneStorageTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults)
         let controller = BrowsingSettingsViewController(settings: settings, session: nil)
-        controller.confirmsWebPanelReset = { false }
         controller.view.layoutSubtreeIfNeeded()
         let toggle = Pane.all(SettingsToggle.self, in: controller.view).first {
             ($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains("Automatic HTTPS upgrade")
@@ -488,9 +371,7 @@ struct BrowsingPaneRefreshTests {
     func thePaneDoesNotPutBackWhatItRemembered(label: String) {
         let pane = Pane()
         let entry = Switches.named(label)
-        // Mouse gestures and Vim bindings have commands of their own; this
-        // stands in for any of them.
-        let outside = Switches.all.first { $0.label == "Enable mouse gestures" }!
+        let outside = Switches.named("Show full website address")
         guard entry.label != outside.label, entry.requires?.label != outside.label else { return }
         outside.write(pane.settings, !outside.read(pane.settings))
         let expected = outside.read(pane.settings)
@@ -502,7 +383,7 @@ struct BrowsingPaneRefreshTests {
         click(pane.toggle(saying: entry.label))
 
         #expect(outside.read(pane.settings) == expected,
-                "flipping \(entry.label) put mouse gestures back the way the pane remembered them")
+                "flipping \(entry.label) restored the old address display preference")
     }
 
     @Test("Showing the pane again reads the settings again")
@@ -518,32 +399,17 @@ struct BrowsingPaneRefreshTests {
         }
     }
 
-    @Test("Showing the pane again reads the pop-ups again")
-    func viewWillAppearReloadsPopUps() {
-        let pane = Pane()
-        pane.settings.sidebarDensity = .roomy
-        pane.settings.sidebarMode = .compact
-        pane.settings.sidebarPosition = .trailing
-        pane.settings.sidebarHoverDelay = SidebarHoverDelayPreset.deliberate.rawValue
-        pane.settings.externalLinkPresentation = .glance
-        pane.controller.viewWillAppear()
-        #expect(pane.popUp(offering: SidebarDensity.allCases.map(\.title))?.titleOfSelectedItem == SidebarDensity.roomy.title)
-        #expect(pane.popUp(offering: SidebarMode.allCases.map(\.title))?.titleOfSelectedItem == SidebarMode.compact.title)
-        #expect(pane.popUp(offering: SidebarPosition.allCases.map(\.title))?.titleOfSelectedItem == SidebarPosition.trailing.title)
-        #expect(pane.popUp(offering: SidebarHoverDelayPreset.allCases.map(\.title))?.titleOfSelectedItem == SidebarHoverDelayPreset.deliberate.title)
-        #expect(pane.popUp(offering: ExternalLinkPresentation.allCases.map(\.title))?.titleOfSelectedItem == ExternalLinkPresentation.glance.title)
-    }
 
     @Test("Showing the pane again rebuilds the toolbar list")
     func viewWillAppearReloadsTheToolbar() {
         let pane = Pane()
         var layout = ToolbarLayout()
         layout.setHidden("Share", true)
-        layout.move("Extensions", to: 0)
+        layout.move("Add Bookmark", to: 0)
         pane.settings.toolbarLayout = layout
         pane.controller.viewWillAppear()
         #expect(pane.toolbarToggle("Share")?.isOn == false)
-        #expect(pane.arrow("Move Extensions up")?.isEnabled == false, "Extensions is first now")
+        #expect(pane.arrow("Move Add Bookmark up")?.isEnabled == false, "Add Bookmark is first now")
     }
 }
 
@@ -552,53 +418,14 @@ struct BrowsingPaneRefreshTests {
 @Suite("The Browsing pane's dependent controls", .serialized)
 @MainActor
 struct BrowsingPaneDependencyTests {
-    @Test("Rocker gestures and trails are dead while mouse gestures are off")
-    func gestureDependency() {
+
+
+    @Test("Browsing settings omit floating window and Web Panel controls")
+    func hasNoWebPanelControls() {
         let pane = Pane()
-        if pane.toggle(saying: "Enable mouse gestures")?.isOn == false {
-            click(pane.toggle(saying: "Enable mouse gestures"))
-        }
-        #expect(pane.toggle(saying: "Enable rocker gestures")?.isEnabled == true)
-        #expect(pane.toggle(saying: "Show gesture trails")?.isEnabled == true)
-
-        let rocker = pane.settings.rockerGesturesEnabled
-        let trails = pane.settings.gestureTrailsEnabled
-        click(pane.toggle(saying: "Enable mouse gestures"))
-        #expect(pane.toggle(saying: "Enable rocker gestures")?.isEnabled == false)
-        #expect(pane.toggle(saying: "Show gesture trails")?.isEnabled == false)
-        // Off, not forgotten: turning gestures back on brings them back.
-        #expect(pane.settings.rockerGesturesEnabled == rocker)
-        #expect(pane.settings.gestureTrailsEnabled == trails)
-
-        click(pane.toggle(saying: "Enable mouse gestures"))
-        #expect(pane.toggle(saying: "Enable rocker gestures")?.isEnabled == true)
-        #expect(pane.settings.rockerGesturesEnabled == rocker)
-    }
-
-    @Test("A dead switch cannot be pressed")
-    func deadSwitchesRefuse() {
-        let pane = Pane()
-        if pane.toggle(saying: "Enable mouse gestures")?.isOn == true {
-            click(pane.toggle(saying: "Enable mouse gestures"))
-        }
-        let rocker = pane.settings.rockerGesturesEnabled
-        #expect(pane.toggle(saying: "Enable rocker gestures")?.accessibilityPerformPress() == false)
-        #expect(pane.settings.rockerGesturesEnabled == rocker)
-    }
-
-    @Test("Always on Top and the reset are dead while Web Panels are off")
-    func webPanelDependency() {
-        let pane = Pane()
-        if pane.toggle(saying: "Enable Web Panels")?.isOn == false {
-            click(pane.toggle(saying: "Enable Web Panels"))
-        }
-        #expect(pane.toggle(saying: "Always on Top")?.isEnabled == true)
-        #expect(pane.button(titled: "Reset Web Panels to Defaults")?.isEnabled == true)
-
-        click(pane.toggle(saying: "Enable Web Panels"))
-        #expect(pane.toggle(saying: "Always on Top")?.isEnabled == false)
-        #expect(pane.button(titled: "Reset Web Panels to Defaults")?.isEnabled == false,
-                "a button that resets panels the browser is not using")
+        #expect(pane.toggle(saying: "Enable Web Panels") == nil)
+        #expect(pane.button(titled: "Reset Web Panels to Defaults") == nil)
+        #expect(pane.toggle(saying: "Always on Top") == nil)
     }
 
     @Test("The font field and stepper are dead while the minimum is off")
@@ -614,17 +441,6 @@ struct BrowsingPaneDependencyTests {
         #expect(pane.fontStepper?.isEnabled == true)
     }
 
-    @Test("A pane built with a dependency already off shows it off")
-    func dependenciesSurviveAReopen() {
-        let pane = Pane()
-        pane.settings.mouseGesturesEnabled = false
-        pane.settings.webPanelEnabled = false
-        pane.settings.minimumFontSizeEnabled = false
-        let fresh = pane.reopened()
-        #expect(pane.toggle(saying: "Enable rocker gestures", in: fresh)?.isEnabled == false)
-        #expect(pane.toggle(saying: "Always on Top", in: fresh)?.isEnabled == false)
-        #expect(pane.button(titled: "Reset Web Panels to Defaults", in: fresh)?.isEnabled == false)
-    }
 }
 
 // MARK: - The minimum font size
@@ -814,11 +630,12 @@ struct BrowsingPaneToolbarTests {
     }
 
     @Test("Restore Default Toolbar puts back the order and the hidden ones")
-    func restoringDefaults() {
+    func restoringDefaults() throws {
         let pane = Pane()
         let names = ToolbarLayout.catalog.map(\.label)
-        click(pane.toolbarToggle(names[2]))
-        for _ in 0..<4 { pane.arrow("Move \(names[9]) up")?.performClick(nil) }
+        let last = try #require(names.last)
+        click(pane.toolbarToggle("Reader Mode"))
+        for _ in 0..<4 { pane.arrow("Move \(last) up")?.performClick(nil) }
         #expect(pane.settings.toolbarLayout.isDefault == false)
 
         pane.button(titled: "Restore Default Toolbar")?.performClick(nil)
@@ -840,9 +657,9 @@ struct BrowsingPaneToolbarTests {
     @Test("A button added to the catalogue later lands in its default place")
     func newButtonsAppear() {
         var layout = ToolbarLayout()
-        layout.order = ["Extensions", "Share"]
+        layout.order = ["Add Bookmark", "Share"]
         let order = layout.fullOrder()
-        #expect(order.prefix(2) == ["Extensions", "Share"])
+        #expect(order.prefix(2) == ["Add Bookmark", "Share"])
         #expect(Set(order) == Set(ToolbarLayout.catalog.map(\.label)), "a button went missing")
     }
 }
@@ -852,20 +669,6 @@ struct BrowsingPaneToolbarTests {
 @Suite("The Browsing pane's buttons", .serialized)
 @MainActor
 struct BrowsingPaneButtonTests {
-    @Test("Resetting Web Panels asks first, and does nothing when the answer is no")
-    func resetAsksFirst() {
-        let pane = Pane()
-        var asked = 0
-        pane.controller.confirmsWebPanelReset = {
-            asked += 1
-            return false
-        }
-        let before = WebPanelStore.shared.panels
-        pane.button(titled: "Reset Web Panels to Defaults")?.performClick(nil)
-        #expect(asked == 1, "one click threw away every panel the user had added")
-        #expect(WebPanelStore.shared.panels == before)
-    }
-
     @Test("Customize Context Menu is a sheet, not a window of its own")
     func contextMenuOpensASheet() {
         let pane = Pane()

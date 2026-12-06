@@ -7,8 +7,6 @@ final class AdvancedSettingsViewController: NSViewController, NSTextFieldDelegat
     private let settings: Settings
     private let jsonCheckbox = NSButton(checkboxWithTitle: "Enable JSON formatting", target: nil, action: nil)
     private let developMenuCheckbox = NSButton(checkboxWithTitle: "Show Develop menu in menu bar", target: nil, action: nil)
-    private let chromeCheckbox = NSButton(checkboxWithTitle: "Allow installation of 3rd-party Chrome extensions", target: nil, action: nil)
-    private let firefoxCheckbox = NSButton(checkboxWithTitle: "Allow installation of 3rd-party Firefox extensions", target: nil, action: nil)
 
     // DNS over HTTPS
     private let dohPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -59,21 +57,6 @@ final class AdvancedSettingsViewController: NSViewController, NSTextFieldDelegat
         developMenuCheckbox.action = #selector(developMenuChanged)
         form.addRow("", developMenuCheckbox)
         form.addNote("Exposes Web Inspector, JavaScript console, and Inspect Element in the menu bar.")
-
-        form.addSection("Extensions")
-        chromeCheckbox.target = self
-        chromeCheckbox.action = #selector(chromeChanged)
-        firefoxCheckbox.target = self
-        firefoxCheckbox.action = #selector(firefoxChanged)
-        form.addRow("", chromeCheckbox)
-        form.addRow("", firefoxCheckbox)
-        let manage = NSButton(title: "Manage Extensions\u{2026}", target: self, action: #selector(manageExtensions))
-        manage.bezelStyle = .rounded
-        form.addContinuation(manage)
-        form.addLinkNote(
-            "Read more about ", linkText: "web extensions support", " in Kit.",
-            url: URL(string: "https://developer.apple.com/documentation/safariservices/safari-web-extensions")!
-        )
 
         // MARK: - DNS over HTTPS
         form.addSection("Encrypted DNS")
@@ -159,30 +142,12 @@ final class AdvancedSettingsViewController: NSViewController, NSTextFieldDelegat
         proxyBypassField.target = self
         proxyBypassField.action = #selector(proxyFieldsChanged)
         form.addRow("Bypass domains", SettingsForm.fill(proxyBypassField))
-        form.addNote("Comma-separated. Routes web requests through the specified HTTP or SOCKSv5 proxy. Spaces can also define per-space proxy configurations.")
+        form.addNote("Comma-separated. Routes web requests through the specified HTTP or SOCKSv5 proxy.")
     }
 
     private func reload() {
         jsonCheckbox.state = settings.formatsJSON ? .on : .off
-        if EnterprisePolicyManager.shared.isDeveloperToolsDisabled {
-            developMenuCheckbox.state = .off
-            developMenuCheckbox.isEnabled = false
-        } else {
-            developMenuCheckbox.state = settings.showDevelopMenu ? .on : .off
-            developMenuCheckbox.isEnabled = true
-        }
-
-        if EnterprisePolicyManager.shared.isBlockAllExtensions {
-            chromeCheckbox.state = .off
-            chromeCheckbox.isEnabled = false
-            firefoxCheckbox.state = .off
-            firefoxCheckbox.isEnabled = false
-        } else {
-            chromeCheckbox.state = settings.allowsChromeExtensions ? .on : .off
-            chromeCheckbox.isEnabled = true
-            firefoxCheckbox.state = settings.allowsFirefoxExtensions ? .on : .off
-            firefoxCheckbox.isEnabled = true
-        }
+        developMenuCheckbox.state = settings.showDevelopMenu ? .on : .off
 
         // DoH
         let currentDoH = settings.dohProvider
@@ -236,12 +201,7 @@ final class AdvancedSettingsViewController: NSViewController, NSTextFieldDelegat
         settings.showDevelopMenu = developMenuCheckbox.state == .on
     }
 
-    @objc private func chromeChanged() { settings.allowsChromeExtensions = chromeCheckbox.state == .on }
-    @objc private func firefoxChanged() { settings.allowsFirefoxExtensions = firefoxCheckbox.state == .on }
 
-    @objc private func manageExtensions() {
-        (view.window?.windowController as? SettingsWindowController)?.select(.extensions)
-    }
 
     @objc private func dohChanged() {
         let index = dohPopup.indexOfSelectedItem

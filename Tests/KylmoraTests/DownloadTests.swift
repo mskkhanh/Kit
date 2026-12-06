@@ -291,9 +291,38 @@ struct DownloadsPopoverTests {
         #expect(UITestSupport.descendants(of: cell).contains { $0 is IconButton })
         // And the row draws its own inset, rounded pill rather than leaving the
         // highlight to the table.
-        #expect(cell.pillRect.minX == Style.Metrics.sidebarInset)
-        #expect(cell.pillRect.maxX == cell.bounds.maxX - Style.Metrics.sidebarInset)
+        #expect(cell.pillRect.minX == Style.Metrics.chromeInset)
+        #expect(cell.pillRect.maxX == cell.bounds.maxX - Style.Metrics.chromeInset)
         #expect(cell.pillRect.height < cell.bounds.height)
+    }
+
+    @Test("Downloads opened automatically closes without removing any rows")
+    func dismissesAutomaticDownloads() async throws {
+        let (manager, file) = try manager(seededWith: [.finished])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let screen = try #require(window.screen).visibleFrame
+        let x = NSEvent.mouseLocation.x < screen.midX ? screen.maxX - window.frame.width - 12 : screen.minX + 12
+        window.setFrameOrigin(NSPoint(x: x, y: screen.midY - window.frame.height / 2))
+        let container = try #require(window.contentView)
+        let anchor = NSView(frame: NSRect(x: 490, y: 300, width: 20, height: 20))
+        container.addSubview(anchor)
+        manager.listAnchor = { anchor }
+        window.orderFront(nil)
+
+        manager.showList(activating: false)
+        #expect(manager.isListShown)
+        let deadline = ContinuousClock.now + .seconds(7)
+        while manager.isListShown && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(!manager.isListShown)
+        #expect(manager.downloads.map(\.state) == [.finished])
     }
 }
 
@@ -373,6 +402,38 @@ struct GeneralMachineryTests {
         #expect(again.downloadLocation == .ask && again.downloadRemoval == .afterDay)
         #expect(again.opensSafeFilesAfterDownloading && again.defaultSpaceID == id)
         #expect(again.externalLinkTarget == .defaultSpace && again.warnsBeforeQuitting == false)
-        #expect(again.externalLinkPresentation == .tab)
+    }
+}
+
+@Suite("Downloads toolbar activity")
+@MainActor
+struct DownloadsToolbarTests {
+    @Test("Concurrent download progress is weighted by bytes")
+    func combinedProgress() {
+        let small = Progress(totalUnitCount: 100)
+        small.completedUnitCount = 60
+        let large = Progress(totalUnitCount: 900)
+        large.completedUnitCount = 240
+        #expect(DownloadsToolbarButton.combinedPercent([small, large]) == 30)
+        #expect(DownloadsToolbarButton.combinedPercent([small, Progress(totalUnitCount: -1)]) == nil)
+    }
+
+    @Test("A finished transfer leaves a visible completion state and sends one notification")
+    func finishedDownload() {
+        let path = FileManager.default.temporaryDirectory.appending(path: "Kit-download-test-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: path) }
+        let manager = DownloadManager(store: DownloadStore(fileURL: path))
+        let button = DownloadsToolbarButton()
+        let file = Download(record: DownloadRecord(
+            id: UUID(), sourceURL: URL(string: "https://example.test/sample.txt")!,
+            destination: URL(filePath: "/tmp/sample.txt"), state: .finished,
+            startedAt: .now, finishedAt: .now, byteCount: 10
+        ))
+        var completedFiles: [String] = []
+        button.bind(to: manager) { completedFiles.append($0.filename) }
+        manager.changes.send(.download(file))
+        #expect(completedFiles == ["sample.txt"])
+        #expect(button.accessibilityLabel() == "Downloads")
+        #expect(button.accessibilityValue() as? String == "Download complete")
     }
 }

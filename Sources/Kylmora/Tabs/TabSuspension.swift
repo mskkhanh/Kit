@@ -76,9 +76,10 @@ enum TabSuspension {
         cohorts: [Set<Tab.ID>] = [],
         now: Date = .now
     ) -> [Tab] {
+        let playing = tabs.lazy.filter { $0.isPlayingMedia || $0.isInPictureInPicture }.map(\.id)
         let chosen = candidateIDs(
             among: tabs.map(TabState.init),
-            protecting: protectedIDs,
+            protecting: protectedIDs.union(playing),
             idleThreshold: idleThreshold,
             trigger: trigger,
             cohorts: cohorts,

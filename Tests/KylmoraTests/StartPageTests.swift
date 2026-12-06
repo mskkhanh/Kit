@@ -41,6 +41,33 @@ struct StartPageTests {
         #expect(restored.showsStartPage)
     }
 
+    @Test("The placeholder underneath the start page follows the browser appearance")
+    func placeholderColorScheme() async throws {
+        let tab = Tab(url: StartPage.url, identity: .ephemeral(UUID()))
+        let webView = tab.webView()
+        defer { tab.unload() }
+
+        func waitForPage(at url: URL) async throws {
+            for _ in 0..<100 {
+                if !webView.isLoading, webView.url == url { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(webView.url == url && !webView.isLoading)
+        }
+
+        let blank = try #require(URL(string: "about:blank"))
+        try await waitForPage(at: blank)
+        let scheme = try await webView.evaluateJavaScript(
+            "document.querySelector('meta[name=color-scheme]')?.content ?? ''"
+        ) as? String
+        #expect(scheme == "light dark")
+
+        let results = try #require(URL(string: "https://start-page.test/results"))
+        webView.loadSimulatedRequest(URLRequest(url: results), responseHTML: "<p>Results</p>")
+        try await waitForPage(at: results)
+        #expect(webView.backForwardList.backItem?.url == blank)
+    }
+
     @Test("The page shows pinned sites and most visited as tiles, closed tabs and reading list as rows")
     func content() {
         let view = StartPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))

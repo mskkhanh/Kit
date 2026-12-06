@@ -94,8 +94,7 @@ struct ColourPickerViewTests {
         // The sheet and the group editor both used to call
         // `NSColorPanel.shared.orderFront`. Nothing in the sidebar does now.
         let sources = [
-            "Sources/Kylmora/Sidebar/NewSpaceSheet.swift",
-            "Sources/Kylmora/Sidebar/GroupAppearanceEditor.swift",
+            "Sources/Kylmora/Spaces/GroupAppearanceEditor.swift",
             "Sources/Kylmora/Settings/SpaceThemePicker.swift"
         ]
         for path in sources {

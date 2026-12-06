@@ -26,7 +26,7 @@ final class SettingsRailRow: NSView {
     private let detail = NSTextField(labelWithString: "")
     private let onClick: () -> Void
     private var trackingArea: NSTrackingArea?
-    private let pill = CAGradientLayer()
+    private let pill = CALayer()
     private let accent: NSColor
     /// Whether the glyph is ours to colour: a pane's symbol is, a space's own
     /// picture is not.
@@ -89,13 +89,11 @@ final class SettingsRailRow: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.addSublayer(pill)
-        pill.startPoint = CGPoint(x: 0, y: 0.5)
-        pill.endPoint = CGPoint(x: 1, y: 0.5)
 
         // A pastel of the pane's hue with the glyph in the hue itself: the
         // colour is still what you learn the pane by, without a column of
         // saturated squares shouting over the names.
-        mark.fill = tintsGlyph ? accent.withAlphaComponent(0.16) : accent
+        mark.fill = tintsGlyph ? nil : accent
         mark.cornerRadius = Style.SettingsUI.spineTileRadius
         addSubview(mark)
 
@@ -128,7 +126,7 @@ final class SettingsRailRow: NSView {
 
         chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
         chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        chevron.contentTintColor = .white
+        chevron.contentTintColor = Style.Colors.secondaryText
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.setAccessibilityElement(false)
         chevron.isHidden = true
@@ -192,16 +190,12 @@ final class SettingsRailRow: NSView {
         pill.cornerRadius = Style.SettingsUI.spineRowRadius
         CATransaction.commit()
 
-        // The colour is. Choosing a pane and pointing at one are both worth
-        // seeing happen, and they now travel at the speeds the browser
-        // window's rows use rather than blinking on and off.
-        var colours: [CGColor]?
+        var fill: CGColor?
         effectiveAppearance.performAsCurrentDrawingAppearance {
             if isChosen {
-                colours = [Style.Colors.kylmoraBlue.cgColor, Style.Colors.kylmoraBlueLight.cgColor]
+                fill = Style.Colors.settingsRailSelected.cgColor
             } else if isHovered {
-                let hover = Style.Colors.settingsRailHover.cgColor
-                colours = [hover, hover]
+                fill = Style.Colors.settingsRailHover.cgColor
             }
         }
         let duration = Style.Motion.duration(
@@ -212,11 +206,7 @@ final class SettingsRailRow: NSView {
         CATransaction.setAnimationDuration(duration)
         CATransaction.setAnimationTimingFunction(Style.Motion.curve)
         CATransaction.setDisableActions(duration == 0)
-        pill.colors = colours
-        pill.shadowColor = Style.Colors.kylmoraBlue.cgColor
-        pill.shadowOpacity = isChosen ? 0.28 : 0
-        pill.shadowRadius = 6
-        pill.shadowOffset = CGSize(width: 0, height: -2)
+        pill.backgroundColor = fill
         CATransaction.commit()
     }
 
@@ -240,16 +230,14 @@ final class SettingsRailRow: NSView {
     }
 
     private func apply() {
-        // White on the blue pill; the ordinary ink everywhere else.
-        label.textColor = isChosen ? .white : Style.Colors.primaryText
+        label.textColor = Style.Colors.primaryText
         label.font = isChosen
             ? .systemFont(ofSize: 13.5, weight: .semibold)
             : .systemFont(ofSize: 13.5)
         if tintsGlyph {
-            mark.fill = isChosen ? NSColor(white: 1, alpha: 0.22) : accent.withAlphaComponent(0.16)
-            icon.contentTintColor = isChosen ? .white : accent
+            icon.contentTintColor = isChosen ? Style.Colors.primaryText : accent
         }
-        detail.textColor = isChosen ? NSColor(white: 1, alpha: 0.85) : Style.Colors.tertiaryText
+        detail.textColor = isChosen ? Style.Colors.secondaryText : Style.Colors.tertiaryText
         chevron.isHidden = !(isChosen && showsChevronWhenChosen && detail.isHidden)
         setAccessibilityValue(isChosen ? "selected" : "")
         needsDisplay = true
