@@ -17,35 +17,25 @@ struct NoteArticleSaver: Sendable {
     }
 
     @discardableResult
-    func save(article: NoteArticle, url: URL, date: Date = .now) throws -> URL {
-        try write(article: article, url: url) { existing in
-            let quotes = existing.flatMap(Self.quotesSection)
-            return Self.markdown(article: article, url: url, date: date, quotes: quotes)
+    func save(article: NoteArticle, url: URL) throws -> URL {
+        try write(title: article.title, url: url) { existing in
+            (existing?.quotes ?? "") + NoteFileMarkdown.article(title: article.title, url: url, body: article.markdown)
         }
     }
 
-    func appendQuote(_ block: String, url: URL, articleIfMissing: NoteArticle, date: Date) throws -> URL {
-        try write(article: articleIfMissing, url: url) { existing in
-            var markdown = existing ?? Self.markdown(article: articleIfMissing, url: url, date: date, quotes: nil)
-            let section = Self.quotesSection(in: markdown)
-            if markdown.last?.isNewline != true { markdown += "\n" }
-            if let section {
-                let hasQuotes = section.dropFirst("## Quotes".count).contains { !$0.isNewline }
-                if hasQuotes && !markdown.suffix(2).allSatisfy(\.isNewline) { markdown += "\n" }
-            } else {
-                markdown += "\n## Quotes\n"
-            }
-            return markdown + block
+    func prependQuote(_ block: String, url: URL, titleIfMissing: String) throws -> URL {
+        try write(title: titleIfMissing, url: url) { existing in
+            block + (existing.map { $0.quotes + $0.article } ?? NoteFileMarkdown.article(title: titleIfMissing, url: url))
         }
     }
 
-    private func write(article: NoteArticle, url: URL, contents: (String?) -> String) throws -> URL {
+    private func write(title: String, url: URL, contents: (NoteFileMarkdown?) -> String) throws -> URL {
         try Self.writeLock.withLock {
             let files = FileManager.default
             try files.createDirectory(at: directory, withIntermediateDirectories: true)
             let existing = try matchingFile(for: url)
-            let destination = existing?.url ?? availableFile(title: article.title, url: url)
-            try Data(contents(existing?.contents).utf8).write(to: destination, options: .atomic)
+            let destination = existing?.url ?? availableFile(title: title, url: url)
+            try Data(contents(existing?.note).utf8).write(to: destination, options: .atomic)
             return destination
         }
     }
@@ -54,7 +44,7 @@ struct NoteArticleSaver: Sendable {
         try? matchingFile(for: url)?.url
     }
 
-    private func matchingFile(for url: URL) throws -> (url: URL, contents: String)? {
+    private func matchingFile(for url: URL) throws -> (url: URL, note: NoteFileMarkdown)? {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
         let source = url.absoluteString.prefix(while: { $0 != "#" })
@@ -62,10 +52,11 @@ struct NoteArticleSaver: Sendable {
             guard let values = try? file.resourceValues(forKeys: keys),
                   values.isRegularFile == true, values.isSymbolicLink != true,
                   let contents = try? String(contentsOf: file, encoding: .utf8),
-                  Self.sourceURL(in: contents) == source
+                  let note = NoteFileMarkdown(contents),
+                  note.source.prefix(while: { $0 != "#" }) == source
             else { continue }
             let destination = directory.appending(path: file.lastPathComponent, directoryHint: .notDirectory)
-            return (destination, contents)
+            return (destination, note)
         }
         return nil
     }
@@ -106,31 +97,5 @@ struct NoteArticleSaver: Sendable {
 
     private static func oneLine(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
-
-    private static func sourceURL(in markdown: String) -> Substring? {
-        let lines = markdown.split(maxSplits: 3, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard lines.count >= 3 else { return nil }
-        return lines[2].prefix(while: { $0 != "#" })
-    }
-
-    private static func quotesSection(in markdown: String) -> Substring? {
-        let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        // A note may itself read "## Quotes". Its preceding line is part of the quote.
-        guard let marker = lines.indices.last(where: { index in
-            lines[index] == "## Quotes" && (index == 0 || !lines[index - 1].hasPrefix("> "))
-        }) else { return nil }
-        return markdown[lines[marker].startIndex...]
-    }
-
-    private static func markdown(article: NoteArticle, url: URL, date: Date, quotes: Substring?) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = "yyyy-MM-dd"
-        let title = oneLine(article.title)
-        let body = article.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "# \(title.isEmpty ? url.host() ?? "Untitled" : title)\n\n\(url.absoluteString)\n\(formatter.string(from: date))\n\n\(body)\n"
-            + (quotes.map { "\n\($0)" } ?? "")
     }
 }

@@ -8,12 +8,19 @@ enum ArticleMarkdownScript {
 
     @MainActor
     static func extract(in webView: WKWebView) async -> NoteArticle? {
-        try? await extractReportingErrors(in: webView)
+        guard let article = try? await read(in: webView, titleOnly: false),
+              !article.markdown.isEmpty else { return nil }
+        return article
     }
 
     @MainActor
-    static func extractReportingErrors(in webView: WKWebView) async throws -> NoteArticle? {
-        let result = try await webView.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
+    static func title(in webView: WKWebView) async throws -> String? {
+        try await read(in: webView, titleOnly: true)?.title
+    }
+
+    @MainActor
+    private static func read(in webView: WKWebView, titleOnly: Bool) async throws -> NoteArticle? {
+        let result = try await webView.evaluateJavaScript("\(script)(\(titleOnly))", in: nil, contentWorld: .defaultClient)
         guard let value = result as? [String: Any],
               let title = value["title"] as? String,
               let markdown = value["markdown"] as? String else { return nil }
@@ -21,13 +28,13 @@ enum ArticleMarkdownScript {
     }
 
     private static let script = #"""
-    (function () {
+    (function (titleOnly) {
       const doc = document.cloneNode(true);
       const discard = [
         'script', 'style', 'noscript', 'nav', 'footer', 'aside', 'form', 'button',
         'input', 'select', 'textarea', 'svg', 'iframe', 'img', 'picture',
         '[hidden]', '[aria-hidden="true"]', '[role="navigation"]',
-        '[role="complementary"]', '[role="contentinfo"]', '.sidebar', '#sidebar',
+        '[role="complementary"]', '[role="contentinfo"]', '[role="group"]', '[role="button"]', '.sidebar', '#sidebar',
         '.ad', '.ads', '.advertisement', '.social-share', '.share-buttons', '.sharing',
         '.related', '.related-posts', '.related-articles', '#related', '.comment',
         '.comments', '#comments', '.disqus', '.newsletter'
@@ -36,27 +43,104 @@ enum ArticleMarkdownScript {
 
       const compact = text => text.replace(/\s+/g, ' ').trim();
       const textOf = node => node ? compact(node.textContent) : '';
-      const author = '[rel="author"], .byline, .author, [itemprop="author"]';
-      // Article headers can hold their title and byline even when the header
-      // itself should be left out of the saved body.
-      const header = 'header, [role="banner"]';
-      const metadata = selector => Array.from(doc.body.querySelectorAll(selector))
-        .filter(element => !element.closest(discard))
-        .map(element => ({ node: element.closest(header)?.parentElement || element, text: textOf(element) }))
-        .filter(entry => entry.text);
-      const headings = metadata('h1');
-      const authors = metadata(author);
-      doc.body.querySelectorAll(discard + ', ' + header).forEach(element => element.remove());
+      const host = location.hostname;
+      const onX = /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(host);
+      const status = onX && /^\/([^/]+)\/status\/\d+\/?$/.exec(location.pathname);
+      const x = {
+        post: ':is([role="main"], [data-testid="primaryColumn"], main) article[data-testid="tweet"]',
+        article: ':is([role="main"], [data-testid="primaryColumn"], main) article',
+        title: '[data-testid="twitter-article-title"]',
+        body: ['[data-testid="twitterArticleRichTextView"]', '[data-testid="longformRichTextComponent"]'],
+        text: '[data-testid="tweetText"]',
+        author: '[data-testid="User-Name"]'
+      };
+
+      doc.body.querySelectorAll(discard).forEach(element => element.remove());
+      const focusedPost = status ? doc.querySelector(x.post) || doc.querySelector(x.article) : null;
+      const xAuthor = focusedPost?.querySelector(x.author);
+      const authorName = textOf(xAuthor?.querySelector('a')) || textOf(xAuthor).split(/\s*@/)[0]
+        || (status ? status[1] : '');
+      const author = '[rel~="author"], [rel~="publisher"], [itemprop="author"], [itemprop="publisher"], .author, .byline, .channel';
+      const authorNodes = Array.from(doc.body.querySelectorAll(author));
+      const authors = authorNodes.map(element => ({ parent: element.parentElement, text: textOf(element) }));
+      authorNodes.forEach(element => element.remove());
+      if (onX) doc.body.querySelectorAll(x.author).forEach(element => element.remove());
+
+      doc.body.querySelectorAll('time').forEach(element => (element.closest('a') || element).remove());
+      doc.body.querySelectorAll('a[href]').forEach(link => {
+        let url;
+        try { url = new URL(link.getAttribute('href'), document.baseURI); } catch { return; }
+        const action = /\/(?:analytics|quotes|likes|retweets|reposts)\/?$/i.test(url.pathname);
+        const profile = status && /(?:^|\.)(?:x|twitter)\.com$/.test(url.hostname)
+          && url.pathname.replace(/\/$/, '').toLowerCase() === '/' + status[1].toLowerCase();
+        if (action || profile) link.remove();
+      });
+      const clutter = /^(?:pinned(?: post)?|click to subscribe\b.*|view quotes|show more|translate post|follow|subscribe|[\d,.]+\s*[kmb]?\s+(?:views?|likes?|reposts?|replies|shares?|bookmarks?))$/i;
+      doc.body.querySelectorAll('a, div, p, span').forEach(element => {
+        if (clutter.test(textOf(element))) element.remove();
+      });
 
       \#(ReaderScript.articleCandidate)
-      const host = location.hostname;
       const facebook = host === 'facebook.com' || host.endsWith('.facebook.com');
       const postPath = /^(?:\/[^/]+\/posts\/|\/permalink\.php(?:\/|$)|\/photo(?:s|\.php|\/|$))/.test(location.pathname);
       const post = facebook && postPath ? doc.querySelector('[role="main"] [role="article"]') : null;
       const message = post?.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
-      const candidate = message || findArticle(doc, textOf, 199, true);
-      // A Facebook post is saved whatever its length; elsewhere short text is not an article.
-      if (textOf(candidate).length < (message ? 1 : 200)) return null;
+      const xTitle = focusedPost?.querySelector(x.title);
+      const xArticle = x.body.map(selector => focusedPost?.querySelector(selector)).find(element => textOf(element));
+      const candidate = focusedPost || message || findArticle(doc, textOf, 199, true) || findArticle(doc, textOf, 0, true);
+
+      const meta = selector => compact(doc.querySelector(selector)?.getAttribute('content') || '');
+      const siteNames = [meta('meta[property="og:site_name"]'), meta('meta[name="application-name"]'),
+        host, host.replace(/^(?:www|mobile|m)\./, '').split('.')[0]];
+      if (onX) siteNames.push('X', 'Twitter');
+      const isSiteName = title => siteNames.some(name => name.toLowerCase() === title.toLowerCase());
+      const usableTitle = title => title && !isSiteName(title)
+        && !/^(?:conversation|articles?|home|posts?|thread|explore|for you)$/i.test(title);
+      const unwrapXTitle = title => title.match(/\bon X:\s*["“](.+)["”](?:\s*\/\s*X)?$/i)?.[1] || title;
+      function cleanDocumentTitle(title) {
+        const unwrapped = unwrapXTitle(title);
+        return unwrapped !== title ? unwrapped : title.replace(/\s+(?:\|\s+.+|-\s+.+|\/\s+X)$/i, '');
+      }
+      function shorten(title) {
+        const characters = Array.from(title);
+        if (characters.length <= 90) return title;
+        const prefix = characters.slice(0, 89).join('');
+        const boundary = characters[89] === ' ' ? prefix.length : prefix.lastIndexOf(' ');
+        return (boundary > 0 ? prefix.slice(0, boundary) : prefix).trimEnd() + '…';
+      }
+
+      const headings = ['h1', 'h2'].flatMap(tag => Array.from(candidate?.querySelectorAll(tag) || []));
+      const heading = headings.find(element => usableTitle(textOf(element)));
+      const tweetText = focusedPost?.querySelector(x.text);
+      const isXPost = focusedPost && !xTitle && !xArticle && (tweetText || !heading);
+      const xPost = isXPost ? tweetText : null;
+      const postText = xPost?.cloneNode(true);
+      postText?.querySelectorAll('br').forEach(element => element.replaceWith(' '));
+      const sentence = textOf(postText);
+      const postTitle = sentence.match(/^.+?[.!?。！？]+(?:["”’')\]]+)?(?=\s|$)/u)?.[0] || sentence;
+      const documentTitle = cleanDocumentTitle(compact(document.title));
+      const rawTitle = [textOf(xTitle), postTitle, isXPost && authorName ? authorName + ' on X' : '',
+        textOf(heading), unwrapXTitle(meta('meta[property="og:title"], meta[name="og:title"]')),
+        unwrapXTitle(meta('meta[name="twitter:title"], meta[property="twitter:title"]')),
+        documentTitle].find(usableTitle) || host;
+      const title = shorten(rawTitle);
+      if (titleOnly || !candidate || (isXPost && !xPost)) return { title, markdown: '' };
+      const byline = authors.find(entry => candidate.contains(entry.parent))?.text || authors[0]?.text;
+      xTitle?.remove();
+      doc.body.querySelectorAll('header, [role="banner"]').forEach(element => element.remove());
+
+      let body = xArticle || xPost || candidate;
+      if (focusedPost && !xArticle && !xPost) {
+        let length = 0;
+        for (const block of focusedPost.querySelectorAll('section, div, p')) {
+          const size = textOf(block).length;
+          if (size > length) {
+            body = block;
+            length = size;
+          }
+        }
+      }
+      if (textOf(body).length < (focusedPost || message ? 1 : 200)) return { title, markdown: '' };
 
       const blockTags = new Set(('address article blockquote dd div dl dt figcaption figure h1 h2 h3 h4 h5 h6 ' +
         'li main ol p pre section table tbody td th thead tr ul').split(' '));
@@ -153,12 +237,17 @@ enum ArticleMarkdownScript {
         return body;
       }
 
-      const markdown = blockTags.has(candidate.localName) ? renderBlock(candidate) : renderFlow(candidate);
-      if (!markdown) return null;
-      const bestMetadata = entries => entries.find(entry => candidate.contains(entry.node))?.text || entries[0]?.text;
-      const title = bestMetadata(headings) || compact(document.title) || host;
-      const byline = bestMetadata(authors);
+      let markdown = blockTags.has(body.localName) ? renderBlock(body) : renderFlow(body);
+      if (!xPost) {
+        const [first] = markdown.split('\n', 1);
+        const line = first.replace(/^#{1,6} /, '');
+        const escapedTitle = escapeText(rawTitle);
+        if ([escapedTitle, '**' + escapedTitle + '**', '*' + escapedTitle + '*'].includes(line)
+            || (heading && textOf(heading) === rawTitle && first === renderBlock(heading))) {
+          markdown = markdown.slice(first.length).trimStart();
+        }
+      }
       return byline ? { title, markdown, byline } : { title, markdown };
-    })();
+    })
     """#
 }

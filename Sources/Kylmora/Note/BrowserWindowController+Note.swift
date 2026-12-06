@@ -64,12 +64,12 @@ extension BrowserWindowController {
             guard let self else { return }
             let articles = NoteArticleSaver()
             do {
-                var article = NoteArticle(title: title, markdown: "")
+                var titleIfMissing = title
                 if articles.existingFile(for: url) == nil, let webView, webView.url == url,
-                   let extracted = try await ArticleMarkdownScript.extractReportingErrors(in: webView), webView.url == url {
-                    article = extracted
+                   let pageTitle = try await ArticleMarkdownScript.title(in: webView), webView.url == url {
+                    titleIfMissing = pageTitle
                 }
-                try NoteQuoteSaver().save(quote, url: url, articles: articles, articleIfMissing: article)
+                try NoteQuoteSaver().save(quote, url: url, articles: articles, titleIfMissing: titleIfMissing)
                 showNoteToast("Quote saved", symbol: ToolbarLayout.addToNoteSymbol)
             } catch {
                 showNoteToast("Couldn't save quote", symbol: "exclamationmark.triangle")

@@ -27,8 +27,8 @@ struct NoteQuoteSaverTests {
         #expect(NoteQuote(text: "\r\n  \t", note: "note") == nil)
     }
 
-    @Test("Appending creates the Quotes section and leaves prior entries in order")
-    func appendsQuotes() throws {
+    @Test("Each new quote goes above earlier quotes and the existing article")
+    func prependsQuotes() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let articles = NoteArticleSaver(directory: directory.appending(path: "Web"))
         let inbox = directory.appending(path: "inbox")
@@ -37,18 +37,16 @@ struct NoteQuoteSaverTests {
         let before = try String(contentsOf: file, encoding: .utf8)
 
         try saver.save(#require(NoteQuote(text: "first", note: "")), url: url,
-                       articles: articles, articleIfMissing: article)
-        #expect(try String(contentsOf: file, encoding: .utf8) == before + "\n## Quotes\n> first\n\n")
+                       articles: articles, titleIfMissing: article.title)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "> first\n\n" + before)
 
-        // Also accept an existing section whose last quote has no final newline.
-        let existing = before + "\n## Quotes\n> first"
-        try Data(existing.utf8).write(to: file)
         try saver.save(#require(NoteQuote(text: "second\n\nlast", note: "a note")), url: url,
-                       articles: articles, articleIfMissing: article)
-        #expect(try String(contentsOf: file, encoding: .utf8) == existing + "\n\n> second\n> \n> last\na note\n\n")
+                       articles: articles, titleIfMissing: article.title)
+        #expect(try String(contentsOf: file, encoding: .utf8)
+                == "> second\n> \n> last\na note\n\n> first\n\n" + before)
     }
 
-    @Test("A page without an article gets a header and an inbox request with the exact fields")
+    @Test("An unsaved page gets a quote, title, and link only, and publishes the same inbox fields")
     func writesInboxRequest() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let web = directory.appending(path: "Web")
@@ -56,17 +54,13 @@ struct NoteQuoteSaverTests {
         let articles = NoteArticleSaver(directory: web.appending(path: "."))
         let saver = NoteQuoteSaver(inboxDirectory: inbox)
         let date = Date(timeIntervalSince1970: 1_800_000_000.125)
-        let emptyArticle = NoteArticle(title: article.title, markdown: "")
         let quote = try #require(NoteQuote(text: " first  \r\n\r\n\r\nlast ", note: "line one\r\nline two"))
 
-        try saver.save(quote, url: url, articles: articles, articleIfMissing: emptyArticle, date: date)
+        try saver.save(quote, url: url, articles: articles, titleIfMissing: article.title, date: date)
 
         let file = try #require(articles.existingFile(for: url))
         let markdown = try String(contentsOf: file, encoding: .utf8)
-        let dateLine = try #require(markdown.split(whereSeparator: \.isNewline).dropFirst(2).first)
-        #expect(dateLine.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil)
-        #expect(markdown == "# Page title\n\n\(url.absoluteString)\n\(dateLine)\n\n\n\n## Quotes\n"
-                + "> first\n> \n> last\nline one line two\n\n")
+        #expect(markdown == "> first\n> \n> last\nline one line two\n\n# Page title\n\n[link](\(url.absoluteString))\n")
 
         let files = FileManager.default
         let entries = try files.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
@@ -87,22 +81,21 @@ struct NoteQuoteSaverTests {
         #expect(request["url"] as? String == url.absoluteString)
     }
 
-    @Test("Re-saving the article keeps the appended quote bytes")
-    func preservesQuotesOnResave() throws {
+    @Test("Saving an article after Cmd+H adds the body and keeps the exact quote prefix")
+    func savesArticleAfterQuotes() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let articles = NoteArticleSaver(directory: directory.appending(path: "Web"))
         let saver = NoteQuoteSaver(inboxDirectory: directory.appending(path: "inbox"))
-        let file = try articles.save(article: article, url: url)
         try saver.save(#require(NoteQuote(text: "first\n\nlast", note: "## Quotes")), url: url,
-                       articles: articles, articleIfMissing: article)
+                       articles: articles, titleIfMissing: article.title)
         try saver.save(#require(NoteQuote(text: "second", note: "")), url: url,
-                       articles: articles, articleIfMissing: article)
+                       articles: articles, titleIfMissing: article.title)
+        let file = try #require(articles.existingFile(for: url))
 
         let updated = NoteArticle(title: "New title", markdown: "New body")
         #expect(try articles.save(article: updated, url: url) == file)
         let markdown = try String(contentsOf: file, encoding: .utf8)
-        #expect(markdown.hasPrefix("# New title\n"))
-        #expect(markdown.hasSuffix("New body\n\n## Quotes\n> first\n> \n> last\n## Quotes\n\n> second\n\n"))
+        #expect(markdown == "> second\n\n> first\n> \n> last\n## Quotes\n\n# New title\n\n[link](\(url.absoluteString))\n\nNew body\n")
     }
 
     @Test("An article write failure leaves the inbox untouched")
@@ -116,7 +109,7 @@ struct NoteQuoteSaverTests {
         let quote = try #require(NoteQuote(text: "Selected", note: ""))
 
         #expect(throws: (any Error).self) {
-            try saver.save(quote, url: url, articles: NoteArticleSaver(directory: web), articleIfMissing: article)
+            try saver.save(quote, url: url, articles: NoteArticleSaver(directory: web), titleIfMissing: article.title)
         }
         #expect(!FileManager.default.fileExists(atPath: inbox.path))
     }

@@ -43,9 +43,8 @@ struct NoteQuoteSaver {
     }
 
     func save(_ quote: NoteQuote, url: URL, articles: NoteArticleSaver,
-              articleIfMissing: NoteArticle, date: Date = .now) throws {
-        let file = try articles.appendQuote(quote.markdownBlock, url: url,
-                                            articleIfMissing: articleIfMissing, date: date)
+              titleIfMissing: String, date: Date = .now) throws {
+        let file = try articles.prependQuote(quote.markdownBlock, url: url, titleIfMissing: titleIfMissing)
         let request = InboxRequest(
             path: file.absoluteURL.standardizedFileURL.path,
             quote: quote.text,

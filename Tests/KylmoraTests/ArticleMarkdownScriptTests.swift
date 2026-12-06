@@ -67,7 +67,7 @@ struct ArticleMarkdownScriptTests {
         ("https://facebook.com/photo.php?fbid=123", "data-ad-preview"),
     ])
     func extractsFacebookPost(url: String, attribute: String) async throws {
-        let expected = articleText + " This is the main post."
+        let expected = "This is the main post."
         let webView = try await load("""
         <div role="article">Other article</div>
         <div role="main">
@@ -80,6 +80,133 @@ struct ArticleMarkdownScriptTests {
         """, url: URL(string: url)!)
         let article = try #require(await ArticleMarkdownScript.extract(in: webView))
         #expect(article.markdown == expected)
+    }
+
+    @Test("X Articles use the focused article's title and formatted body", arguments: [
+        ("x.com", "twitterArticleRichTextView"),
+        ("mobile.twitter.com", "longformRichTextComponent"),
+        ("twitter.com", "other"),
+    ])
+    func extractsXArticle(host: String, container: String) async throws {
+        let url = URL(string: "https://\(host)/ada/status/123")!
+        let webView = try await load("""
+        <title>Conversation / X</title>
+        <article data-testid="tweet"><div data-testid="tweetText">Unrelated post</div></article>
+        <main role="main">
+          <h1>Conversation</h1>
+          <article data-testid="tweet">
+            <div><span>Pinned</span></div>
+            <div data-testid="User-Name"><a href="/ada">Ada</a><a href="/ada">@ada</a></div>
+            <div>Click to Subscribe to ada</div>
+            <div role="button">Follow Ada</div>
+            <div data-testid="\(container)">
+              <div data-testid="twitter-article-title">How to fix your entire life in 1 day</div>
+              <h2>Begin here</h2>
+              <p>Make a <strong>small change</strong> with <a href="/reference">this guide</a>.</p>
+              <ul><li>Pick a time</li><li>Write it down</li></ul>
+              <a href="/ada">Ada</a>
+              <a href="/channel" rel="publisher">Channel</a>
+              <a href="/ada/status/123"><span>Posted</span><time>12:58 AM</time></a>
+              <a href="/ada/status/123/analytics">309M</a>
+              <a href="/ada/status/123/quotes?sort=recent">Quotes</a>
+              <a href="/ada/status/123/likes">Likes</a>
+              <a href="/ada/status/123/retweets/">Retweets</a>
+              <a href="/ada/status/123/reposts">Reposts</a>
+              <span>311.9K Views</span>
+              <div role="group">21 Replies · 50 Likes · Share · Bookmark</div>
+              <div>View quotes</div><div>Show more</div><div>Translate post</div>
+            </div>
+          </article>
+          <article data-testid="tweet"><div data-testid="tweetText">A reply</div></article>
+        </main>
+        """, url: url)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.title == "How to fix your entire life in 1 day")
+        #expect(article.markdown == """
+        ## Begin here
+
+        Make a **small change** with [this guide](https://\(host)/reference).
+
+        - Pick a time
+        - Write it down
+        """)
+    }
+
+    @Test("A short X post keeps its message and takes its title from the first sentence")
+    func extractsXPost() async throws {
+        let webView = try await load("""
+        <title>Post / X</title>
+        <div data-testid="primaryColumn">
+          <h1>Post</h1>
+          <article data-testid="tweet">
+            <div data-testid="User-Name">Ada <span>@ada</span></div>
+            <div data-testid="tweetText">Start small.<br>Try <strong>today</strong>.</div>
+            <div role="group">Like and repost</div>
+          </article>
+          <article data-testid="tweet"><div data-testid="tweetText">A reply</div></article>
+        </div>
+        """, url: URL(string: "https://x.com/ada/status/123")!)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.title == "Start small.")
+        #expect(article.markdown == "Start small.\nTry **today**.")
+    }
+
+    @Test("X posts without text use the display name for the quote title")
+    func usesXAuthorForQuoteTitle() async throws {
+        let webView = try await load("""
+        <div role="main">
+          <article data-testid="tweet">
+            <div data-testid="User-Name"><a href="/ada">Ada Lovelace</a><span>@ada</span></div>
+            <img alt="A photograph">
+          </article>
+        </div>
+        """, url: URL(string: "https://x.com/ada/status/123")!)
+        #expect(try await ArticleMarkdownScript.title(in: webView) == "Ada Lovelace on X")
+        #expect(await ArticleMarkdownScript.extract(in: webView) == nil)
+    }
+
+    @Test("The candidate's heading beats the page heading and metadata and appears only in the title")
+    func prefersCandidateHeading() async throws {
+        let webView = try await load("""
+        <title>Browser title | Site</title><meta property="og:title" content="Metadata title">
+        <h1>Conversation</h1>
+        <article><h2><strong>Real title</strong></h2><p>\(articleText) Keep reading.</p></article>
+        """)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.title == "Real title")
+        #expect(article.markdown == articleText + " Keep reading.")
+    }
+
+    @Test("Metadata naming the site is skipped and document titles have site wrappers stripped", arguments: [
+        ("https://x.com/page", "Ada on X: “A real title - with punctuation” / X", "", "A real title - with punctuation"),
+        ("https://x.com/page", "The real title / X", "", "The real title"),
+        ("https://example.com/page", "The real title | Example Site", "", "The real title"),
+        ("https://example.com/page", "The real title - Example Site", "", "The real title"),
+        ("https://example.com/page", "Ignored document title", "Twitter metadata", "Twitter metadata"),
+        ("https://example.com/page", "Home", "", "example.com"),
+    ])
+    func cleansMetadataTitle(url: String, documentTitle: String, twitterTitle: String, expected: String) async throws {
+        let webView = try await load("""
+        <title>\(documentTitle)</title>
+        <meta property="og:site_name" content="Example Site">
+        <meta property="og:title" content="Example Site">
+        <meta name="twitter:title" content="\(twitterTitle)">
+        <h1>Conversation</h1><article><p>\(articleText) Keep reading.</p></article>
+        """, url: URL(string: url)!)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.title == expected)
+    }
+
+    @Test("Post titles are shortened at a word boundary while the full message is saved")
+    func shortensPostTitle() async throws {
+        let prefix = String(repeating: "word ", count: 17) + "end"
+        let message = prefix + " remaining words."
+        let webView = try await load("""
+        <main><article data-testid="tweet"><div data-testid="tweetText">\(message)</div></article></main>
+        """, url: URL(string: "https://mobile.x.com/ada/status/123")!)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.title == prefix + "…")
+        #expect(article.markdown == message)
     }
 
     @Test("WebKit rejects short articles even when surrounding content is long")
