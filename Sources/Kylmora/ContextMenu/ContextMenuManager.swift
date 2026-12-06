@@ -154,6 +154,7 @@ final class ContextMenuManager: NSObject {
             let index = hasFirstLoop ? 1 : 0
             let item = NSMenuItem(title: "Add to Note", action: noteAction, keyEquivalent: "")
             item.target = self
+            item.image = NSImage(systemSymbolName: ToolbarLayout.addToNoteSymbol, accessibilityDescription: nil)
             item.representedObject = webView
             menu.insertItem(item, at: index)
             if index + 1 < menu.numberOfItems, menu.item(at: index + 1)?.isSeparatorItem != true {

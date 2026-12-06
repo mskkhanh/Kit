@@ -14,8 +14,7 @@ struct ToolbarLayout: Codable, Equatable, Sendable {
 
     static let `default` = ToolbarLayout()
 
-    static let addToNoteSymbol = NSImage(systemSymbolName: "note.text.badge.plus", accessibilityDescription: nil) != nil
-        ? "note.text.badge.plus" : "square.and.pencil"
+    static let addToNoteSymbol = "plus.circle"
 
     /// Every button the bar can hold, in default order, with its symbol, so
     /// Settings can list them without a window.
