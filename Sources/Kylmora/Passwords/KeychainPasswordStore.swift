@@ -10,6 +10,9 @@ struct PasswordCredential: Equatable, Sendable, Identifiable {
     var id: String { "\(host)\u{0000}\(username)" }
 }
 
+/// Logins an earlier Kit wrote one by one into the login Keychain. Kit now
+/// keeps logins in `PasswordVault`; this is read once to move them across.
+///
 /// Saves and reads website logins in the macOS login Keychain -- the system's
 /// own store, iCloud-synced -- so Kylmora keeps no password database of its own.
 /// Items are ordinary internet passwords, the same class Safari uses, so
@@ -71,6 +74,16 @@ enum KeychainPasswordStore {
                   let password = password(in: item) else { return nil }
             return PasswordCredential(host: host, username: account, password: password)
         }.sorted { $0.host == $1.host ? $0.username < $1.username : $0.host < $1.host }
+    }
+
+    /// Whether any login an earlier Kit saved here is left, asked from the
+    /// attributes alone so the question never raises a Keychain prompt.
+    static func hasLegacyItems() -> Bool {
+        var q = query()
+        q[kSecAttrLabel as String] = label
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
     }
 
     @discardableResult
