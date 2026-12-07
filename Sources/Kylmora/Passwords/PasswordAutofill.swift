@@ -72,11 +72,13 @@ final class PasswordAutofill: NSObject {
         }
     }
 
-    /// With more than one login for the site, a menu at the field lets the
-    /// user pick which; usernames are not secret, so this comes before Touch ID.
+    /// With more than one login for the site, a menu just under the field
+    /// lets the user pick which; usernames are not secret, so this comes
+    /// before Touch ID. `fieldRect` is in the top page's CSS pixels.
     private func choose(from logins: [VaultLogin], in webView: WKWebView?, fieldRect: NSRect?) -> VaultLogin? {
+        let logins = Self.distinct(logins)
         guard logins.count > 1 else { return logins.first }
-        guard let webView, webView.window != nil else { return logins.first }
+        guard let webView, let window = webView.window else { return logins.first }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let heading = NSMenuItem(title: "Fill password for", action: nil, keyEquivalent: "")
@@ -87,27 +89,55 @@ final class PasswordAutofill: NSObject {
             @objc func pick(_ sender: NSMenuItem) { chosen = sender.tag }
         }
         let picker = Picker()
-        for (index, login) in logins.prefix(20).enumerated() {
-            let name = login.username.isEmpty ? "(no username)" : login.username
+        let repeated = Dictionary(grouping: logins, by: { $0.username.lowercased() }).filter { $0.value.count > 1 }
+        for (index, login) in logins.prefix(30).enumerated() {
+            var name = login.username.isEmpty ? "(no username)" : login.username
+            // The same account saved under two addresses: say which.
+            if repeated[login.username.lowercased()] != nil { name += "  \u{2014}  \(login.host)" }
             let item = NSMenuItem(title: name, action: #selector(Picker.pick(_:)), keyEquivalent: "")
             item.target = picker
             item.tag = index
-            item.toolTip = login.host
             menu.addItem(item)
         }
-        let point: NSPoint
+        let screenPoint: NSPoint
         if let fieldRect {
-            // The page's coordinates are top-down, as WKWebView's are.
-            let y = webView.isFlipped ? fieldRect.maxY + 2 : webView.bounds.height - fieldRect.maxY - 2
-            point = NSPoint(x: fieldRect.minX, y: y)
-        } else if let window = webView.window {
-            point = webView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            // CSS pixels to view points, then down from the top of the view.
+            let scale = webView.pageZoom * webView.magnification
+            let bottom = fieldRect.maxY * scale + 4
+            let left = fieldRect.minX * scale
+            let inView = NSPoint(x: left, y: webView.isFlipped ? bottom : webView.bounds.height - bottom)
+            screenPoint = window.convertPoint(toScreen: webView.convert(inView, to: nil))
         } else {
-            point = .zero
+            screenPoint = NSEvent.mouseLocation
         }
-        menu.popUp(positioning: nil, at: point, in: webView)
+        // Popped up in no view: inside the web view, WebKit would treat it as
+        // its context menu and add the page's items to it.
+        menu.popUp(positioning: nil, at: screenPoint, in: nil)
         guard let chosen = picker.chosen else { return nil }
         return logins[chosen]
+    }
+
+    /// One row per account: the same username and password saved for two
+    /// addresses of a site shows once, the closest address kept.
+    static func distinct(_ logins: [VaultLogin]) -> [VaultLogin] {
+        var seen = Set<String>()
+        return logins.filter { seen.insert($0.username.lowercased() + "\u{0}" + $0.password).inserted }
+    }
+
+    /// Where the field is in the top page, for a field inside a frame: the
+    /// frame element that has focus in the top page, plus the field's place
+    /// inside it. Read in Kit's own script world, so the page cannot move it.
+    private func topPageRect(of rect: NSRect, in webView: WKWebView) async -> NSRect? {
+        let script = """
+        let el = document.activeElement;
+        if (!el || (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME')) return null;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return { x: r.left + el.clientLeft + parseFloat(cs.paddingLeft || 0), y: r.top + el.clientTop + parseFloat(cs.paddingTop || 0) };
+        """
+        guard let offset = try? await webView.callAsyncJavaScript(script, contentWorld: .defaultClient) as? [String: Any],
+              let x = (offset["x"] as? NSNumber)?.doubleValue, let y = (offset["y"] as? NSNumber)?.doubleValue else { return nil }
+        return rect.offsetBy(dx: x, dy: y)
     }
 
     private func offerToSave(host: String, username: String, password: String) {
@@ -154,8 +184,10 @@ extension PasswordAutofill: WKScriptMessageHandlerWithReply {
                 if !same.isEmpty { found = same }
             }
             guard !found.isEmpty else { return (nil, nil) }
-            // Where the menu goes is only known for the top frame.
-            let fieldRect = message.frameInfo.isMainFrame ? Self.rect(from: body["rect"]) : nil
+            var fieldRect = Self.rect(from: body["rect"])
+            if !message.frameInfo.isMainFrame, let rect = fieldRect, let webView = message.webView {
+                fieldRect = await topPageRect(of: rect, in: webView)
+            }
             guard let login = choose(from: found, in: message.webView, fieldRect: fieldRect) else { return (nil, nil) }
             let usernameOnly = (body["usernameOnly"] as? Bool) ?? false
             if usernameOnly {

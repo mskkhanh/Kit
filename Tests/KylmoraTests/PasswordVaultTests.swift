@@ -63,6 +63,19 @@ struct PasswordVaultTests {
         #expect(PasswordHostMatcher.site(of: "shopee.com.vn") == "shopee.com.vn")
     }
 
+    @Test("The same account saved under two addresses is offered once")
+    func distinctAccounts() {
+        let logins = [
+            VaultLogin(host: "accounts.google.com", username: "ada@gmail.com", password: "a"),
+            VaultLogin(host: "google.com", username: "Ada@gmail.com", password: "a"),
+            VaultLogin(host: "google.com", username: "ada@gmail.com", password: "old"),
+            VaultLogin(host: "google.com", username: "grace@gmail.com", password: "g")
+        ]
+        let shown = PasswordAutofill.distinct(logins)
+        #expect(shown.map(\.host) == ["accounts.google.com", "google.com", "google.com"])
+        #expect(shown.map(\.password) == ["a", "old", "g"])
+    }
+
     @Test("Logins are sealed on disk, reopen with the key, and not without it")
     func sealedRoundTrip() throws {
         let file = tempFile()
