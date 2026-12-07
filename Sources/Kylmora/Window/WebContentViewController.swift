@@ -71,6 +71,11 @@ final class WebContentViewController: NSViewController {
         contentContainer.setToolbarVisibility(hidden: hidden, automaticallyHides: automaticallyHides)
     }
 
+    var showsToolbarForAddressEditing: Bool {
+        get { contentContainer.showsToolbarForAddressEditing }
+        set { contentContainer.showsToolbarForAddressEditing = newValue }
+    }
+
 
 
     override func viewDidLoad() {
@@ -115,8 +120,10 @@ final class WebContentViewController: NSViewController {
                         self.showActiveTab()
                     }
                 case .bookmarks:
-
                     self.updateBookmarksBar()
+                    if let tab = self.session.activeTab {
+                        self.refreshStartPage(for: tab)
+                    }
                 case .structure:
                     // Splitting and unsplitting are announced here, and both
                     // change what the pane draws.
@@ -155,6 +162,8 @@ final class WebContentViewController: NSViewController {
     /// Building the web view here is what makes tab creation lazy: a tab that is
     /// never shown never allocates one.
     private func showActiveTab() {
+        startPageTask?.cancel()
+        startPageTask = nil
         let isTheaterMode = session.activeTab?.isYouTubeTheaterMode == true
         container.isYouTubeTheaterMode = isTheaterMode
         contentContainer.setVideoOnly(isTheaterMode)
@@ -240,18 +249,21 @@ final class WebContentViewController: NSViewController {
 
     // MARK: - Start page
 
-    /// Fills the tab's start page from the session: the Space's pinned sites,
-    /// the most visited pages, recently closed tabs and the unread reading
-    /// list. History comes from the database, so the tiles land a beat after
-    /// the page.
+    private var startPageTask: Task<Void, Never>?
+
+    /// Pinned and saved links are available immediately while history loads.
     func refreshStartPage(for tab: Tab) {
         guard tab.showsStartPage, let view = tab.contentOverlay as? StartPageView else { return }
+        startPageTask?.cancel()
         let space = session.activeSpace
-        var model = StartPageModel()
+        var model = view.model.isPrivate == space.isPrivate ? view.model : StartPageModel()
         model.spaceName = session.usesSingleBrowsingCollection ? "Kit" : space.name
         model.spaceColor = space.color
         model.isPrivate = space.isPrivate
-        model.pinned = space.pinnedSites.map { StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title) }
+        model.bookmarks = session.bookmarks.prefix(view.bookmarkLimit).map {
+            StartPageModel.Link(id: String($0.id), url: $0.url, title: $0.title)
+        }
+        model.hasMoreBookmarks = session.bookmarks.count > view.bookmarkLimit
         model.recentlyClosed = session.closedTabs.prefix(6).map {
             StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title)
         }
@@ -259,15 +271,37 @@ final class WebContentViewController: NSViewController {
             StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title)
         }
         view.onOpen = { [weak tab] url in tab?.load(url) }
+        view.onRequestMore = { [weak self, weak tab] in
+            guard let self, let tab, tab === self.session.activeTab else { return }
+            self.refreshStartPage(for: tab)
+        }
+        view.onRemoveBookmark = { [weak self, weak tab] link in
+            guard let self, let tab, tab === self.session.activeTab,
+                  let bookmark = self.session.bookmarks.first(where: { String($0.id) == link.id && $0.url == link.url }) else { return }
+            Task {
+                do {
+                    try await self.session.removeBookmark(bookmark)
+                } catch {
+                    self.session.showToast?(Toast(symbolName: "exclamationmark.circle", message: "Could not delete the bookmark."))
+                }
+            }
+        }
         view.configure(with: model)
 
-        guard !space.isPrivate else { return }
-        Task { [weak self, weak tab, weak view] in
+        guard !space.isPrivate else {
+            view.finishLoadingHistory()
+            return
+        }
+        let historyLimit = view.historyLimit
+        startPageTask = Task { [weak self, weak tab, weak view] in
             guard let self else { return }
-            let sites = await self.session.topSites(limit: 12)
-            guard let tab, tab.showsStartPage, let view, view.model.spaceName == model.spaceName else { return }
+            let history = await self.session.searchHistory(query: "", limit: historyLimit + 1)
+            guard !Task.isCancelled, let tab, tab === self.session.activeTab, tab.showsStartPage,
+                  self.session.activeSpace.id == space.id, let view else { return }
             var filled = view.model
-            filled.topSites = sites.map { StartPageModel.Link(url: $0.url, title: $0.title) }
+            filled.history = history.prefix(historyLimit).map { StartPageModel.Link(url: $0.url, title: $0.title) }
+            filled.hasMoreHistory = history.count > historyLimit
+            view.finishLoadingHistory()
             view.configure(with: filled)
         }
     }

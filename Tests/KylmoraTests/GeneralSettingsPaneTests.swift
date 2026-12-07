@@ -134,7 +134,7 @@ struct GeneralPaneWiringTests {
             #expect(popUp.action != nil, "a pop-up offering \(popUp.itemTitles) does nothing")
             #expect(popUp.target != nil, "a pop-up offering \(popUp.itemTitles) has no target")
         }
-        for name in ["safe", "address prompt", "warning before quitting"] {
+        for name in ["safe", "warning before quitting"] {
             let box = pane.toggle(saying: name)
             #expect(box != nil, "the \(name) switch is missing")
             #expect(box?.action != nil, "the \(name) switch does nothing")
@@ -195,19 +195,6 @@ struct GeneralPaneStorageTests {
         #expect(pane.settings.newTabTarget == target)
         #expect(pane.popUp(offering: NewTabTarget.allCases.map(\.title), in: pane.reopened())?
             .titleOfSelectedItem == target.title)
-    }
-
-    @Test("The new tab address prompt checkbox goes both ways")
-    func newTabAddressPrompt() {
-        let pane = Pane()
-        defer { pane.cleanUp() }
-        let box = pane.toggle(saying: "address prompt")
-        #expect(box?.isOn == true, "on unless turned off")
-        click(box)
-        #expect(pane.settings.openCommandBarOnNewTab == false)
-        #expect(pane.toggle(saying: "address prompt", in: pane.reopened())?.isOn == false)
-        click(box)
-        #expect(pane.settings.openCommandBarOnNewTab)
     }
 
     // MARK: - Homepage
@@ -387,7 +374,6 @@ struct GeneralPaneRefreshTests {
         pane.settings.downloadRemoval = .onQuit
         pane.settings.opensSafeFilesAfterDownloading = true
         pane.settings.warnsBeforeQuitting = false
-        pane.settings.openCommandBarOnNewTab = false
         pane.settings.homepageURL = URL(string: "https://example.com/")
         pane.controller.viewWillAppear()
 
@@ -400,7 +386,6 @@ struct GeneralPaneRefreshTests {
         #expect(pane.popUp(offering: DownloadRemoval.allCases.map(\.title))?.titleOfSelectedItem == DownloadRemoval.onQuit.title)
         #expect(pane.toggle(saying: "safe")?.isOn == true)
         #expect(pane.toggle(saying: "warning before quitting")?.isOn == false)
-        #expect(pane.toggle(saying: "address prompt")?.isOn == false)
         #expect(pane.homepageField?.stringValue == "https://example.com/")
     }
 
@@ -410,7 +395,6 @@ struct GeneralPaneRefreshTests {
         let settings = Settings(defaults: defaults)
         settings.restoresSession = false
         settings.newTabTarget = .startPage
-        settings.openCommandBarOnNewTab = false
         settings.homepageURL = URL(string: "https://example.com/")
         settings.downloadLocation = .ask
         settings.downloadRemoval = .uponSuccess
@@ -425,7 +409,6 @@ struct GeneralPaneRefreshTests {
         let next = Settings(defaults: defaults)
         #expect(next.restoresSession == false)
         #expect(next.newTabTarget == .startPage)
-        #expect(next.openCommandBarOnNewTab == false)
         #expect(next.homepageURL?.absoluteString == "https://example.com/")
         #expect(next.downloadLocation == .ask)
         #expect(next.downloadRemoval == .uponSuccess)

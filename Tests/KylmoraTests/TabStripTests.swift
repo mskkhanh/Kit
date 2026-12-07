@@ -68,9 +68,9 @@ struct TabStripTests {
         #expect(strip.hitTest(gap) !== firstCell)
 
         let secondCell = strip.cells[1]
-        let addressInput = try #require(address.subviews.first(where: { $0 is NSTextField }))
-        let addressPoint = strip.convert(NSPoint(x: addressInput.bounds.midX, y: addressInput.bounds.midY), from: addressInput)
-        #expect(strip.hitTest(addressPoint)?.isDescendant(of: address) == true)
+        let addressPoint = strip.convert(NSPoint(x: address.bounds.midX, y: address.bounds.midY), from: address)
+        let addressTarget = strip.hitTest(addressPoint)
+        #expect(addressTarget === address || addressTarget?.isDescendant(of: address) == true)
 
         let close = try #require(secondCell.subviews.first(where: { $0 is IconButton }))
         secondCell.setHovered(true)
@@ -262,12 +262,10 @@ struct TabStripTests {
         #expect(abs(summary.frame.midX - address.bounds.midX) < 1)
         #expect(summary.frame.maxX < address.pageMenuButton.frame.minX)
         #expect(!summary.isHidden)
-        let input = try #require(address.subviews.compactMap { $0 as? NSTextField }.first)
-        #expect(input.isHidden)
-
         let center = address.convert(NSPoint(x: address.bounds.midX, y: address.bounds.midY), to: nil)
         try click(center, in: window)
         #expect(summary.isHidden)
+        let input = try #require(UITestSupport.textFields(in: address).first { $0.delegate is CommandBar })
         #expect(!input.isHidden)
         let editor = try #require(window.firstResponder as? NSTextView)
         #expect(editor.string == url.absoluteString)
@@ -291,13 +289,11 @@ struct TabStripTests {
         try perform(copy)
         #expect(controller.urlPasteboard.string(forType: .string) == url.absoluteString)
 
-        var committed: String?
-        address.onNavigate = { committed = $0 }
         try click(center, in: window)
         let reopenedEditor = try #require(window.firstResponder as? NSTextView)
         reopenedEditor.string = "  https://example.test/next#anchor  "
         reopenedEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        #expect(committed == "https://example.test/next#anchor")
+        #expect(session.activeTab?.url == URL(string: "https://example.test/next#anchor"))
         #expect(!summary.isHidden)
     }
 

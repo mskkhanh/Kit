@@ -59,6 +59,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         wireCommandBar()
         window.contentViewController = content
         window.tabStrip = content.tabStrip
+        window.onPointerDown = { [weak self] location in self?.commandBar.closeInlineIfOutside(location) }
         // While the command bar or tab overview is open the page may not take the keyboard:
         // a page that autofocuses a field would otherwise swallow the address or filter
         // being typed (see `BrowserWindow`).
@@ -157,32 +158,11 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         let bar = content.topBar
         let downloads = DownloadManager.shared
         downloads.listAnchor = { [weak button = bar.downloadsButton] in button }
-        bar.downloadsButton.bind(to: downloads) { [weak self] download in
-            self?.session.showToast?(Toast(
-                symbolName: "checkmark.circle",
-                message: "Downloaded \(download.filename)",
-                action: Toast.Action(title: "Show in Finder") {
-                    DownloadManager.shared.revealInFinder(download)
-                },
-                duration: 5,
-                identity: "download-\(download.id)"
-            ))
-        }
+        bar.downloadsButton.bind(to: downloads)
         bar.backButton.setClickHandler { [weak self] in self?.goBack(nil) }
         bar.forwardButton.setClickHandler { [weak self] in self?.goForward(nil) }
-        bar.addressField.onNavigate = { [weak self] text in
-            guard let self,
-                  let url = URLResolver.resolve(
-                    text,
-                    using: self.session.searchEngine(for: self.session.activeSpace)
-                  )
-            else { return }
-            if let tab = self.session.activeTab {
-                tab.load(url)
-            } else {
-                self.session.newTab(url: url)
-            }
-        }
+        bar.addressField.onBeginEditing = { [weak self] in self?.focusAddressField() ?? false }
+        bar.addressField.onFinishEditing = { [weak self] in self?.commandBar.close() }
         bar.addressField.onOpenPageMenu = { [weak self] anchor in self?.showPageMenu(from: anchor) }
         let actions = [
             TopBarAction(symbolName: ToolbarLayout.addToNoteSymbol, label: "Add to Note") { [weak self] in
@@ -666,6 +646,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     /// performs one.
     private func wireCommandBar() {
         commandBar.install(in: content.view)
+        commandBar.onCloseInline = { [weak self] in self?.content.showsToolbarForAddressEditing = false }
 
         commandBar.searchEngineProvider = { [weak self] in
             guard let self else { return .duckDuckGo }
@@ -959,12 +940,19 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     @objc func newTab(_ sender: Any?) {
-        if Settings.shared.openCommandBarOnNewTab {
-            commandBar.open(openInNewTab: true)
-        } else {
-            session.newTab()
-            commandBar.open(websiteOnly: true)
-        }
+        commandBar.close()
+        session.newTab()
+        focusAddressField()
+    }
+
+    @discardableResult
+    private func focusAddressField() -> Bool {
+        commandBar.close()
+        content.showsToolbarForAddressEditing = true
+        content.view.layoutSubtreeIfNeeded()
+        let focused = commandBar.openInline(in: content.topBar.addressField)
+        if !focused { content.showsToolbarForAddressEditing = false }
+        return focused
     }
     @objc func closeTab(_ sender: Any?) {
         guard let tab = session.activeTab else { return }
@@ -1146,7 +1134,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         case "empty-caches":
             emptyCaches(nil)
         case "new-tab":
-            _ = session.newTab()
+            newTab(nil)
         case "close-tab":
             closeTab(nil)
         case "close-all-tabs-in-space":

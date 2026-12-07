@@ -81,7 +81,6 @@ final class Settings {
         static let formAutofillEnabled = "formAutofillEnabled"
         static let cardAutofillEnabled = "cardAutofillEnabled"
 
-        static let openCommandBarOnNewTab = "openCommandBarOnNewTab"
         static let userRulesText = "contentBlockingUserRulesText"
         static let hiddenElementDescriptions = "contentBlockingHiddenElementDescriptions"
         static let customFilterLists = "contentBlockingCustomFilterLists"
@@ -532,13 +531,6 @@ final class Settings {
     var newTabTarget: NewTabTarget {
         get { NewTabTarget(rawValue: defaults.string(forKey: Key.newTabTarget) ?? "") ?? .kylmora }
         set { defaults.set(newValue.rawValue, forKey: Key.newTabTarget) }
-    }
-
-    /// Whether Cmd-T opens the floating command palette over the current page
-    /// without replacing or creating a blank page first.
-    var openCommandBarOnNewTab: Bool {
-        get { defaults.object(forKey: Key.openCommandBarOnNewTab) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Key.openCommandBarOnNewTab) }
     }
 
     /// The content-blocking switches and per-list choices. On by default:

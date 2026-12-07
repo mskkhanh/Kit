@@ -13,18 +13,22 @@ final class BrowserWindow: NSWindow {
     /// Answers whether `responder` may take first responder now. Nil allows
     /// everything, which is `NSWindow`'s own behaviour.
     var focusPolicy: ((NSResponder?) -> Bool)?
+    var onPointerDown: ((NSPoint) -> Void)?
     weak var tabStrip: TabStripView?
     private weak var pressedTab: TabStripCell?
     private weak var pressedTabButton: IconButton?
 
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
+        case .rightMouseDown, .otherMouseDown:
+            onPointerDown?(event.locationInWindow)
         case .mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate, .scrollWheel:
             super.sendEvent(event)
             let cursor = updateTabHover(at: event.locationInWindow)
             if isKeyWindow { cursor?.set() }
             return
         case .leftMouseDown:
+            onPointerDown?(event.locationInWindow)
             pressedTab = nil
             pressedTabButton = nil
             if let tab = toolbarTab(at: event.locationInWindow) {

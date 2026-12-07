@@ -19,13 +19,13 @@ protocol TabDelegate: AnyObject {
 
 
     /// A user opened a link in a separate tab.
-    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool, atEnd: Bool) -> Bool
 
     /// A page finished loading and its plain-text content was extracted for local full-text search indexing.
 }
 
 extension TabDelegate {
-    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool { false }
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool, atEnd: Bool) -> Bool { false }
 }
 
 /// One browsable page.
@@ -957,7 +957,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         // to the page as the window failing to open.
         guard SiteSettings.shared.allowsPopups(for: webView.url) else { return nil }
         if let tab, let url = navigationAction.request.url, tab.blocksWebsite(url) {
-            _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true)
+            _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true, atEnd: false)
             return nil
         }
         // WebKit performs the navigation itself once we hand back a web view
@@ -1021,7 +1021,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
                 tab.showWebsiteBlocked(at: url)
             } else if navigationAction.targetFrame == nil,
                       SiteSettings.shared.allowsPopups(for: webView.url) {
-                _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true)
+                _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true, atEnd: false)
             }
             return
         }
@@ -1079,7 +1079,10 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
               let url = action.request.url,
               let target = LinkTabDestination(url: url, modifiers: action.modifierFlags),
               let tab else { return false }
-        return tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: target == .foreground) ?? false
+        return tab.delegate?.tab(
+            tab, requestsOpenInNewTab: url, select: target == .foreground,
+            atEnd: action.modifierFlags.contains(.command)
+        ) ?? false
     }
 
     private static let webSchemes: Set<String> = ["http", "https", "about", "blob", "data", "file", "javascript", "ws", "wss"]

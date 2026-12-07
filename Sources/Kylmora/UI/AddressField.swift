@@ -3,8 +3,9 @@ import WebKit
 
 /// The selected tab shows a centered favicon and site address until editing begins.
 @MainActor
-final class AddressField: NSView, NSTextFieldDelegate {
-    var onNavigate: ((String) -> Void)?
+final class AddressField: NSView {
+    var onBeginEditing: (() -> Bool)?
+    var onFinishEditing: (() -> Void)?
     var onOpenPageMenu: ((NSView) -> Void)?
 
     let pageMenuButton = IconButton(symbolName: "chevron.down", label: "Page Menu", side: 24,
@@ -12,7 +13,6 @@ final class AddressField: NSView, NSTextFieldDelegate {
     private let favicon = FaviconImageView(side: FaviconImageView.side * Style.Metrics.compactTopBarScale)
     private let addressLabel = NSTextField(labelWithString: "")
     private lazy var summary = NSStackView(views: [favicon, addressLabel])
-    private let field = NSTextField()
     private var currentDisplay = ""
     private var currentURL: URL?
     private var highlight: RowHighlight?
@@ -38,36 +38,17 @@ final class AddressField: NSView, NSTextFieldDelegate {
         summary.detachesHiddenViews = true
         summary.translatesAutoresizingMaskIntoConstraints = false
 
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.delegate = self
-        field.isEditable = true
-        field.isSelectable = true
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.font = Style.Fonts.body
-        field.textColor = Style.Colors.primaryText
-        field.usesSingleLineMode = true
-        field.cell?.wraps = false
-        field.cell?.isScrollable = true
-        field.isHidden = true
-        field.placeholderString = Self.placeholder
-        field.setAccessibilityLabel("Address")
-
         pageMenuButton.setClickHandler { [weak self] in
             guard let self else { return }
             self.onOpenPageMenu?(self.pageMenuButton)
         }
-        for control in [summary, field, pageMenuButton] { addSubview(control) }
+        for control in [summary, pageMenuButton] { addSubview(control) }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Style.Metrics.iconButtonSide * Style.Metrics.compactTopBarScale),
             summary.centerXAnchor.constraint(equalTo: centerXAnchor),
             summary.centerYAnchor.constraint(equalTo: centerYAnchor),
             summary.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Self.sideInset),
             summary.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.sideInset),
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.sideInset),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.sideInset),
-            field.centerYAnchor.constraint(equalTo: centerYAnchor),
             pageMenuButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
             pageMenuButton.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
@@ -133,12 +114,11 @@ final class AddressField: NSView, NSTextFieldDelegate {
         addressLabel.stringValue = currentDisplay.isEmpty ? Self.placeholder : currentDisplay
         addressLabel.textColor = currentDisplay.isEmpty ? .placeholderTextColor : Style.Colors.primaryText
         pageMenuButton.isHidden = url == nil
-        if !isEditing { field.stringValue = editableAddress }
     }
 
     private var showsBlockedWebsite = false
 
-    private var editableAddress: String { currentURL?.absoluteString ?? currentDisplay }
+    var editableAddress: String { currentURL?.absoluteString ?? currentDisplay }
 
     func toolbarButton(at location: NSPoint) -> IconButton? {
         guard !pageMenuButton.isHidden,
@@ -155,46 +135,18 @@ final class AddressField: NSView, NSTextFieldDelegate {
     }
 
     func beginEditing(at location: NSPoint) -> Bool {
-        guard editAreaContains(location), !isEditing, let window else { return false }
-        field.stringValue = editableAddress
-        setEditing(true)
-        guard window.makeFirstResponder(field) else {
-            setEditing(false)
-            return false
-        }
-        field.currentEditor()?.selectAll(nil)
-        return true
+        guard editAreaContains(location), !isEditing else { return false }
+        return onBeginEditing?() ?? false
     }
 
     func finishEditing() {
-        guard isEditing else { return }
-        window?.makeFirstResponder(nil)
-        setEditing(false)
+        if isEditing { onFinishEditing?() }
     }
 
-    private func setEditing(_ editing: Bool) {
+    func setEditing(_ editing: Bool) {
         isEditing = editing
         summary.isHidden = editing
-        field.isHidden = !editing
         updateHighlight()
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) {
-        setEditing(false)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.insertNewline(_:)):
-            let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            finishEditing()
-            if !text.isEmpty { onNavigate?(text) }
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            finishEditing()
-            return true
-        default:
-            return false
-        }
-    }
 }

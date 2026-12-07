@@ -171,7 +171,7 @@ struct WebsiteBlocksTests {
         #expect(pane.visibleContent is WebsiteBlockedView)
 
         controller.newTab(nil)
-        let field = try #require(UITestSupport.textFields(in: bar).first { $0.delegate === bar })
+        let field = try #require(UITestSupport.textFields(in: root).first { $0.delegate === bar })
         let editor = try #require(field.currentEditor() as? NSTextView)
         field.stringValue = "localh"
         editor.setSelectedRange(NSRange(location: 6, length: 0))
@@ -182,6 +182,7 @@ struct WebsiteBlocksTests {
         #expect(!bar.results.contains { $0.kind == .command })
         bar.close()
 
+        session.selectTab(tab)
         let unlock = try #require(controller.makePageMenu()?.items.first { $0.title == "Unblock This Website" })
         #expect(NSApp.sendAction(try #require(unlock.action), to: unlock.target, from: unlock))
         try await wait("reload unblocked page", tab: tab, server: server) {

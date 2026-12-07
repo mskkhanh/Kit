@@ -5,7 +5,7 @@ Kit is a native macOS browser built with Swift, AppKit, and the system WebKit. I
 - **Compact Tabs** places the address field inside the selected tab. Click anywhere on another tab to switch to it.
 - The Downloads button lives at the right end of the toolbar.
 - **Dark browsing** keeps a site's own dark theme and applies a fallback to light pages.
-- The app icon is a simple K on a charcoal background.
+- The app icon is a white globe on a black background.
 
 ## Contents
 
@@ -299,7 +299,7 @@ Kit checks [its own releases](https://github.com/mskkhanh/Kit/releases). To upda
 
 ## Name and icon
 
-`Tools/make-icon.py` renders the K mark on a charcoal rounded square and builds the macOS icon.
+`Tools/make-icon.py` renders the globe SVG on a black rounded square and builds the macOS icon.
 
 ## License
 

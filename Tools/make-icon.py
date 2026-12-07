@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""Builds Resources/Kylmora.icns from the K mark.
+"""Builds Resources/Kylmora.icns from the Kit globe.
 
-The mark (Resources/Icon/kylmora-mark.png, transparent background) is set on a
-charcoal rounded square laid out on Apple's 1024-point icon grid: an 824-point
-tile centred on the canvas, the standard ~22.4% corner radius, and a soft
-shadow beneath, which is how macOS expects an app icon to sit in the Dock next
-to the system's own. The composite is rendered once at 1024 and downsampled to
-the ten sizes `iconutil` needs.
+The SVG mark is rendered as a transparent PNG and placed on a black rounded
+square. The composite is rendered at 1024 pixels and downsampled to the ten
+sizes `iconutil` needs.
 
-    python3 Tools/make-icon.py            # writes Resources/Kylmora.icns
-                                          # and Resources/Icon/kylmora-icon-1024.png
-Requires Pillow (pip install pillow) and Xcode's iconutil.
+    python3 Tools/make-icon.py
+
+Requires Pillow (pip install pillow) and macOS sips and iconutil.
 """
 import shutil
 import subprocess
@@ -24,6 +21,7 @@ except ImportError:
     sys.exit("make-icon: Pillow is required: python3 -m pip install pillow")
 
 ROOT = Path(__file__).resolve().parent.parent
+MARK_SOURCE = ROOT / "Resources" / "Icon" / "kylmora-mark.svg"
 MARK = ROOT / "Resources" / "Icon" / "kylmora-mark.png"
 COMPOSITE = ROOT / "Resources" / "Icon" / "kylmora-icon-1024.png"
 ICNS = ROOT / "Resources" / "Kylmora.icns"
@@ -32,7 +30,7 @@ CANVAS = 1024          # Apple's grid
 TILE = 824             # the rounded square
 RADIUS = 0.2237 * TILE # Apple's corner radius, as a share of the tile
 SS = 4                 # supersampling for clean edges
-GLYPH_HEIGHT = 0.49    # the K's height as a share of the tile
+GLYPH_HEIGHT = 0.65    # the globe's diameter as a share of the tile
 
 
 def rounded_tile(size, radius, scale):
@@ -53,8 +51,7 @@ def build_composite():
     shadow = shadow.filter(ImageFilter.GaussianBlur(20))
     canvas.alpha_composite(shadow)
 
-    # A flat charcoal tile leaves the mark as the only bright element.
-    canvas.paste((36, 39, 43, 255), (inset, inset, inset + TILE, inset + TILE), mask)
+    canvas.paste((0, 0, 0, 255), (inset, inset, inset + TILE, inset + TILE), mask)
 
     # Mark: trimmed to its own bounds, scaled to the tile, centred.
     mark = Image.open(MARK).convert("RGBA")
@@ -79,8 +76,14 @@ def write_icns(composite):
 
 
 if __name__ == "__main__":
-    if shutil.which("iconutil") is None:
-        sys.exit("make-icon: iconutil not found; install Xcode Command Line Tools")
+    for tool in ("sips", "iconutil"):
+        if shutil.which(tool) is None:
+            sys.exit(f"make-icon: {tool} not found")
+    subprocess.run(
+        ["sips", "-s", "format", "png", str(MARK_SOURCE), "--out", str(MARK)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
     composite = build_composite()
     composite.save(COMPOSITE)
     write_icns(composite)
