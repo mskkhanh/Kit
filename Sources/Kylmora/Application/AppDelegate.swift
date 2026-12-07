@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The View menu's Tabs, Pinned Sites and Spaces lists.
     private var listMenus: [WindowListMenu] = []
     private var suspender: TabSuspender?
+    /// Links handed over before the session exists. When another app opens a
+    /// link while Kit is not running, AppKit delivers it before
+    /// `applicationDidFinishLaunching`; it is opened once the window is up.
+    private var pendingExternalURLs: [URL] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         Metrics.reportLaunchIfRequested(stage: "app-code-begins")
@@ -88,6 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         mainWindowController = controller
         controller.showWindow(nil)
         Metrics.reportLaunchIfRequested(stage: "window-ordered")
+        if !pendingExternalURLs.isEmpty {
+            let urls = pendingExternalURLs
+            pendingExternalURLs = []
+            application(NSApp, open: urls)
+        }
 
         let suspender = TabSuspender(session: session)
         self.suspender = suspender
@@ -395,7 +404,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Opens links handed over by another application.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let session else { return }
+        guard let session else {
+            pendingExternalURLs += urls
+            return
+        }
         for url in urls {
             guard !["kylmora", "kylmora-webapp"].contains(url.scheme?.lowercased() ?? "") else { continue }
             if let controller = mainWindowController {
