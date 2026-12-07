@@ -7,6 +7,7 @@ import Security
 
 /// Who translates English articles saved with Add to Note.
 enum NoteTranslator: String, CaseIterable, Sendable {
+    case claudePlan
     case claudeHaiku
     case claudeSonnet
     case claudeOpus
@@ -14,7 +15,7 @@ enum NoteTranslator: String, CaseIterable, Sendable {
     case off
 
     static let defaultsKey = "noteTranslator"
-    static let `default`: NoteTranslator = .claudeHaiku
+    static let `default`: NoteTranslator = .claudePlan
 
     static func current(_ defaults: UserDefaults = .standard) -> NoteTranslator {
         defaults.string(forKey: defaultsKey).flatMap(NoteTranslator.init(rawValue:)) ?? .default
@@ -26,6 +27,7 @@ enum NoteTranslator: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
+        case .claudePlan: return "Claude, your plan (via Claude Code)"
         case .claudeHaiku: return "Claude Haiku (fast, cheapest)"
         case .claudeSonnet: return "Claude Sonnet"
         case .claudeOpus: return "Claude Opus (best)"
@@ -39,7 +41,7 @@ enum NoteTranslator: String, CaseIterable, Sendable {
         case .claudeHaiku: return "claude-haiku-5-5"
         case .claudeSonnet: return "claude-sonnet-5-5"
         case .claudeOpus: return "claude-opus-5-5"
-        case .apple, .off: return nil
+        case .claudePlan, .apple, .off: return nil
         }
     }
 }
@@ -102,6 +104,8 @@ enum NoteTranslationError: LocalizedError, Equatable {
     case truncated
     case badResponse
     case appleUnavailable
+    case claudeCodeMissing
+    case claudeCode(String)
 
     var errorDescription: String? {
         switch self {
@@ -111,6 +115,8 @@ enum NoteTranslationError: LocalizedError, Equatable {
         case .truncated: return "The translation was cut off"
         case .badResponse: return "Unexpected reply from Claude"
         case .appleUnavailable: return "Apple translation is not available"
+        case .claudeCodeMissing: return "Claude Code is not installed"
+        case .claudeCode(let message): return "Claude Code: \(message)"
         }
     }
 }
@@ -240,6 +246,94 @@ struct ClaudeTranslator: Sendable {
     }
 }
 
+/// English to Vietnamese through Claude Code, so the translation runs on
+/// the user's Claude plan instead of a paid API key. Claude Code has to be
+/// installed and signed in (`claude auth login`) once.
+struct ClaudeCodeTranslator: Sendable {
+    var chunkCharacters = 6000
+    var parallelRuns = 2
+    var timeout: Duration = .seconds(240)
+
+    static let schema = #"{"type":"object","properties":{"translations":{"type":"array","items":{"type":"string"}}},"required":["translations"],"additionalProperties":false}"#
+
+    static var executable: URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(home)/.claude/local/claude"]
+            .map(URL.init(fileURLWithPath:))
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static func arguments() -> [String] {
+        ["-p", "--model", "haiku", "--tools", "", "--no-session-persistence", "--output-format", "json",
+         "--system-prompt", ClaudeTranslator.systemPrompt, "--json-schema", schema]
+    }
+
+    func translate(_ texts: [String]) async throws -> [String] {
+        guard let executable = Self.executable else { throw NoteTranslationError.claudeCodeMissing }
+        let chunks = ClaudeTranslator.chunks(texts.indices, sizes: texts.map(\.count), limit: chunkCharacters)
+        var results = Array(repeating: "", count: texts.count)
+        for start in stride(from: 0, to: chunks.count, by: parallelRuns) {
+            let wave = chunks[start..<min(start + parallelRuns, chunks.count)]
+            try await withThrowingTaskGroup(of: (Range<Int>, [String]).self) { group in
+                for range in wave {
+                    let pieces = Array(texts[range])
+                    group.addTask {
+                        let output = try await Self.run(executable, input: pieces, timeout: timeout)
+                        return (range, try Self.translations(from: output, count: pieces.count))
+                    }
+                }
+                for try await (range, translated) in group { results.replaceSubrange(range, with: translated) }
+            }
+        }
+        return results
+    }
+
+    private static func run(_ executable: URL, input: [String], timeout: Duration) async throws -> Data {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments()
+        // An empty folder: no project instructions are picked up.
+        process.currentDirectoryURL = FileManager.default.temporaryDirectory
+        var environment = ProcessInfo.processInfo.environment
+        // A key in the environment would bill the API instead of the plan.
+        environment["ANTHROPIC_API_KEY"] = nil
+        environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
+        process.environment = environment
+        let stdin = Pipe(), stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: input))
+        try stdin.fileHandleForWriting.close()
+        let watchdog = Task {
+            try await Task.sleep(for: timeout)
+            if process.isRunning { process.terminate() }
+        }
+        defer { watchdog.cancel() }
+        let data = try await Task.detached { try stdout.fileHandleForReading.readToEnd() ?? Data() }.value
+        process.waitUntilExit()
+        return data
+    }
+
+    static func translations(from output: Data, count: Int) throws -> [String] {
+        guard let object = try? JSONSerialization.jsonObject(with: output) as? [String: Any] else {
+            throw NoteTranslationError.claudeCode("no reply")
+        }
+        if object["is_error"] as? Bool == true {
+            throw NoteTranslationError.claudeCode(object["result"] as? String ?? "failed")
+        }
+        var reply = object["structured_output"] as? [String: Any]
+        if reply == nil, let text = object["result"] as? String {
+            reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        }
+        guard let translations = reply?["translations"] as? [String], translations.count == count else {
+            throw NoteTranslationError.badResponse
+        }
+        return translations
+    }
+}
+
 /// Translates a saved article's English into Vietnamese, with whichever
 /// translator Settings names and Apple as the fallback.
 @MainActor
@@ -262,7 +356,15 @@ enum NoteArticleTranslation {
 
         var note: String?
         var lastError: Error?
-        if let model = translator.claudeModel {
+        if translator == .claudePlan {
+            do {
+                let texts = try await ClaudeCodeTranslator().translate(plan.segments)
+                return (bilingual(article, plan, texts), .translated(by: "Claude", note: nil))
+            } catch {
+                lastError = error
+                note = error.localizedDescription
+            }
+        } else if let model = translator.claudeModel {
             if let key = ClaudeAPIKeyStore.key() {
                 do {
                     let texts = try await ClaudeTranslator(apiKey: key, model: model).translate(plan.segments)

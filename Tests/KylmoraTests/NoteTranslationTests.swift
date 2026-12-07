@@ -136,13 +136,27 @@ struct NoteTranslationTests {
         }
     }
 
-    @Test("Haiku is the default translator")
+    @Test("Claude on the user's plan is the default translator")
     func defaultTranslator() throws {
         let defaults = try #require(UserDefaults(suiteName: "NoteTranslationTests"))
         defaults.removePersistentDomain(forName: "NoteTranslationTests")
-        #expect(NoteTranslator.current(defaults) == .claudeHaiku)
+        #expect(NoteTranslator.current(defaults) == .claudePlan)
         NoteTranslator.set(.apple, defaults)
         #expect(NoteTranslator.current(defaults) == .apple)
+    }
+
+    @Test("Claude Code replies are read from structured output, and errors are reported")
+    func claudeCodeReplies() throws {
+        func reply(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+        let structured = try reply(["is_error": false, "structured_output": ["translations": ["Một", "Hai"]]])
+        #expect(try ClaudeCodeTranslator.translations(from: structured, count: 2) == ["Một", "Hai"])
+        let text = try reply(["is_error": false, "result": #"{"translations":["Một"]}"#])
+        #expect(try ClaudeCodeTranslator.translations(from: text, count: 1) == ["Một"])
+        #expect(throws: NoteTranslationError.claudeCode("Not logged in")) {
+            try ClaudeCodeTranslator.translations(from: reply(["is_error": true, "result": "Not logged in"]), count: 1)
+        }
+        #expect(ClaudeCodeTranslator.arguments().contains("--json-schema"))
+        #expect(!ClaudeCodeTranslator.arguments().contains("--bare"))
     }
 
     @Test("Translation off leaves the article alone")
