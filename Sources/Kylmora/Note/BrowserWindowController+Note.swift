@@ -25,7 +25,11 @@ extension BrowserWindowController {
                 showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
                 return
             }
-            showNoteToast("Saved, translating to Vietnamese…", symbol: ToolbarLayout.addToNoteSymbol)
+            // Apple's on-device model takes about a minute for a long article,
+            // so say so: the English file is already there in the meantime.
+            let usesClaude = NoteTranslator.current().claudeModel != nil && ClaudeAPIKeyStore.key() != nil
+            showNoteToast(usesClaude ? "Saved, translating with Claude…"
+                : "Saved, translating with Apple (about a minute)…", symbol: ToolbarLayout.addToNoteSymbol)
             let (bilingual, outcome) = await NoteArticleTranslation.translate(article, in: window)
             switch outcome {
             case .notNeeded:

@@ -1,6 +1,9 @@
 import AppKit
 import Foundation
 import Security
+#if canImport(Translation)
+@preconcurrency import Translation
+#endif
 
 /// Who translates English articles saved with Add to Note.
 enum NoteTranslator: String, CaseIterable, Sendable {
@@ -287,7 +290,6 @@ enum NoteArticleTranslation {
     /// Apple's model sees link text without the link: it does not keep
     /// Markdown link syntax intact.
     private static func apple(_ texts: [String], in window: NSWindow?) async throws -> [String] {
-        guard let window else { throw NoteTranslationError.appleUnavailable }
         switch await NativeTranslation.availability(from: "en", to: "vi") {
         case .installed, .downloadable: break
         case .unsupported, .needsNewerMacOS: throw NoteTranslationError.appleUnavailable
@@ -295,6 +297,34 @@ enum NoteArticleTranslation {
         let plain = texts.map {
             $0.replacingOccurrences(of: #"!?\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
         }
+        #if canImport(Translation)
+        // macOS 26 hands out a session directly once the language pack is on
+        // this Mac. The SwiftUI route below never ran its task for a window
+        // the article was saved from, and the translation waited forever.
+        if #available(macOS 26.0, *), await NativeTranslation.availability(from: "en", to: "vi") == .installed {
+            return try await installedApple(plain)
+        }
+        #endif
+        guard let window else { throw NoteTranslationError.appleUnavailable }
         return try await NativeTranslation.translate(plain, from: "en", to: "vi", in: window) { _, _ in }
     }
+
+    #if canImport(Translation)
+    @available(macOS 26.0, *)
+    private nonisolated static func installedApple(_ texts: [String]) async throws -> [String] {
+        let session = TranslationSession(
+            installedSource: Locale.Language(identifier: "en"), target: Locale.Language(identifier: "vi")
+        )
+        var results: [String] = []
+        for range in TranslationBatch.ranges(count: texts.count) {
+            let requests = range.map { TranslationSession.Request(sourceText: texts[$0], clientIdentifier: String($0)) }
+            var byIndex: [Int: String] = [:]
+            for response in try await session.translations(from: requests) {
+                if let id = response.clientIdentifier, let index = Int(id) { byIndex[index] = response.targetText }
+            }
+            results += range.map { byIndex[$0] ?? texts[$0] }
+        }
+        return results
+    }
+    #endif
 }
