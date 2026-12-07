@@ -12,11 +12,34 @@ extension BrowserWindowController {
                 showNoteToast("No article found", symbol: "doc")
                 return
             }
+            let saver = NoteArticleSaver()
             do {
-                try NoteArticleSaver().save(article: article, url: url)
-                showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
+                // The original goes to disk first, so a slow or failed
+                // translation never loses the article.
+                try saver.save(article: article, url: url)
             } catch {
                 showNoteToast("Couldn't save", symbol: "exclamationmark.triangle")
+                return
+            }
+            guard NoteTranslator.current() != .off, BilingualMarkdown(article.markdown).isEnglish else {
+                showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
+                return
+            }
+            showNoteToast("Saved, translating to Vietnamese…", symbol: ToolbarLayout.addToNoteSymbol)
+            let (bilingual, outcome) = await NoteArticleTranslation.translate(article, in: window)
+            switch outcome {
+            case .notNeeded:
+                showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
+            case .translated(let by, let note):
+                do {
+                    try saver.save(article: bilingual, url: url)
+                    let detail = note.map { " (\($0))" } ?? ""
+                    showNoteToast("Saved with Vietnamese by \(by)\(detail)", symbol: ToolbarLayout.addToNoteSymbol)
+                } catch {
+                    showNoteToast("Couldn't save the translation", symbol: "exclamationmark.triangle")
+                }
+            case .failed(let reason):
+                showNoteToast("Saved in English. Translation failed: \(reason)", symbol: "exclamationmark.triangle")
             }
         }
     }

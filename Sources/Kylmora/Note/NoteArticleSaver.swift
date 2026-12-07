@@ -12,7 +12,7 @@ struct NoteArticleSaver: Sendable {
     private static let writeLock = NSLock()
 
     init(directory: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appending(path: "Documents/khanh/Web", directoryHint: .isDirectory)) {
+        .appending(path: "Documents/khanh/Source", directoryHint: .isDirectory)) {
         self.directory = directory
     }
 

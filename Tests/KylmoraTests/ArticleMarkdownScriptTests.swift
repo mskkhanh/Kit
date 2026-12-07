@@ -219,6 +219,32 @@ struct ArticleMarkdownScriptTests {
         #expect(await ArticleMarkdownScript.extract(in: webView) == nil)
     }
 
+    @Test("WebKit uses the Reader article, not a teaser card marked as an article")
+    func usesReaderArticle() async throws {
+        let teaser = "Teaser card text that is long enough to count as an article by itself, more than two hundred characters of words so the old rule would happily pick this card instead of the story that the reader is actually looking at on the page."
+        let webView = try await load("""
+        <div role="article"><p>\(teaser)</p></div>
+        <div class="story"><p>\(articleText)</p><p>\(articleText)</p></div>
+        """)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.markdown == "\(articleText)\n\n\(articleText)")
+    }
+
+    @Test("WebKit takes the open Reader view's article body")
+    func usesOpenReaderView() async throws {
+        let webView = try await load("""
+        <div role="article"><p>Something else entirely, a card that is not the story at all and should be ignored by the extractor when Reader is on.</p></div>
+        <main><p>\(articleText)</p><p>\(articleText)</p></main>
+        """)
+        ReaderModeController.shared.toggleReader(in: webView)
+        for _ in 0..<40 {
+            if try await webView.evaluateJavaScript("!!window.__kylmoraReaderActive", in: nil, contentWorld: .defaultClient) as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.markdown == "\(articleText)\n\n\(articleText)")
+    }
+
     private func load(_ html: String, url: URL = URL(string: "https://example.com/news/article")!) async throws -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()

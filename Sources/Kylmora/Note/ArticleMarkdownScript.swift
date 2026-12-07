@@ -29,7 +29,20 @@ enum ArticleMarkdownScript {
 
     private static let script = #"""
     (function (titleOnly) {
+      // Reader Mode first: the same choice of article the Reader view makes,
+      // read from the live page where innerText ignores what is not shown.
+      // When Reader is already on, its own article body is the source. The
+      // node is found again in the copy by its path, so the page is not touched.
+      const liveText = element => (element.innerText || element.textContent || '').trim();
+      const readerBody = window.__kylmoraReaderActive ? document.querySelector('.kylmora-body') : null;
+      const readerSource = readerBody || findArticle(document, liveText, 300) || document.body;
+      const readerPath = [];
+      for (let node = readerSource; node && node.parentNode && node !== document.documentElement; node = node.parentNode) {
+        readerPath.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+      }
       const doc = document.cloneNode(true);
+      let readerNode = readerSource ? doc.documentElement : null;
+      for (const index of readerPath) readerNode = readerNode?.childNodes[index] || null;
       const discard = [
         'script', 'style', 'noscript', 'nav', 'footer', 'aside', 'form', 'button',
         'input', 'select', 'textarea', 'svg', 'iframe', 'img', 'picture',
@@ -87,7 +100,10 @@ enum ArticleMarkdownScript {
       const message = post?.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
       const xTitle = focusedPost?.querySelector(x.title);
       const xArticle = x.body.map(selector => focusedPost?.querySelector(selector)).find(element => textOf(element));
-      const candidate = focusedPost || message || findArticle(doc, textOf, 199, true) || findArticle(doc, textOf, 0, true);
+      const readerArticle = readerNode && readerNode.nodeType === Node.ELEMENT_NODE && doc.contains(readerNode)
+        && textOf(readerNode).length >= 200 ? readerNode : null;
+      const candidate = focusedPost || message || readerArticle
+        || findArticle(doc, textOf, 199, true) || findArticle(doc, textOf, 0, true);
 
       const meta = selector => compact(doc.querySelector(selector)?.getAttribute('content') || '');
       const siteNames = [meta('meta[property="og:site_name"]'), meta('meta[name="application-name"]'),

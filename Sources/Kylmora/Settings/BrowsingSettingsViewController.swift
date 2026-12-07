@@ -38,6 +38,9 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
     private let tabFocus = NSButton(checkboxWithTitle: "Press Tab to highlight each item on a web page", target: nil, action: nil)
     private let escape = NSButton(checkboxWithTitle: "Prevent ESC from exiting full screen", target: nil, action: nil)
     private let customizeContextMenuButton = NSButton(title: "Customize Context Menu…", target: nil, action: nil)
+    private let noteTranslator = NSPopUpButton()
+    private let claudeKeyField = NSSecureTextField()
+    private let claudeKeyStatus = NSTextField(labelWithString: "")
 
     init(settings: Settings = .shared, session: BrowserSession? = nil) {
         self.settings = settings
@@ -148,6 +151,22 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         form.addSection("Context menu")
         form.addRow("Search engines, Copy Clean Link, and items to hide", customizeContextMenuButton)
         form.addNote("Configure 'Search for…' engines, 'Copy Clean Link', and remove unwanted items like Share, Services, or Speech.")
+
+        form.addSection("Add to Note")
+        noteTranslator.addItems(withTitles: NoteTranslator.allCases.map(\.title))
+        noteTranslator.target = self
+        noteTranslator.action = #selector(noteTranslatorChanged)
+        form.addRow("Translate English articles to Vietnamese", noteTranslator)
+        form.addNote("Every English article you add is saved with its Vietnamese translation under each paragraph. If Claude has no key or fails, Apple translates instead.")
+        claudeKeyField.placeholderString = "sk-ant-…"
+        claudeKeyField.translatesAutoresizingMaskIntoConstraints = false
+        claudeKeyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        let saveKey = NSButton(title: "Save Key", target: self, action: #selector(saveClaudeKey))
+        saveKey.bezelStyle = .rounded
+        form.addRow("Claude API key", [claudeKeyField, saveKey])
+        claudeKeyStatus.textColor = Style.Colors.secondaryText
+        form.addContinuation(claudeKeyStatus)
+        form.addNote("Kept in your Keychain. Save an empty field to remove it.")
     }
 
     private func reload() {
@@ -163,6 +182,8 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         fontStepper.integerValue = settings.minimumFontSize
         tabFocus.state = settings.tabFocusesLinks ? .on : .off
         escape.state = settings.preventsEscapeExitingFullScreen ? .on : .off
+        noteTranslator.selectItem(at: NoteTranslator.allCases.firstIndex(of: NoteTranslator.current()) ?? 0)
+        showClaudeKeyStatus()
         syncDependentControls()
     }
 
@@ -330,6 +351,23 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         guard control === fontSize else { return true }
         fontSize.integerValue = settings.minimumFontSize
         return true
+    }
+
+    @objc private func noteTranslatorChanged() {
+        let index = noteTranslator.indexOfSelectedItem
+        guard NoteTranslator.allCases.indices.contains(index) else { return }
+        NoteTranslator.set(NoteTranslator.allCases[index])
+    }
+
+    @objc private func saveClaudeKey() {
+        let saved = ClaudeAPIKeyStore.setKey(claudeKeyField.stringValue)
+        claudeKeyField.stringValue = ""
+        showClaudeKeyStatus(failed: !saved)
+    }
+
+    private func showClaudeKeyStatus(failed: Bool = false) {
+        claudeKeyStatus.stringValue = failed ? "Couldn't save the key to the Keychain."
+            : ClaudeAPIKeyStore.key() == nil ? "No key saved." : "A key is saved in the Keychain."
     }
 
     @objc private func openContextMenuSettings() {
