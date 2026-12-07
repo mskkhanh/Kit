@@ -315,6 +315,52 @@ struct SponsoredFeedAdFilteringTests {
         }
     }
 
+    @Test("9GAG's Taboola slots collapse while posts, videos, and comments stay visible")
+    func collapsesNineGagAdSlots() async throws {
+        let html = """
+            <!doctype html>
+            <div class="stream-container"><div class="list-container">
+              <article id="post" class="post-list-item"><video id="video" controls></video></article>
+            </div></div>
+            <div id="inline" class="inline-ad-container list-view"><section class="block-ad">
+              <div id="jsid-ad-container-inline_ad-4"></div><div class="asc-slot-container">Billboard</div>
+            </section></div>
+            <section class="sidebar"><div class="sidebar-content">
+              <section id="rail" class="block-ad"><div class="asc-slot-container"><div id="Desktop_RHS_Position_6-1">
+                <div id="taboola-pc-right-rail-thumbnail-1" class="trc_related_container">Sponsored by Taboola</div>
+              </div></div></section>
+              <div id="trending">Trending tags</div>
+            </div></section>
+            <div id="taboola-below-article-thumbnails" class="trc_related_container">You may like</div>
+            <section id="comments">Comments</section>
+            """
+        try await withContentRules { webView in
+            for (host, blocked) in [("9gag.com", true), ("www.9gag.com", true), ("9gag.com.example", false)] {
+                try await load(html, on: host, in: webView)
+                let visible = try await webView.evaluateJavaScript("""
+                    ['inline', 'rail', 'taboola-below-article-thumbnails', 'post', 'video', 'trending', 'comments']
+                        .map(id => document.getElementById(id).getClientRects().length > 0)
+                    """) as? [Bool]
+                #expect(visible == [!blocked, !blocked, !blocked, true, true, true, true])
+            }
+        }
+    }
+
+    @Test("Taboola requests are blocked on every site, its look-alike hosts are not")
+    func blocksTaboolaRequests() throws {
+        let filters = NineGagAdBlocking.rules.filter { $0.actionType == "block" }.map(\.urlFilter)
+        let matches = { (url: String) in
+            filters.contains { url.range(of: $0, options: .regularExpression) != nil }
+        }
+        #expect(matches("https://cdn.taboola.com/libtrc/9gagcom/loader.js"))
+        #expect(matches("https://trc.taboola.com/9gagcom/trc/3/json"))
+        #expect(matches("https://images.taboolasyndication.com/x.jpg"))
+        #expect(matches("https://taboola.com/"))
+        #expect(!matches("https://nottaboola.com/"))
+        #expect(!matches("https://9gag.com/gag/taboola.com/"))
+        #expect(NineGagAdBlocking.rules.filter { $0.actionType == "block" }.allSatisfy { $0.ifDomain == nil })
+    }
+
     @Test("GenK ad slots collapse around the article and preserve its media and related links")
     func collapsesGenKAdSlots() async throws {
         let html = """
