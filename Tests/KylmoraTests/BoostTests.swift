@@ -249,6 +249,87 @@ struct BoostTests {
         #expect(values == [true, true, true, true])
     }
 
+    @Test("Panels with color transitions, pale tints, oklch colors and white fades turn dark")
+    func missedLightSurfaces() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: BoostCoordinator.bootstrapSource(boosts: [], darkModeDefault: "on"),
+            injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 440), configuration: configuration)
+        let url = try #require(URL(string: "https://panels.test/"))
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><style>
+                body { background: white; color: #222; }
+                #fading { background: #f1f3f4; transition: all 0.6s; }
+                #pill { background: oklch(0.97 0.01 260); }
+                #cream { background: #fff8e1; }
+                #wash { background-image: linear-gradient(270deg, #d6d2e7, #e9e4f5); }
+                #brand { background: #1a73e8; color: white; }
+                #frosted { background: rgba(255, 255, 255, 0.8); }
+                #side::after { content: ''; display: block; height: 40px;
+                    background: linear-gradient(rgba(255, 255, 255, 0), white); }
+            </style>
+            <div id="fading">Listen</div><button id="pill">Advanced</button>
+            <div id="cream">Note</div><div id="wash">Box</div><div id="brand">Sign in</div><nav id="side">Contents</nav><div id="frosted">Menu</div>
+            """)
+        let ready = "location.hostname === 'panels.test' && document.readyState === 'complete'"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(try await view.evaluateJavaScript(ready) as? Bool == true)
+        let values = try await view.callAsyncJavaScript("""
+            const style = selector => getComputedStyle(document.querySelector(selector));
+            const settled = () => new Promise(resolve => setTimeout(resolve, 120));
+            await settled();
+            // A late class change restarts the page's fade; sampling must not stop it halfway.
+            document.querySelector('#fading').className = 'paused';
+            await settled();
+            const dark = selector => {
+                const [r, g, b] = style(selector).backgroundColor.match(/[\\d.]+/g).map(Number);
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b < 60;
+            };
+            return [
+                style('#fading').backgroundColor, dark('#pill'), dark('#cream'), style('#cream').color,
+                dark('#wash'), style('#wash').backgroundImage, style('#brand').backgroundColor,
+                getComputedStyle(document.querySelector('#side'), '::after').backgroundImage,
+                style('#frosted').backgroundColor
+            ];
+            """, arguments: [:], in: nil, contentWorld: .page) as? [AnyHashable]
+        #expect(values == [
+            "rgb(0, 0, 0)", true, true, "rgb(229, 231, 235)", true, "none", "rgb(26, 115, 232)", "none", "rgba(0, 0, 0, 0.8)"
+        ] as [AnyHashable])
+    }
+
+    @Test("The page body is dark before the first color pass finishes")
+    func noLightFlashWhileLoading() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: BoostCoordinator.bootstrapSource(boosts: [], darkModeDefault: "on"),
+            injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        // Reads the body color from an inline script, while the parser is still running.
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+        let url = try #require(URL(string: "https://loading.test/"))
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><style>body { background: white; } .wrap { background: #fff; }</style>
+            <body><div class="wrap"><p>Text</p></div>
+            <script>window.early = [getComputedStyle(document.body).backgroundColor,
+                getComputedStyle(document.querySelector('.wrap')).backgroundColor, document.readyState];</script>
+            </body>
+            """)
+        let ready = "location.hostname === 'loading.test' && document.readyState === 'complete'"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let early = try await view.evaluateJavaScript("window.early") as? [String]
+        #expect(early == ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "loading"])
+    }
+
 }
 
 @Suite("Dark Mode per website")
@@ -455,6 +536,9 @@ struct WebsiteDarkModeTests {
                 [...document.querySelectorAll('main h1, main a[href]')].map(element => {
                     element.removeAttribute('data-kylmora-dark-text');
                     element.parentElement.removeAttribute('data-kylmora-dark-text');
+                    // Recolored text does not transition; skip the site's fade back.
+                    getComputedStyle(element).color;
+                    element.getAnimations().forEach(animation => animation.finish());
                     const style = getComputedStyle(element);
                     return element.matches('a') ? [style.color, style.transitionProperty] : [style.color];
                 })
