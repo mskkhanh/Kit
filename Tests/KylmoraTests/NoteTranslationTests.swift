@@ -157,6 +157,7 @@ struct NoteTranslationTests {
         }
         #expect(ClaudeCodeTranslator.arguments().contains("--json-schema"))
         #expect(!ClaudeCodeTranslator.arguments().contains("--bare"))
+        #expect(ClaudeCodeTranslator.arguments().contains("--strict-mcp-config"))
     }
 
     @Test("Translation off leaves the article alone")

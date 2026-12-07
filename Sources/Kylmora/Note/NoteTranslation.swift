@@ -264,7 +264,11 @@ struct ClaudeCodeTranslator: Sendable {
     }
 
     static func arguments() -> [String] {
+        // No MCP servers, skills or settings: without these Claude Code sent
+        // about 88,000 tokens of its own context with every request, against
+        // about 2,500 for the article text itself.
         ["-p", "--model", "haiku", "--tools", "", "--no-session-persistence", "--output-format", "json",
+         "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
          "--system-prompt", ClaudeTranslator.systemPrompt, "--json-schema", schema]
     }
 
