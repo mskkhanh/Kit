@@ -397,11 +397,11 @@ final class SiteSettings {
     func userAgent(for url: URL?) -> String? {
         switch resolve(.userAgent, for: url) {
         case "safari":
-            return Self.desktopSafariUserAgent
+            return BrowserIdentity.safariUserAgent
         case "chrome":
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            return BrowserIdentity.chromeUserAgent()
         case "firefox":
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.6; rv:131.0) Gecko/20100101 Firefox/131.0"
+            return BrowserIdentity.firefoxUserAgent()
         case "custom":
             // The string on the Privacy pane; empty leaves WebKit's own.
             return settings.customUserAgent
@@ -417,20 +417,13 @@ final class SiteSettings {
         guard let host = url?.host()?.lowercased(),
               Self.safariCompatibilityHosts.contains(host),
               resolve(.userAgent, for: url) == "default", !prefersMobile(for: url) else { return nil }
-        return Self.desktopSafariUserAgent
+        return BrowserIdentity.safariUserAgent
     }
 
     private static let safariCompatibilityHosts: Set<String> = [
         "google.com", "www.google.com", "google.com.vn", "www.google.com.vn", "mail.google.com",
         "youtube.com", "www.youtube.com", "studio.youtube.com", "youtu.be"
     ]
-
-    private static let desktopSafariUserAgent: String = {
-        let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")
-            .flatMap(Bundle.init(url:))
-        let version = safari?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "18.6"
-        return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version) Safari/605.1.15"
-    }()
 
     func pageZoom(for url: URL?) -> CGFloat {
         CGFloat(Double(resolve(.pageZoom, for: url)) ?? 1)

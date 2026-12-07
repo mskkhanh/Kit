@@ -105,6 +105,8 @@ final class WebEnvironment {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore(for: identity)
         configuration.suppressesIncrementalRendering = false
+        // Say "Safari" like Safari does, or sites call Kit outdated.
+        configuration.applicationNameForUserAgent = BrowserIdentity.applicationName
 
         // The Browsing pane's per-web-view preferences.
         let settings = Settings.shared
