@@ -276,7 +276,8 @@ private final class StartPageIconScroller: NSScroller {
     }
 }
 
-/// An icon-only bookmark with its name available on hover and to VoiceOver.
+/// An icon-only bookmark with its name shown the instant the pointer is on
+/// it, and available to VoiceOver.
 @MainActor
 final class StartPageIconButton: NSButton {
     static let side: CGFloat = 39
@@ -288,6 +289,10 @@ final class StartPageIconButton: NSButton {
     private let isPrivate: Bool
     private let open: () -> Void
     private var requestedIcon = false
+    private var trackingArea: NSTrackingArea?
+
+    /// The name shown on hover, at once rather than after AppKit's delay.
+    var hoverLabel: String { link.title }
 
     init(link: StartPageModel.Link, isPrivate: Bool, menu: NSMenu, open: @escaping () -> Void) {
         self.link = link
@@ -298,7 +303,6 @@ final class StartPageIconButton: NSButton {
         isBordered = false
         imagePosition = .noImage
         translatesAutoresizingMaskIntoConstraints = false
-        toolTip = link.title
         setAccessibilityLabel(link.title)
         self.menu = menu
         target = self
@@ -328,6 +332,41 @@ final class StartPageIconButton: NSButton {
         guard !requestedIcon, !visibleRect.isEmpty else { return }
         requestedIcon = true
         favicon.show(for: link.url, in: nil, isPrivate: isPrivate)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingArea = installHoverTracking(replacing: trackingArea)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        InstantToolTip.shared.show(hoverLabel, below: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        InstantToolTip.shared.hide(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        InstantToolTip.shared.hide(for: self)
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        InstantToolTip.shared.hide(for: self)
+        super.rightMouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        InstantToolTip.shared.hide(for: self)
+        super.scrollWheel(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { InstantToolTip.shared.hide(for: self) }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     @objc private func activate() { open() }

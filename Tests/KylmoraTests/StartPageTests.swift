@@ -112,7 +112,7 @@ struct StartPageTests {
         view.configure(with: model)
         let icons = UITestSupport.descendants(of: view).compactMap { $0 as? StartPageIconButton }
         #expect(icons.map(\.link.title) == ["HN", "linear.app"])
-        #expect(icons.allSatisfy { $0.title.isEmpty && $0.toolTip == $0.link.title })
+        #expect(icons.allSatisfy { $0.title.isEmpty && $0.toolTip == nil && $0.hoverLabel == $0.link.title })
         #expect(view.rowCount == 3)
         #expect(!model.isEmpty)
         let headings = UITestSupport.textFields(in: view).map(\.stringValue)
@@ -196,6 +196,13 @@ struct StartPageTests {
         let bookmarkIconSize = bookmarkIcon.alignmentRect(forFrame: bookmarkIcon.frame).size
         #expect(bookmarkIconSize == NSSize(width: 24, height: 24))
         #expect(bookmarkIcon.imageScaling == .scaleProportionallyUpOrDown)
+        let hover = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        bookmark.mouseEntered(with: hover)
+        #expect(InstantToolTip.shared.visibleText == bookmark.link.title, "the name shows at once, no delay")
+        bookmark.mouseExited(with: hover)
+        #expect(InstantToolTip.shared.visibleText == nil)
         let bookmarkMenu = try rightClickMenu(
             at: NSPoint(x: bookmark.bounds.midX, y: bookmark.bounds.midY), in: bookmark, window: window
         )
