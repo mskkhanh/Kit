@@ -68,7 +68,7 @@ final class AddressField: NSView, NSTextFieldDelegate {
             field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.sideInset),
             field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.sideInset),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
-            pageMenuButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
+            pageMenuButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
             pageMenuButton.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         show(display: nil, url: nil)

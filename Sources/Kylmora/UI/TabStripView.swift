@@ -334,7 +334,15 @@ final class TabStripCell: NSView {
             updateLook()
         }
     }
-    var showsInlineAddress = false { didSet { refresh() } }
+    var showsInlineAddress = false {
+        didSet {
+            // In the address pill the page menu takes the left side, so
+            // close moves to the right, where it is easier to reach.
+            closeLeading.isActive = !showsInlineAddress
+            closeTrailing.isActive = showsInlineAddress
+            refresh()
+        }
+    }
     private var pressPoint: NSPoint?
     private var isDragging = false
 
@@ -345,6 +353,8 @@ final class TabStripCell: NSView {
     private let close = IconButton(symbolName: "xmark.circle.fill", label: "Close Tab", side: 24,
                                    symbolScale: Style.Metrics.compactTopBarScale)
     private var hovering = false
+    private lazy var closeLeading = close.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 18)
+    private lazy var closeTrailing = close.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -17)
 
     init(tab: Tab, isPrivate: Bool) {
         self.tab = tab
@@ -384,7 +394,7 @@ final class TabStripCell: NSView {
             title.trailingAnchor.constraint(lessThanOrEqualTo: audio.leadingAnchor, constant: -4),
             audio.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             audio.centerYAnchor.constraint(equalTo: centerYAnchor),
-            close.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            closeLeading,
             close.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         toolTip = tab.displayURL.absoluteString
