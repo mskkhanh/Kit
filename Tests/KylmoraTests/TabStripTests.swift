@@ -187,7 +187,7 @@ struct TabStripTests {
         #expect(close.isHidden)
         try send(.mouseMoved, to: cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil), in: window)
         #expect(!close.isHidden)
-        #expect(close.frame.midX < 25)
+        #expect(close.frame.midX > cell.bounds.maxX - 25)
 
         let favicon = try #require(inactiveCell.subviews.first(where: { $0 is FaviconImageView }))
         let faviconPoint = NSPoint(x: favicon.frame.midX, y: favicon.frame.midY)
@@ -260,7 +260,7 @@ struct TabStripTests {
         #expect(abs(iconRect.height - faviconSide) < 0.5)
         #expect(abs(address.frame.height - Style.Metrics.iconButtonSide * 0.75) < 0.5)
         #expect(abs(summary.frame.midX - address.bounds.midX) < 1)
-        #expect(summary.frame.maxX < address.pageMenuButton.frame.minX)
+        #expect(summary.frame.minX > address.pageMenuButton.frame.maxX)
         #expect(!summary.isHidden)
         let input = try #require(address.subviews.compactMap { $0 as? NSTextField }.first)
         #expect(input.isHidden)

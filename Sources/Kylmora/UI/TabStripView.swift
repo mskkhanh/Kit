@@ -334,15 +334,7 @@ final class TabStripCell: NSView {
             updateLook()
         }
     }
-    var showsInlineAddress = false {
-        didSet {
-            // In the address pill the page menu takes the left side, so
-            // close moves to the right, where it is easier to reach.
-            closeLeading.isActive = !showsInlineAddress
-            closeTrailing.isActive = showsInlineAddress
-            refresh()
-        }
-    }
+    var showsInlineAddress = false { didSet { refresh() } }
     private var pressPoint: NSPoint?
     private var isDragging = false
 
@@ -353,8 +345,6 @@ final class TabStripCell: NSView {
     private let close = IconButton(symbolName: "xmark.circle.fill", label: "Close Tab", side: 24,
                                    symbolScale: Style.Metrics.compactTopBarScale)
     private var hovering = false
-    private lazy var closeLeading = close.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 18)
-    private lazy var closeTrailing = close.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -17)
 
     init(tab: Tab, isPrivate: Bool) {
         self.tab = tab
@@ -385,16 +375,20 @@ final class TabStripCell: NSView {
         for view in [favicon, title, audio, close, emoji] { addSubview(view) }
 
         NSLayoutConstraint.activate([
-            favicon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 33),
+            favicon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             favicon.centerYAnchor.constraint(equalTo: centerYAnchor),
             emoji.centerXAnchor.constraint(equalTo: favicon.centerXAnchor),
             emoji.centerYAnchor.constraint(equalTo: favicon.centerYAnchor),
             title.leadingAnchor.constraint(equalTo: favicon.trailingAnchor, constant: 6),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.trailingAnchor.constraint(lessThanOrEqualTo: audio.leadingAnchor, constant: -4),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -2),
             audio.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             audio.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeLeading,
+            // Close sits on the right of every tab, where it is easiest to
+            // reach; in the selected tab's address pill the page menu takes
+            // the left side.
+            close.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -17),
             close.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         toolTip = tab.displayURL.absoluteString
@@ -411,7 +405,6 @@ final class TabStripCell: NSView {
         title.stringValue = tab.displayTitle
         emoji.stringValue = tab.emoji ?? ""
         title.isHidden = showsInlineAddress
-        audio.isHidden = showsInlineAddress || !tab.isPlayingAudio
         setAccessibilityLabel(tab.displayTitle)
         updateLook()
     }
@@ -431,6 +424,7 @@ final class TabStripCell: NSView {
         title.textColor = isActive ? .labelColor : .secondaryLabelColor
         title.font = .systemFont(ofSize: 12, weight: isActive ? .medium : .regular)
         close.isHidden = !hovering
+        audio.isHidden = showsInlineAddress || hovering || !tab.isPlayingAudio
         favicon.isHidden = showsInlineAddress || tab.emoji != nil
         emoji.isHidden = showsInlineAddress || tab.emoji == nil
         addressField?.setHovered(hovering)
