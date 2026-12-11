@@ -1711,6 +1711,14 @@ final class BrowserSession {
         await refreshBookmarkLibrary()
     }
 
+    /// Puts `bookmark` at `index` in `bookmarks`, the order the start page,
+    /// the bookmarks bar and the manager all list them in.
+    func moveBookmark(_ bookmark: Bookmark, toIndex index: Int) async throws {
+        guard let database else { throw BookmarkLibraryError.unavailable }
+        try await database.moveBookmark(url: bookmark.url, toIndex: index)
+        await refreshBookmarkLibrary()
+    }
+
     func removeBookmark(_ bookmark: Bookmark) async throws {
         guard let database else { throw BookmarkLibraryError.unavailable }
         try await database.removeBookmark(url: bookmark.url)

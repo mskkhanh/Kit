@@ -10,14 +10,16 @@ final class StartPageView: NSView {
     var onOpen: ((URL) -> Void)?
     var onRemoveBookmark: ((StartPageModel.Link) -> Void)?
     var onRequestMore: (() -> Void)?
+    /// A bookmark icon was dropped at a new place: the link, and the index it
+    /// now sits at in the bookmark list.
+    var onMoveBookmark: ((StartPageModel.Link, Int) -> Void)?
 
     private static let pageSize = 50
     private(set) var bookmarkLimit = 24
-    private(set) var historyLimit = 6
+    private(set) var historyLimit = 50
     private(set) var model = StartPageModel()
     private let scroll = NSScrollView()
     private let column = NSStackView()
-    private let wash = CAGradientLayer()
     private var bookmarkScroll: NSScrollView?
     private var bookmarkScrollTarget: CGFloat?
     private var historyMoreButton: NSButton?
@@ -28,11 +30,11 @@ final class StartPageView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // Always black, with light text: the appearance is forced to dark so
+        // the semantic label colors read on it in light mode too.
+        appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        wash.startPoint = CGPoint(x: 0.5, y: 1)
-        wash.endPoint = CGPoint(x: 0.5, y: 0)
-        layer?.addSublayer(wash)
+        layer?.backgroundColor = NSColor.black.cgColor
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -84,26 +86,14 @@ final class StartPageView: NSView {
     /// document fills from the top, like every other list in the app.
     var fillsFromTheTop: Bool { scroll.documentView?.isFlipped ?? false }
 
-    override func layout() {
-        super.layout()
-        wash.frame = CGRect(x: 0, y: bounds.height - 220, width: bounds.width, height: 220)
-    }
-
     func configure(with model: StartPageModel) {
         guard model != self.model || column.arrangedSubviews.isEmpty else { return }
         self.model = model
-        let tint = model.spaceColor ?? .controlAccentColor
-        wash.colors = [tint.withAlphaComponent(0.16).cgColor, tint.withAlphaComponent(0).cgColor]
 
         let bookmarkOrigin = bookmarkScrollTarget ?? bookmarkScroll?.contentView.bounds.minX ?? 0
         historyMoreButton = nil
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rowCount = 0
-
-        let heading = NSTextField(labelWithString: model.spaceName.isEmpty ? StartPage.title : model.spaceName)
-        heading.font = .systemFont(ofSize: 26, weight: .bold)
-        heading.textColor = .labelColor
-        column.addArrangedSubview(heading)
 
         if model.isPrivate {
             column.addArrangedSubview(note("Private Space: nothing is kept after these tabs close.", symbol: "eye.slash"))
@@ -119,9 +109,6 @@ final class StartPageView: NSView {
             more?.isEnabled = !isLoadingHistory
             historyMoreButton = more
             column.addArrangedSubview(section("History", history, more: more))
-        }
-        if !model.recentlyClosed.isEmpty {
-            column.addArrangedSubview(section("Recently closed", rows(Array(model.recentlyClosed.prefix(6)), symbol: "arrow.uturn.backward")))
         }
         if !model.readingList.isEmpty {
             column.addArrangedSubview(section("Reading list", rows(Array(model.readingList.prefix(5)), symbol: "book")))
@@ -197,7 +184,12 @@ final class StartPageView: NSView {
             return StartPageIconButton(link: link, isPrivate: model.isPrivate, menu: menu,
                                        open: { [weak self] in self?.onOpen?(link.url) })
         }
-        let row = NSStackView(views: buttons)
+        let row = StartPageIconRow(frame: .zero)
+        row.onMove = { [weak self] id, index in
+            guard let self, let link = self.model.bookmarks.first(where: { $0.id == id }) else { return }
+            self.onMoveBookmark?(link, index)
+        }
+        buttons.forEach { row.addArrangedSubview($0) }
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = StartPageIconButton.spacing
@@ -260,6 +252,84 @@ final class StartPageView: NSView {
     }
 }
 
+/// The bookmark icons in their strip. An icon dragged along it is dropped at
+/// the slot under the pointer, shown by a bar between the icons.
+@MainActor
+final class StartPageIconRow: NSStackView {
+    static let pasteboardType = NSPasteboard.PasteboardType("app.kylmora.start-page.bookmark")
+
+    /// The dragged icon's link id, and the index it moves to.
+    var onMove: ((String, Int) -> Void)?
+    private var dropSlot: Int?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([Self.pasteboardType])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("StartPageIconRow is created in code only")
+    }
+
+    private var icons: [StartPageIconButton] { arrangedSubviews.compactMap { $0 as? StartPageIconButton } }
+
+    /// Moves the icon with `id` to the slot before icon `slot` (0 to the count,
+    /// where the count is after the last one). Returns whether it moved.
+    @discardableResult
+    func moveIcon(withID id: String, toSlot slot: Int) -> Bool {
+        guard let from = icons.firstIndex(where: { $0.link.id == id }) else { return false }
+        // Removing the icon first shifts every later slot down by one.
+        let target = slot > from ? slot - 1 : slot
+        guard target != from else { return false }
+        onMove?(id, target)
+        return true
+    }
+
+    private func slot(for sender: NSDraggingInfo) -> Int? {
+        guard let id = sender.draggingPasteboard.string(forType: Self.pasteboardType),
+              icons.contains(where: { $0.link.id == id }) else { return nil }
+        let point = convert(sender.draggingLocation, from: nil)
+        return icons.firstIndex { point.x < $0.frame.midX } ?? icons.count
+    }
+
+    private func update(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let target = self.slot(for: sender)
+        if target != dropSlot {
+            dropSlot = target
+            needsDisplay = true
+        }
+        return target == nil ? [] : .move
+    }
+
+    private func clearDrop() {
+        guard dropSlot != nil else { return }
+        dropSlot = nil
+        needsDisplay = true
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { update(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { update(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { clearDrop() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { clearDrop() }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { dropSlot != nil }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { clearDrop() }
+        guard let slot = dropSlot, let id = sender.draggingPasteboard.string(forType: Self.pasteboardType) else { return false }
+        return moveIcon(withID: id, toSlot: slot)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let slot = dropSlot, let first = icons.first, let last = icons.last else { return }
+        let gap = StartPageIconButton.spacing
+        let x = slot < icons.count ? icons[slot].frame.minX - gap / 2 : last.frame.maxX + gap / 2
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: x - 1.5, y: first.frame.minY, width: 3, height: first.frame.height),
+                     xRadius: 1.5, yRadius: 1.5).fill()
+    }
+}
+
 /// The overlay scrollbar can cover part of a compact icon while scrolling.
 @MainActor
 private final class StartPageIconScroller: NSScroller {
@@ -279,7 +349,7 @@ private final class StartPageIconScroller: NSScroller {
 /// An icon-only bookmark with its name shown the instant the pointer is on
 /// it, and available to VoiceOver.
 @MainActor
-final class StartPageIconButton: NSButton {
+final class StartPageIconButton: NSButton, NSDraggingSource {
     static let side: CGFloat = 39
     static let spacing: CGFloat = 4
     static let pitch = side + spacing
@@ -290,6 +360,11 @@ final class StartPageIconButton: NSButton {
     private let open: () -> Void
     private var requestedIcon = false
     private var trackingArea: NSTrackingArea?
+    /// Where a press began, and whether it has become a drag. A press that
+    /// does not move opens the bookmark on release.
+    private var pressOrigin: NSPoint?
+    private var isDragging = false
+    private static let dragThreshold: CGFloat = 4
 
     /// The name shown on hover, at once rather than after AppKit's delay.
     var hoverLabel: String { link.title }
@@ -349,9 +424,51 @@ final class StartPageIconButton: NSButton {
         InstantToolTip.shared.hide(for: self)
     }
 
+    /// Not `super`: NSButton would run its own tracking loop and swallow the
+    /// drag. The click is taken on release instead, in `mouseUp`.
     override func mouseDown(with event: NSEvent) {
         InstantToolTip.shared.hide(for: self)
-        super.mouseDown(with: event)
+        pressOrigin = convert(event.locationInWindow, from: nil)
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !isDragging, let origin = pressOrigin else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - origin.x, point.y - origin.y) > Self.dragThreshold else { return }
+        isDragging = true
+        InstantToolTip.shared.hide(for: self)
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(link.id, forType: StartPageIconRow.pasteboardType)
+        let item = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        item.setDraggingFrame(bounds, contents: dragImage())
+        alphaValue = 0.4
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressOrigin = nil }
+        guard !isDragging, pressOrigin != nil else { return }
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { activate() }
+    }
+
+    private func dragImage() -> NSImage {
+        let image = NSImage(size: bounds.size)
+        if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
+            cacheDisplay(in: bounds, to: rep)
+            image.addRepresentation(rep)
+        }
+        return image
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .move
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        alphaValue = 1
+        pressOrigin = nil
+        isDragging = false
     }
 
     override func rightMouseDown(with event: NSEvent) {

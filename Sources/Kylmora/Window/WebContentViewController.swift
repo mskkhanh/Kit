@@ -257,16 +257,11 @@ final class WebContentViewController: NSViewController {
         startPageTask?.cancel()
         let space = session.activeSpace
         var model = view.model.isPrivate == space.isPrivate ? view.model : StartPageModel()
-        model.spaceName = session.usesSingleBrowsingCollection ? "Kit" : space.name
-        model.spaceColor = space.color
         model.isPrivate = space.isPrivate
         model.bookmarks = session.bookmarks.prefix(view.bookmarkLimit).map {
             StartPageModel.Link(id: String($0.id), url: $0.url, title: $0.title)
         }
         model.hasMoreBookmarks = session.bookmarks.count > view.bookmarkLimit
-        model.recentlyClosed = session.closedTabs.prefix(6).map {
-            StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title)
-        }
         model.readingList = ReadingListStore.shared.unreadItems.prefix(5).map {
             StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title)
         }
@@ -274,6 +269,17 @@ final class WebContentViewController: NSViewController {
         view.onRequestMore = { [weak self, weak tab] in
             guard let self, let tab, tab === self.session.activeTab else { return }
             self.refreshStartPage(for: tab)
+        }
+        view.onMoveBookmark = { [weak self, weak tab] link, index in
+            guard let self, let tab, tab === self.session.activeTab,
+                  let bookmark = self.session.bookmarks.first(where: { String($0.id) == link.id }) else { return }
+            Task {
+                do {
+                    try await self.session.moveBookmark(bookmark, toIndex: index)
+                } catch {
+                    self.session.showToast?(Toast(symbolName: "exclamationmark.circle", message: "Could not move the bookmark."))
+                }
+            }
         }
         view.onRemoveBookmark = { [weak self, weak tab] link in
             guard let self, let tab, tab === self.session.activeTab,

@@ -97,12 +97,10 @@ struct StartPageTests {
     func content() {
         let view = StartPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
         var model = StartPageModel()
-        model.spaceName = "Work"
         model.bookmarks = [
             StartPageModel.Link(id: "b1", url: URL(string: "https://news.ycombinator.com")!, title: "HN"),
             StartPageModel.Link(id: "b2", url: URL(string: "https://linear.app")!, title: "")
         ]
-        model.recentlyClosed = [StartPageModel.Link(id: "c1", url: URL(string: "https://a.example/1")!, title: "One")]
         model.readingList = [
             StartPageModel.Link(id: "r1", url: URL(string: "https://b.example/1")!, title: "Read me"),
             StartPageModel.Link(id: "r2", url: URL(string: "https://b.example/2")!, title: "And me")
@@ -113,12 +111,14 @@ struct StartPageTests {
         let icons = UITestSupport.descendants(of: view).compactMap { $0 as? StartPageIconButton }
         #expect(icons.map(\.link.title) == ["HN", "linear.app"])
         #expect(icons.allSatisfy { $0.title.isEmpty && $0.toolTip == nil && $0.hoverLabel == $0.link.title })
-        #expect(view.rowCount == 3)
+        #expect(view.rowCount == 2, "the two reading list rows; no closed tabs")
         #expect(!model.isEmpty)
         let headings = UITestSupport.textFields(in: view).map(\.stringValue)
         #expect(headings.contains("BOOKMARKS"))
         #expect(headings.contains("HISTORY"))
         #expect(!headings.contains("SHORTCUTS"))
+        #expect(!headings.contains("RECENTLY CLOSED"))
+        #expect(!headings.contains("WORK"), "no space name heading any more")
 
         var opened: URL?
         view.onOpen = { opened = $0 }
@@ -136,6 +136,44 @@ struct StartPageTests {
         let tab = session.newTab()
         #expect(tab.showsStartPage)
         #expect(tab.displayTitle == "New Tab")
+    }
+
+    @Test("The page is solid black, with light text, whatever the appearance")
+    func blackBackground() throws {
+        let view = StartPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        var model = StartPageModel()
+        model.bookmarks = [StartPageModel.Link(id: "b1", url: URL(string: "https://a.example/")!, title: "A")]
+        view.configure(with: model)
+
+        #expect(view.appearance?.name == .darkAqua)
+        let background = try #require(view.layer?.backgroundColor)
+        let color = try #require(NSColor(cgColor: background)?.usingColorSpace(.sRGB))
+        #expect(color.redComponent == 0 && color.greenComponent == 0 && color.blueComponent == 0)
+        #expect(color.alphaComponent == 1)
+        #expect(view.layer?.sublayers?.contains { $0 is CAGradientLayer } != true, "no tinted wash")
+    }
+
+    @Test("Dropping an icon on a slot moves it to that place in the list")
+    func dropSlots() throws {
+        let view = StartPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        var model = StartPageModel()
+        model.bookmarks = ["a", "b", "c"].map {
+            StartPageModel.Link(id: $0, url: URL(string: "https://\($0).example/")!, title: $0)
+        }
+        view.configure(with: model)
+        var moves: [(String, Int)] = []
+        view.onMoveBookmark = { link, index in moves.append((link.id, index)) }
+        let row = try #require(UITestSupport.descendants(of: view).compactMap { $0 as? StartPageIconRow }.first)
+
+        // The view is not reconfigured between these, so each drop is from [a, b, c].
+        #expect(row.moveIcon(withID: "c", toSlot: 0))      // to the front
+        #expect(row.moveIcon(withID: "a", toSlot: 3))      // past the last icon: the end of the list
+        #expect(!row.moveIcon(withID: "a", toSlot: 1), "the slot right after itself is the same place")
+        #expect(!row.moveIcon(withID: "b", toSlot: 1), "dropped where it already is")
+        #expect(!row.moveIcon(withID: "b", toSlot: 2), "the slot right after itself is the same place")
+        #expect(!row.moveIcon(withID: "missing", toSlot: 0))
+        #expect(moves.map(\.0) == ["c", "a"])
+        #expect(moves.map(\.1) == [0, 2])
     }
 
     @Test("Show more adds fifty bookmarks and history entries")
@@ -165,7 +203,7 @@ struct StartPageTests {
             UITestSupport.descendants(of: page).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
         }
 
-        try await waitUntil { page.model.bookmarks.count == 24 && page.model.history.count == 6 }
+        try await waitUntil { page.model.bookmarks.count == 24 && page.model.history.count == 50 }
         let firstHistory = page.model.history
         let initialBookmarks = page.model.bookmarks
         try #require(button("Show more bookmarks")).performClick(nil)
@@ -212,10 +250,8 @@ struct StartPageTests {
         #expect(!(try await database.bookmarkLibrary()).bookmarks.contains { $0.url == bookmark.link.url })
 
         try #require(button("Show more history")).performClick(nil)
-        try await waitUntil { page.model.history.count == 56 }
-        #expect(Array(page.model.history.prefix(6)) == firstHistory)
-        try #require(button("Show more history")).performClick(nil)
         try await waitUntil { page.model.history.count == 63 }
+        #expect(Array(page.model.history.prefix(50)) == firstHistory)
         #expect(button("Show more history") == nil)
 
         #expect(!UITestSupport.textFields(in: page).contains { $0.stringValue == "SHORTCUTS" })
@@ -247,13 +283,13 @@ struct StartPageLayoutTests {
     func aShortPageStaysUp() {
         // The failure this covers: content 300 points tall in an 800-point
         // window, sitting 500 points down.
-        let view = laidOut(StartPageModel(spaceName: "Work"))
+        let view = laidOut(StartPageModel())
         #expect(view.contentFrame.minY < 100, "content began \(view.contentFrame.minY) points down")
     }
 
     @Test("A full page starts at the top too")
     func aLongPageStartsAtTheTop() {
-        var model = StartPageModel(spaceName: "Work")
+        var model = StartPageModel()
         model.bookmarks = (0..<8).map {
             StartPageModel.Link(url: URL(string: "https://example\($0).com/")!, title: "Example \($0)")
         }
@@ -263,7 +299,7 @@ struct StartPageLayoutTests {
 
     @Test("Even with nothing to show, the page says something")
     func anEmptyPageIsNotBlank() {
-        let view = laidOut(StartPageModel(spaceName: "Work"))
+        let view = laidOut(StartPageModel())
         #expect(view.contentFrame.height > 0)
     }
 }
