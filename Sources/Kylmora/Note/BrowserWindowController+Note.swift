@@ -2,51 +2,110 @@ import WebKit
 
 extension BrowserWindowController {
     func addToNote(from webView: WKWebView?) {
-        guard let webView, let url = webView.url, ArticleMarkdownScript.isWebPage(url) else {
+        guard let webView else {
+            showNoteToast("No article found", symbol: "doc")
+            return
+        }
+        let pdfURL = Tab.pdfURL(in: webView)
+        guard let url = pdfURL ?? webView.url, pdfURL != nil || ArticleMarkdownScript.isWebPage(url) else {
             showNoteToast("No article found", symbol: "doc")
             return
         }
         Task { [weak self] in
             guard let self else { return }
+            if let pdfURL {
+                await saveNotePDF(from: pdfURL, in: webView)
+                return
+            }
             guard let article = await ArticleMarkdownScript.extract(in: webView), webView.url == url else {
                 showNoteToast("No article found", symbol: "doc")
                 return
             }
-            let saver = NoteArticleSaver()
-            do {
-                // The original goes to disk first, so a slow or failed
-                // translation never loses the article.
-                try saver.save(article: article, url: url)
-            } catch {
-                showNoteToast("Couldn't save", symbol: "exclamationmark.triangle")
-                return
-            }
-            guard NoteTranslator.current() != .off, BilingualMarkdown(article.markdown).isEnglish else {
-                showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
-                return
-            }
-            // Apple's on-device model takes about a minute for a long article,
-            // so say so: the English file is already there in the meantime.
-            let translator = NoteTranslator.current()
-            let usesClaude = translator == .claudePlan
-                || (translator.claudeModel != nil && ClaudeAPIKeyStore.key() != nil)
-            showNoteToast(usesClaude ? "Saved, translating with Claude…"
-                : "Saved, translating with Apple (about a minute)…", symbol: ToolbarLayout.addToNoteSymbol)
-            let (bilingual, outcome) = await NoteArticleTranslation.translate(article, in: window)
-            switch outcome {
-            case .notNeeded:
-                showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
-            case .translated(let by, let note):
-                do {
-                    try saver.save(article: bilingual, url: url)
-                    let detail = note.map { " (\($0))" } ?? ""
-                    showNoteToast("Saved with Vietnamese by \(by)\(detail)", symbol: ToolbarLayout.addToNoteSymbol)
-                } catch {
-                    showNoteToast("Couldn't save the translation", symbol: "exclamationmark.triangle")
+            await saveNoteArticle(article, url: url, isPDF: false)
+        }
+    }
+
+    private func saveNotePDF(from url: URL, in webView: WKWebView) async {
+        do {
+            let data = try await NotePDFSource.data(from: url, in: webView)
+            for attempt in 0...2 {
+                let password: String?
+                if attempt == 0 {
+                    password = nil
+                } else {
+                    guard let entered = await askForPDFPassword(retry: attempt == 2) else { return }
+                    password = entered
                 }
-            case .failed(let reason):
-                showNoteToast("Saved in English. Translation failed: \(reason)", symbol: "exclamationmark.triangle")
+                do {
+                    guard let article = try await NotePDFSource.article(
+                        from: data, sourceURL: url, password: password
+                    ) else {
+                        showNoteToast("This PDF is scanned (no text, needs OCR)", symbol: "doc")
+                        return
+                    }
+                    await saveNoteArticle(article, url: url, isPDF: true)
+                    return
+                } catch PDFMarkdown.ReadError.locked {
+                    if attempt == 2 {
+                        showNoteToast("Couldn't unlock this PDF", symbol: "exclamationmark.triangle")
+                    }
+                }
             }
+        } catch {
+            showNoteToast("Couldn't read this PDF", symbol: "exclamationmark.triangle")
+        }
+    }
+
+    private func askForPDFPassword(retry: Bool) async -> String? {
+        guard let window else { return nil }
+        let alert = NSAlert()
+        alert.messageText = retry ? "Wrong password" : "Unlock PDF"
+        alert.addButton(withTitle: "Unlock")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        defer { field.stringValue = "" }
+        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
+    }
+
+    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool) async {
+        let saver = NoteArticleSaver()
+        do {
+            // The original goes to disk before translation starts.
+            try saver.save(article: article, url: url)
+        } catch {
+            showNoteToast("Couldn't save", symbol: "exclamationmark.triangle")
+            return
+        }
+        if isPDF, NotePDFSource.exceedsTranslationLimit(article.markdown) {
+            showNoteToast("Saved to Note (too long to translate)", symbol: ToolbarLayout.addToNoteSymbol)
+            return
+        }
+        let translator = NoteTranslator.current()
+        guard translator != .off, BilingualMarkdown(article.markdown).isEnglish else {
+            showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
+            return
+        }
+        let usesClaude = translator == .claudePlan
+            || (translator.claudeModel != nil && ClaudeAPIKeyStore.key() != nil)
+        showNoteToast(usesClaude ? "Saved, translating with Claude…"
+            : "Saved, translating with Apple (about a minute)…", symbol: ToolbarLayout.addToNoteSymbol)
+        let (bilingual, outcome) = await NoteArticleTranslation.translate(article, in: window, translator: translator)
+        switch outcome {
+        case .notNeeded:
+            showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
+        case .translated(let by, let note):
+            do {
+                try saver.save(article: bilingual, url: url)
+                let detail = note.map { " (\($0))" } ?? ""
+                showNoteToast("Saved with Vietnamese by \(by)\(detail)", symbol: ToolbarLayout.addToNoteSymbol)
+            } catch {
+                showNoteToast("Couldn't save the translation", symbol: "exclamationmark.triangle")
+            }
+        case .failed(let reason):
+            showNoteToast("Saved in English. Translation failed: \(reason)", symbol: "exclamationmark.triangle")
         }
     }
 

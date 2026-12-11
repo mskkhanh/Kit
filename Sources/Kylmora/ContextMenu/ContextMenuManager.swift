@@ -150,7 +150,7 @@ final class ContextMenuManager: NSObject {
         // 7. Clean up consecutive and trailing/leading separators
         cleanSeparators(menu)
 
-        if ArticleMarkdownScript.isWebPage(webView.url) {
+        if ArticleMarkdownScript.isWebPage(webView.url) || Tab.pdfURL(in: webView) != nil {
             let index = hasFirstLoop ? 1 : 0
             let item = NSMenuItem(title: "Add to Note", action: noteAction, keyEquivalent: "")
             item.target = self
