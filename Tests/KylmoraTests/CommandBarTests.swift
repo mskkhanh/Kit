@@ -539,15 +539,19 @@ struct CommandBarViewTests {
         #expect(usedNewTab)
     }
 
-    @Test("The browser's New Tab prompt sends website-only results from its real field editor")
+    @Test("New Tab opens the start page and types website suggestions in the toolbar")
     func browserNewTabOnlySuggestsWebsites() async throws {
         let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent("kit-omnibox-\(UUID()).sqlite")
         defer { try? FileManager.default.removeItem(at: databaseURL) }
         let database = try BrowserDatabase(path: databaseURL)
         let site = try #require(URL(string: "https://www.youtube.com/"))
         try await database.recordVisit(url: site, title: "YouTube", key: AddressFormatter.display(site))
+        try await database.addBookmark(url: URL(string: "https://favorite.test")!, title: "Saved page")
         let (_, store) = TestSession.make()
-        let session = BrowserSession(database: database, sessionStore: store)
+        let defaults = try #require(UserDefaults(suiteName: "kylmora.start-page-test.\(UUID())"))
+        let session = BrowserSession(database: database, sessionStore: store, settings: Settings(defaults: defaults))
+        let oldTab = try #require(session.activeTab)
+        let count = session.activeSpace.tabs.count
         let controller = BrowserWindowController(session: session)
         let window = try #require(controller.window)
         let windowButtons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
@@ -557,10 +561,26 @@ struct CommandBarViewTests {
         let root = try #require(window.contentView)
         let bar = try #require(UITestSupport.descendants(of: root).compactMap { $0 as? CommandBar }.first)
         controller.newTab(nil)
-        defer { bar.close() }
-        let field = try #require(UITestSupport.textFields(in: bar).first { $0.delegate === bar })
+        defer { bar.close(); window.orderOut(nil) }
+        let newTab = try #require(session.activeTab)
+        #expect(newTab !== oldTab)
+        #expect(session.activeSpace.tabs.count == count + 1)
+        #expect(newTab.showsStartPage)
+        let page = try #require(newTab.contentOverlay as? StartPageView)
+        let address = try #require(UITestSupport.descendants(of: root).compactMap { $0 as? AddressField }.first)
+        let field = try #require(UITestSupport.textFields(in: address).first { $0.delegate === bar })
         #expect(field.placeholderString == "Search or enter address")
+        #expect(bar.visibleResults.isEmpty)
         let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(window.firstResponder === editor)
+        #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while (page.model.history.isEmpty || page.model.bookmarks.isEmpty)
+            && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(page.model.history.map(\.url).contains(site))
+        #expect(page.model.bookmarks.map(\.title).contains("Saved page"))
         func type(_ text: String) {
             field.stringValue = text
             editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
@@ -582,10 +602,12 @@ struct CommandBarViewTests {
         #expect(editor.string == "y")
         #expect(bar.inlineCompletionSuffix == "outube.com")
         #expect(bar.selectedIndex == 0)
-        var performed: CommandAction?
-        bar.onRun = { performed = $0 }
+        root.layoutSubtreeIfNeeded()
+        let row = try #require(UITestSupport.descendants(of: bar).compactMap { $0 as? CommandRowView }.first)
+        #expect(row.convert(row.bounds, to: nil).maxY <= address.convert(address.bounds, to: nil).minY)
         bar.submit()
-        #expect(performed == .openURL(site))
+        #expect(newTab.url == site)
+        #expect(session.activeSpace.tabs.count == count + 1)
     }
 
     @Test("Return with a row selected runs that row and nothing else")

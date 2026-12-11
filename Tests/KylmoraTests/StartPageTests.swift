@@ -6,6 +6,31 @@ import Testing
 @Suite("Start page")
 @MainActor
 struct StartPageTests {
+    private func rightClickMenu(at point: NSPoint, in view: NSView, window: NSWindow) throws -> NSMenu {
+        let root = try #require(window.contentView)
+        let location = view.convert(point, to: nil)
+        let event = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: location, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        ))
+        let target = root.hitTest(root.superview?.convert(location, from: nil) ?? location)
+        return try #require(target?.menu(for: event))
+    }
+
+    private func choose(_ title: String, in menu: NSMenu) throws {
+        let item = try #require(menu.item(withTitle: title))
+        let action = try #require(item.action)
+        #expect(NSApp.sendAction(action, to: item.target, from: item))
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(condition())
+    }
+
     @Test("The start page has an address of its own that nothing else matches")
     func address() {
         #expect(StartPage.isStartPage(StartPage.url))
@@ -68,45 +93,40 @@ struct StartPageTests {
         #expect(webView.backForwardList.backItem?.url == blank)
     }
 
-    @Test("The page shows pinned sites and most visited as tiles, closed tabs and reading list as rows")
+    @Test("The page shows bookmarks as icons, closed tabs and reading list as rows, and no shortcuts")
     func content() {
         let view = StartPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
         var model = StartPageModel()
         model.spaceName = "Work"
-        model.pinned = [
-            StartPageModel.Link(url: URL(string: "https://github.com")!, title: "GitHub"),
-            StartPageModel.Link(url: URL(string: "https://linear.app")!, title: "")
-        ]
-        model.topSites = [
-            StartPageModel.Link(url: URL(string: "https://github.com/x")!, title: "Pinned already"),
-            StartPageModel.Link(url: URL(string: "https://news.ycombinator.com")!, title: "HN"),
-            StartPageModel.Link(url: URL(string: "https://apple.com")!, title: "Apple")
+        model.bookmarks = [
+            StartPageModel.Link(id: "b1", url: URL(string: "https://news.ycombinator.com")!, title: "HN"),
+            StartPageModel.Link(id: "b2", url: URL(string: "https://linear.app")!, title: "")
         ]
         model.recentlyClosed = [StartPageModel.Link(id: "c1", url: URL(string: "https://a.example/1")!, title: "One")]
         model.readingList = [
             StartPageModel.Link(id: "r1", url: URL(string: "https://b.example/1")!, title: "Read me"),
             StartPageModel.Link(id: "r2", url: URL(string: "https://b.example/2")!, title: "And me")
         ]
-        #expect(model.pinned[1].title == "linear.app", "an empty title falls back to the host")
-        #expect(model.topSitesNotPinned.map(\.title) == ["HN", "Apple"], "a pinned host is not a top site too")
+        #expect(model.bookmarks[1].title == "linear.app", "an empty title falls back to the host")
 
         view.configure(with: model)
-        #expect(view.tileCount == 4)
+        let icons = UITestSupport.descendants(of: view).compactMap { $0 as? StartPageIconButton }
+        #expect(icons.map(\.link.title) == ["HN", "linear.app"])
+        #expect(icons.allSatisfy { $0.title.isEmpty && $0.toolTip == nil && $0.hoverLabel == $0.link.title })
         #expect(view.rowCount == 3)
         #expect(!model.isEmpty)
+        let headings = UITestSupport.textFields(in: view).map(\.stringValue)
+        #expect(headings.contains("BOOKMARKS"))
+        #expect(headings.contains("HISTORY"))
+        #expect(!headings.contains("SHORTCUTS"))
 
         var opened: URL?
         view.onOpen = { opened = $0 }
-        // Find a tile and press it.
-        func tiles(in view: NSView) -> [StartPageTile] {
-            view.subviews.flatMap { ($0 as? StartPageTile).map { [$0] } ?? tiles(in: $0) }
-        }
-        let tile = tiles(in: view).first { $0.link.title == "HN" }
-        tile?.activate()
+        icons.first { $0.link.title == "HN" }?.performClick(nil)
         #expect(opened == URL(string: "https://news.ycombinator.com"))
 
         view.configure(with: StartPageModel())
-        #expect(view.tileCount == 0)
+        #expect(UITestSupport.descendants(of: view).allSatisfy { !($0 is StartPageIconButton) })
         #expect(view.rowCount == 0)
     }
 
@@ -116,6 +136,89 @@ struct StartPageTests {
         let tab = session.newTab()
         #expect(tab.showsStartPage)
         #expect(tab.displayTitle == "New Tab")
+    }
+
+    @Test("Show more adds fifty bookmarks and history entries")
+    func paginate() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("kit-start-page-\(UUID()).sqlite")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let database = try BrowserDatabase(path: file)
+        for index in 0..<78 {
+            let url = URL(string: "https://bookmarks.test/\(index)")!
+            try await database.addBookmark(url: url, title: "Bookmark \(index)", at: Date(timeIntervalSince1970: Double(index)))
+        }
+        for index in 0..<63 {
+            let url = URL(string: "https://visits.test/\(index)")!
+            try await database.recordVisit(url: url, title: "Visit \(index)", key: AddressFormatter.display(url),
+                                           at: Date(timeIntervalSince1970: Double(index)))
+        }
+        let defaults = try #require(UserDefaults(suiteName: "kit-start-page-\(UUID())"))
+        let settings = Settings(defaults: defaults)
+        let session = BrowserSession(database: database, sessionStore: TestSession.make().1, settings: settings)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        defer { window.orderOut(nil) }
+        let tab = try #require(session.activeTab)
+        let page = try #require(tab.contentOverlay as? StartPageView)
+
+        func button(_ label: String) -> NSButton? {
+            UITestSupport.descendants(of: page).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+        }
+
+        try await waitUntil { page.model.bookmarks.count == 24 && page.model.history.count == 6 }
+        let firstHistory = page.model.history
+        let initialBookmarks = page.model.bookmarks
+        try #require(button("Show more bookmarks")).performClick(nil)
+        #expect(page.model.bookmarks.count == 74)
+        #expect(Array(page.model.bookmarks.prefix(24)) == initialBookmarks)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let strip = try #require(UITestSupport.descendants(of: page).compactMap { $0 as? NSScrollView }
+            .first { $0.accessibilityLabel() == "Bookmarks" })
+        let row = try #require(strip.documentView as? NSStackView)
+        #expect(row.orientation == .horizontal)
+        #expect(strip.scrollerStyle == .overlay)
+        #expect(row.arrangedSubviews.count == 74)
+        let bookmarkButtons = row.arrangedSubviews.compactMap { $0 as? NSButton }
+        #expect(bookmarkButtons.map(\.title) == Array(repeating: "", count: 74))
+        #expect(bookmarkButtons.map { $0.accessibilityLabel() } == page.model.bookmarks.map(\.title))
+        #expect(row.frame.height == 39)
+        #expect(row.frame.width > strip.contentView.bounds.width)
+        #expect(strip.contentView.bounds.minX > 0, "Bookmark row \(row.frame), visible rect \(strip.contentView.bounds)")
+        try #require(button("Show more bookmarks")).performClick(nil)
+        #expect(page.model.bookmarks.count == 78)
+        #expect(button("Show more bookmarks") == nil)
+
+        window.contentView?.layoutSubtreeIfNeeded()
+        let bookmark = try #require(UITestSupport.descendants(of: page).compactMap { $0 as? StartPageIconButton }
+            .first { $0.link.url.host() == "bookmarks.test"
+                && $0.visibleRect.contains(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY)) })
+        let bookmarkIcon = try #require(bookmark.subviews.compactMap { $0 as? FaviconImageView }.first)
+        let bookmarkIconSize = bookmarkIcon.alignmentRect(forFrame: bookmarkIcon.frame).size
+        #expect(bookmarkIconSize == NSSize(width: 24, height: 24))
+        #expect(bookmarkIcon.imageScaling == .scaleProportionallyUpOrDown)
+        let hover = try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        bookmark.mouseEntered(with: hover)
+        #expect(InstantToolTip.shared.visibleText == bookmark.link.title, "the name shows at once, no delay")
+        bookmark.mouseExited(with: hover)
+        #expect(InstantToolTip.shared.visibleText == nil)
+        let bookmarkMenu = try rightClickMenu(
+            at: NSPoint(x: bookmark.bounds.midX, y: bookmark.bounds.midY), in: bookmark, window: window
+        )
+        try choose("Delete Bookmark", in: bookmarkMenu)
+        try await waitUntil { page.model.bookmarks.count == 77 }
+        #expect(!page.model.bookmarks.contains { $0.id == bookmark.link.id })
+        #expect(!(try await database.bookmarkLibrary()).bookmarks.contains { $0.url == bookmark.link.url })
+
+        try #require(button("Show more history")).performClick(nil)
+        try await waitUntil { page.model.history.count == 56 }
+        #expect(Array(page.model.history.prefix(6)) == firstHistory)
+        try #require(button("Show more history")).performClick(nil)
+        try await waitUntil { page.model.history.count == 63 }
+        #expect(button("Show more history") == nil)
+
+        #expect(!UITestSupport.textFields(in: page).contains { $0.stringValue == "SHORTCUTS" })
     }
 }
 
@@ -151,7 +254,7 @@ struct StartPageLayoutTests {
     @Test("A full page starts at the top too")
     func aLongPageStartsAtTheTop() {
         var model = StartPageModel(spaceName: "Work")
-        model.topSites = (0..<8).map {
+        model.bookmarks = (0..<8).map {
             StartPageModel.Link(url: URL(string: "https://example\($0).com/")!, title: "Example \($0)")
         }
         let view = laidOut(model)

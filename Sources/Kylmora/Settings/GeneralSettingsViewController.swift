@@ -21,7 +21,6 @@ final class GeneralSettingsViewController: NSViewController {
     private let safeFiles = NSButton(checkboxWithTitle: "Open \u{201c}safe\u{201d} files after downloading", target: nil, action: nil)
     private let languagePopUp = NSPopUpButton()
     private let quitWarning = NSButton(checkboxWithTitle: "Show warning before quitting", target: nil, action: nil)
-    private let commandBarOnNewTab = NSButton(checkboxWithTitle: "Show address prompt before opening a new tab (⌘T)", target: nil, action: nil)
 
     /// The page in front, for "Set to Current Page". Nil when there is none.
     var currentPageURL: (() -> URL?)?
@@ -74,13 +73,6 @@ final class GeneralSettingsViewController: NSViewController {
         newTabsPopUp.target = self
         newTabsPopUp.action = #selector(newTabsChanged)
         form.addRow("New tabs open with", SettingsForm.fill(newTabsPopUp), symbol: "plus.circle")
-
-        commandBarOnNewTab.target = self
-        commandBarOnNewTab.action = #selector(commandBarOnNewTabChanged)
-        form.addRow(
-            "", commandBarOnNewTab, symbol: "command",
-            note: "Keeps the current page in view until you enter an address or choose a destination."
-        )
 
         homepageField.placeholderString = "https://"
         homepageField.target = self
@@ -191,7 +183,6 @@ final class GeneralSettingsViewController: NSViewController {
         quitWarning.state = settings.warnsBeforeQuitting ? .on : .off
         opensWithPopUp.selectItem(at: settings.restoresSession ? 0 : 1)
         newTabsPopUp.selectItem(withTitle: settings.newTabTarget.title)
-        commandBarOnNewTab.state = settings.openCommandBarOnNewTab ? .on : .off
         homepageField.stringValue = settings.homepageURL?.absoluteString ?? ""
         suspensionPopUp.selectItem(withTitle: Self.suspensionTitle(settings.tabSuspensionMinutes))
         archivePopUp.selectItem(withTitle: Self.archiveTitle(settings.tabArchiveHours))
@@ -260,10 +251,6 @@ final class GeneralSettingsViewController: NSViewController {
         let index = newTabsPopUp.indexOfSelectedItem
         guard NewTabTarget.allCases.indices.contains(index) else { return }
         settings.newTabTarget = NewTabTarget.allCases[index]
-    }
-
-    @objc private func commandBarOnNewTabChanged() {
-        settings.openCommandBarOnNewTab = commandBarOnNewTab.state == .on
     }
 
     @objc private func homepageCommitted() {

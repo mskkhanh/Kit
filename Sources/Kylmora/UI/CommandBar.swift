@@ -46,22 +46,8 @@ enum CommandBarMetrics {
     static let typingDelay = Duration.milliseconds(90)
 }
 
-/// The command bar: a floating launcher over the page, opened with Cmd-L.
-///
-/// It exists because the sidebar has no address bar, and removing Kylmora's
-/// without a replacement would leave no way to type an address. So this is not
-/// decoration -- it is the omnibox, moved out of the chrome and into a surface
-/// that is only present while it is being used.
-///
-/// Two things follow from that and shape the whole component. It is *modal
-/// while open*: it covers the page, swallows the click that dismisses it, and
-/// takes the keyboard. And it is *transient*: it stores nothing between
-/// openings, hands first responder back to whatever had it, and collapses to a
-/// single row the moment it has nothing to show.
-///
-/// Like the rest of `UI/` it never sees the session. It is given an
-/// async provider that returns rows and a handler that performs one; ranking
-/// lives in `CommandRanker`, which is pure and tested.
+/// The shared address editor and results list. The field can sit in the
+/// launcher or in the selected tab's address bar with suggestions below it.
 @MainActor
 final class CommandBar: NSView, NSTextFieldDelegate {
     /// Supplies rows for a query. Async because history is a database read;
@@ -78,6 +64,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     /// rather than two, but it never navigates: it has no session to navigate.
     var onRun: ((CommandAction) -> Void)?
     var onRemoveHistorySuggestion: ((URL) async -> Void)?
+    var onCloseInline: (() -> Void)?
 
     private let shadowHost = NSView()
     private let panel = NSView()
@@ -96,6 +83,18 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private let rowsStack = NSStackView()
     private let resultsContainer = NSStackView()
     private lazy var collapsedResultsHeight = resultsContainer.heightAnchor.constraint(equalToConstant: 0)
+    private weak var inlineAddress: AddressField?
+    private var inlineConstraints: [NSLayoutConstraint] = []
+    private lazy var floatingConstraints = [
+        shadowHost.centerXAnchor.constraint(equalTo: centerXAnchor),
+        shadowHost.topAnchor.constraint(equalTo: topAnchor, constant: CommandBarMetrics.topInset),
+        panelWidth,
+        fieldRow.topAnchor.constraint(equalTo: panel.topAnchor),
+        fieldRow.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+        fieldRow.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+        fieldRow.heightAnchor.constraint(equalToConstant: CommandBarMetrics.fieldHeight),
+        resultsContainer.topAnchor.constraint(equalTo: fieldRow.bottomAnchor)
+    ]
 
     private var queryTask: Task<Void, Never>?
     private var resultsQuery: String?
@@ -123,7 +122,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// Whether this opening was triggered to create a new tab (e.g. Cmd-T).
+    /// Whether the selected URL should open in a separate tab.
     private(set) var isNewTabMode = false
 
     var queryText: String { field.stringValue }
@@ -181,27 +180,17 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         panel.addSubview(resultsContainer)
 
         NSLayoutConstraint.activate([
-            shadowHost.centerXAnchor.constraint(equalTo: centerXAnchor),
-            shadowHost.topAnchor.constraint(
-                equalTo: topAnchor,
-                constant: CommandBarMetrics.topInset
-            ),
-            panelWidth,
-
             panel.topAnchor.constraint(equalTo: shadowHost.topAnchor),
             panel.leadingAnchor.constraint(equalTo: shadowHost.leadingAnchor),
             panel.trailingAnchor.constraint(equalTo: shadowHost.trailingAnchor),
             panel.bottomAnchor.constraint(equalTo: shadowHost.bottomAnchor),
 
-            fieldRow.topAnchor.constraint(equalTo: panel.topAnchor),
-            fieldRow.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
-            fieldRow.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
-            resultsContainer.topAnchor.constraint(equalTo: fieldRow.bottomAnchor),
             resultsContainer.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
             resultsContainer.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
             resultsContainer.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
             collapsedResultsHeight
         ])
+        NSLayoutConstraint.activate(floatingConstraints)
     }
 
     private func buildFieldRow() {
@@ -253,7 +242,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             completionLabel.leadingAnchor.constraint(equalTo: field.leadingAnchor),
             completionLabel.trailingAnchor.constraint(equalTo: field.trailingAnchor),
             completionLabel.firstBaselineAnchor.constraint(equalTo: field.firstBaselineAnchor),
-            fieldRow.heightAnchor.constraint(equalToConstant: CommandBarMetrics.fieldHeight),
             leadingInput,
             trailingInput,
             field.centerYAnchor.constraint(equalTo: fieldRow.centerYAnchor),
@@ -321,6 +309,40 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     /// Opens the bar with `text` selected, so the first keystroke replaces it.
     func open(text: String = "", openInNewTab: Bool = false, websiteOnly: Bool = false) {
+        if inlineAddress != nil { close() }
+        present(text: text, openInNewTab: openInNewTab, websiteOnly: websiteOnly)
+    }
+
+    /// Uses the actual toolbar address bar for input and opens only the results
+    /// list below it once the user starts typing.
+    func openInline(in address: AddressField) -> Bool {
+        close()
+        guard address.window === window, window != nil, !address.isHiddenOrHasHiddenAncestor else { return false }
+        inlineAddress = address
+        NSLayoutConstraint.deactivate(floatingConstraints)
+        fieldRow.removeFromSuperview()
+        address.addSubview(fieldRow, positioned: .below, relativeTo: address.pageMenuButton)
+        address.setEditing(true)
+        field.font = Style.Fonts.body
+        completionLabel.font = field.font
+        inlineConstraints = [
+            fieldRow.topAnchor.constraint(equalTo: address.topAnchor),
+            fieldRow.leadingAnchor.constraint(equalTo: address.leadingAnchor),
+            fieldRow.trailingAnchor.constraint(equalTo: address.trailingAnchor, constant: -16),
+            fieldRow.bottomAnchor.constraint(equalTo: address.bottomAnchor),
+            shadowHost.topAnchor.constraint(equalTo: address.bottomAnchor),
+            shadowHost.leadingAnchor.constraint(equalTo: address.leadingAnchor),
+            shadowHost.widthAnchor.constraint(equalTo: address.widthAnchor),
+            resultsContainer.topAnchor.constraint(equalTo: panel.topAnchor)
+        ]
+        NSLayoutConstraint.activate(inlineConstraints)
+        present(text: address.editableAddress, openInNewTab: false, websiteOnly: true)
+        if fieldHasFocus { return true }
+        close()
+        return false
+    }
+
+    private func present(text: String, openInNewTab: Bool, websiteOnly: Bool) {
         isNewTabMode = openInNewTab
         self.websiteOnly = websiteOnly || openInNewTab
         if !isOpen {
@@ -341,10 +363,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         if !text.isEmpty { scheduleQuery(for: text) }
     }
 
-    /// Hides the bar and gives focus back. Everything typed is discarded: the
-    /// bar is a question, and a question that is dismissed has no answer worth
-    /// keeping until next time.
-    func close() {
+    /// Hides the bar, clears the input, and returns focus when it still owns it.
+    func close(restoreFocus: Bool = true) {
         guard isOpen else { return }
         isNewTabMode = false
         websiteOnly = false
@@ -354,7 +374,21 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         setSiteSearch(nil)
         field.stringValue = ""
         setResults([])
-        restoreResponder()
+        if restoreFocus { restoreResponder() }
+        previousResponder = nil
+        if let address = inlineAddress {
+            inlineAddress = nil
+            NSLayoutConstraint.deactivate(inlineConstraints)
+            inlineConstraints.removeAll()
+            fieldRow.removeFromSuperview()
+            panel.addSubview(fieldRow)
+            NSLayoutConstraint.activate(floatingConstraints)
+            field.font = .systemFont(ofSize: CommandBarMetrics.queryFontSize)
+            completionLabel.font = field.font
+            address.setEditing(false)
+            shadowHost.isHidden = false
+            onCloseInline?()
+        }
     }
 
     /// Cmd-L: open the bar; close it if it is open and being typed into; and
@@ -412,8 +446,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     }
 
     private func rebuildRows() {
-        let fitting = Self.maximumVisibleRows(inHeight: bounds.height)
-        visibleResults = Array(results.prefix(fitting))
+        visibleResults = Array(results.prefix(fittingRows))
 
         for view in rowsStack.arrangedSubviews {
             rowsStack.removeArrangedSubview(view)
@@ -433,6 +466,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             row.widthAnchor.constraint(equalTo: rowsStack.widthAnchor).isActive = true
         }
         let collapsed = visibleResults.isEmpty
+        shadowHost.isHidden = inlineAddress != nil && collapsed
         if resultsContainer.isHidden != collapsed {
             if !collapsed { collapsedResultsHeight.isActive = false }
             divider.isHidden = collapsed
@@ -448,9 +482,11 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     /// window. A launcher whose list runs off the screen is worse than a
     /// shorter list, and this is cheaper and steadier than a scroll view for a
     /// list that is capped at eight rows anyway.
-    static func maximumVisibleRows(inHeight height: CGFloat) -> Int {
-        let chrome = CommandBarMetrics.topInset
-            + CommandBarMetrics.fieldHeight
+    static func maximumVisibleRows(
+        inHeight height: CGFloat,
+        inputInset: CGFloat = CommandBarMetrics.topInset + CommandBarMetrics.fieldHeight
+    ) -> Int {
+        let chrome = inputInset
             + CommandBarMetrics.dividerHeight
             + CommandBarMetrics.listInset * 2
             + CommandBarMetrics.bottomGap
@@ -458,6 +494,12 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         guard available > 0 else { return 0 }
         let pitch = CommandBarMetrics.rowHeight + CommandBarMetrics.rowSpacing
         return max(0, Int((available + CommandBarMetrics.rowSpacing) / pitch))
+    }
+
+    private var fittingRows: Int {
+        guard let address = inlineAddress else { return Self.maximumVisibleRows(inHeight: bounds.height) }
+        let addressFrame = convert(address.bounds, from: address)
+        return Self.maximumVisibleRows(inHeight: bounds.height, inputInset: max(0, bounds.maxY - addressFrame.minY))
     }
 
     private func updatePanelWidth() {
@@ -471,7 +513,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     override func layout() {
         updatePanelWidth()
         super.layout()
-        let expected = min(Self.maximumVisibleRows(inHeight: bounds.height), results.count)
+        let expected = min(fittingRows, results.count)
         if expected != visibleResults.count { rebuildRows() }
     }
 
@@ -667,6 +709,18 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     // MARK: - Events
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return inlineAddress != nil && hit === self ? nil : hit
+    }
+
+    func closeInlineIfOutside(_ location: NSPoint) {
+        guard let address = inlineAddress, !address.bounds.contains(address.convert(location, from: nil)) else { return }
+        if shadowHost.isHidden || !shadowHost.bounds.contains(shadowHost.convert(location, from: nil)) {
+            close()
+        }
+    }
+
     /// A click that lands on the bar and not on the panel is a click outside
     /// the panel, because the panel is the only thing on it.
     override func mouseDown(with event: NSEvent) {
@@ -734,6 +788,14 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             return
         }
         scheduleQuery(for: field.stringValue)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard isOpen, inlineAddress != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.inlineAddress != nil, !self.fieldHasFocus else { return }
+            self.close(restoreFocus: false)
+        }
     }
 
     /// The keyboard contract, in one place: arrows move the selection, Return

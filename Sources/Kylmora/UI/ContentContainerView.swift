@@ -24,6 +24,12 @@ final class ContentContainerView: NSView {
     private var pointerIsOverToolbar = false
     private var toolbarTrackingArea: NSTrackingArea?
 
+    var showsToolbarForAddressEditing = false {
+        didSet {
+            if showsToolbarForAddressEditing != oldValue { updateToolbarVisibility() }
+        }
+    }
+
     func setToolbarVisibility(hidden: Bool, automaticallyHides: Bool) {
         guard hidden != hidesToolbar || automaticallyHides != automaticallyHidesToolbar else { return }
         hidesToolbar = hidden
@@ -46,7 +52,8 @@ final class ContentContainerView: NSView {
     }
 
     private func updateToolbarVisibility() {
-        let hidden = showsVideoOnly || hidesToolbar || (automaticallyHidesToolbar && !pointerIsOverToolbar)
+        let hidden = !showsToolbarForAddressEditing
+            && (showsVideoOnly || hidesToolbar || (automaticallyHidesToolbar && !pointerIsOverToolbar))
         topBar.isHidden = hidden
         topBarTopConstraint.constant = hidden ? -Style.Metrics.compactTopBarHeight : 0
     }

@@ -21,6 +21,21 @@ enum URLResolver {
         explicitScheme(of: text) != nil || looksLikeHost(text)
     }
 
+    /// An address to save as a web shortcut, without falling back to a search.
+    static func webAddress(_ input: String) -> URL? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url: URL?
+        if let scheme = explicitScheme(of: text) {
+            guard scheme == "https" || scheme == "http" else { return nil }
+            url = URL(string: text)
+        } else {
+            guard looksLikeHost(text) else { return nil }
+            url = URL(string: "\(defaultScheme(for: text))://\(text)")
+        }
+        guard let url, let host = url.host(), !host.isEmpty else { return nil }
+        return url
+    }
+
     /// As above, with quick searches: a first word that is an engine's
     /// keyword, followed by anything, searches that engine instead.
     static func resolve(_ input: String, using engine: SearchEngine, engines: [SearchEngine]) -> URL? {

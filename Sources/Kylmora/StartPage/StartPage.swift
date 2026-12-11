@@ -31,19 +31,14 @@ struct StartPageModel: Equatable {
     var spaceName: String = ""
     var spaceColor: NSColor?
     var isPrivate = false
-    var pinned: [Link] = []
-    var topSites: [Link] = []
+    var bookmarks: [Link] = []
+    var hasMoreBookmarks = false
+    var history: [Link] = []
+    var hasMoreHistory = false
     var recentlyClosed: [Link] = []
     var readingList: [Link] = []
 
-    var isEmpty: Bool { pinned.isEmpty && topSites.isEmpty && recentlyClosed.isEmpty && readingList.isEmpty }
-
-    /// Top sites that are not already pinned, so a site is never shown twice.
-    var topSitesNotPinned: [Link] {
-        let pinnedHosts = Set(pinned.compactMap { $0.url.host() })
-        return topSites.filter { site in
-            guard let host = site.url.host() else { return true }
-            return !pinnedHosts.contains(host)
-        }
+    var isEmpty: Bool {
+        bookmarks.isEmpty && history.isEmpty && recentlyClosed.isEmpty && readingList.isEmpty
     }
 }

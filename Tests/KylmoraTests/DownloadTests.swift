@@ -418,7 +418,7 @@ struct DownloadsToolbarTests {
         #expect(DownloadsToolbarButton.combinedPercent([small, Progress(totalUnitCount: -1)]) == nil)
     }
 
-    @Test("A finished transfer leaves a visible completion state and sends one notification")
+    @Test("A finished transfer leaves a visible completion state in the toolbar")
     func finishedDownload() {
         let path = FileManager.default.temporaryDirectory.appending(path: "Kit-download-test-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: path) }
@@ -429,10 +429,8 @@ struct DownloadsToolbarTests {
             destination: URL(filePath: "/tmp/sample.txt"), state: .finished,
             startedAt: .now, finishedAt: .now, byteCount: 10
         ))
-        var completedFiles: [String] = []
-        button.bind(to: manager) { completedFiles.append($0.filename) }
+        button.bind(to: manager)
         manager.changes.send(.download(file))
-        #expect(completedFiles == ["sample.txt"])
         #expect(button.accessibilityLabel() == "Downloads")
         #expect(button.accessibilityValue() as? String == "Download complete")
     }

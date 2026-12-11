@@ -29,7 +29,7 @@ final class PasswordsSettingsViewController: NSViewController {
         let form = SettingsForm()
         view = form
 
-        form.addNote("Kit stores saved website logins in the macOS Keychain.")
+        form.addNote("Kit keeps saved logins in its own encrypted vault, locked with a key in your macOS Keychain.")
         form.addRow("", useKeychain)
 
         for box in [useKeychain, offerAutofill, offerSave, submitAutomatically, useTouchID] {
@@ -44,12 +44,16 @@ final class PasswordsSettingsViewController: NSViewController {
         form.addContinuation(useTouchID)
         form.addContinuation(manage)
 
+        form.addSection("Apple Passwords")
+        let importButton = NSButton(title: "Import from Passwords App\u{2026}", target: self, action: #selector(importFromPasswordsApp))
+        importButton.bezelStyle = .rounded
+        form.addRow("Import", importButton)
         if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Passwords") != nil {
-            form.addSection("Apple Passwords")
             let openPasswords = NSButton(title: "Open Passwords", target: self, action: #selector(openApplePasswords))
             openPasswords.bezelStyle = .rounded
-            form.addRow("Passwords app", openPasswords)
+            form.addContinuation(openPasswords)
         }
+        form.addNote("Apple does not let other browsers read the Passwords app directly. Export from Passwords (File > Export All Passwords) and import the file here; Kit copies the logins into its vault. Changes you make later in Passwords do not reach Kit until you import again.")
 
         form.addSection("Identities and cards")
         for box in [identityAutofill, cardAutofill] {
@@ -107,6 +111,10 @@ final class PasswordsSettingsViewController: NSViewController {
         controller.window?.makeKeyAndOrderFront(self)
     }
 
+    @objc private func importFromPasswordsApp() {
+        PasswordImportFlow.run(from: view.window)
+    }
+
     @objc private func openApplePasswords() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Passwords") else { return }
         NSWorkspace.shared.open(url)
@@ -114,14 +122,16 @@ final class PasswordsSettingsViewController: NSViewController {
 
 }
 
-/// A small window listing the logins Kylmora has saved to the Keychain, with a way
-/// to remove one. Passwords are never shown in the list -- only which sites and
+/// A small window listing the logins in Kit's vault, with a filter and a way to
+/// remove them. Passwords are never shown in the list -- only which sites and
 /// usernames are stored.
 @MainActor
-final class PasswordsManagerWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
-    private var credentials: [PasswordCredential] = []
+final class PasswordsManagerWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    private var credentials: [VaultLogin] = []
     private let tableView = NSTableView()
     private let empty = NSTextField(labelWithString: "No saved passwords yet.")
+    private let search = NSSearchField()
+    private let count = NSTextField(labelWithString: "")
 
     init() {
         let window = NSWindow(
@@ -152,6 +162,11 @@ final class PasswordsManagerWindowController: NSWindowController, NSTableViewDat
         tableView.addTableColumn(host)
         tableView.addTableColumn(user)
         tableView.usesAlternatingRowBackgroundColors = true
+        tableView.allowsMultipleSelection = true
+        search.placeholderString = "Search websites and usernames"
+        search.delegate = self
+        search.translatesAutoresizingMaskIntoConstraints = false
+        count.textColor = .secondaryLabelColor
         tableView.dataSource = self
         tableView.delegate = self
 
@@ -169,16 +184,22 @@ final class PasswordsManagerWindowController: NSWindowController, NSTableViewDat
         let done = NSButton(title: "Done", target: self, action: #selector(closeWindow))
         done.bezelStyle = .rounded
         done.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [remove, NSView(), done])
+        let importButton = NSButton(title: "Import\u{2026}", target: self, action: #selector(importLogins))
+        importButton.bezelStyle = .rounded
+        let buttons = NSStackView(views: [remove, importButton, count, NSView(), done])
         buttons.orientation = .horizontal
         buttons.translatesAutoresizingMaskIntoConstraints = false
 
         let container = NSView()
+        container.addSubview(search)
         container.addSubview(scroll)
         container.addSubview(empty)
         container.addSubview(buttons)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            search.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            search.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            search.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
@@ -189,6 +210,7 @@ final class PasswordsManagerWindowController: NSWindowController, NSTableViewDat
             buttons.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16)
         ])
         window.contentView = container
+        PasswordVault.shared.onChange = { [weak self] in self?.reload() }
         reload()
     }
 
@@ -198,9 +220,23 @@ final class PasswordsManagerWindowController: NSWindowController, NSTableViewDat
     }
 
     private func reload() {
-        credentials = KeychainPasswordStore.all()
+        let all = PasswordVault.shared.all()
+        let term = search.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+        credentials = term.isEmpty ? all : all.filter {
+            $0.host.contains(term) || $0.username.lowercased().contains(term) || $0.title.lowercased().contains(term)
+        }
+        empty.stringValue = all.isEmpty ? "No saved passwords yet. Import them from the Passwords app." : "No matches."
         empty.isHidden = !credentials.isEmpty
+        count.stringValue = all.count == 1 ? "1 login" : "\(all.count) logins"
         tableView.reloadData()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        reload()
+    }
+
+    @objc private func importLogins() {
+        PasswordImportFlow.run(from: window)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { credentials.count }
@@ -215,10 +251,17 @@ final class PasswordsManagerWindowController: NSWindowController, NSTableViewDat
     }
 
     @objc private func removeSelected() {
-        let row = tableView.selectedRow
-        guard credentials.indices.contains(row) else { return }
-        let credential = credentials[row]
-        KeychainPasswordStore.delete(host: credential.host, username: credential.username)
+        let rows = tableView.selectedRowIndexes.filter { credentials.indices.contains($0) }
+        guard !rows.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = rows.count == 1 ? "Remove this login from Kit?" : "Remove \(rows.count) logins from Kit?"
+        alert.informativeText = "This removes them from Kit only. The Passwords app keeps its own copy."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        for row in rows {
+            PasswordVault.shared.remove(id: credentials[row].id)
+        }
         reload()
     }
 

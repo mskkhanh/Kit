@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>Kit globe</title>
+  <g fill="none" stroke="#fff" stroke-width="7.5">
+    <circle cx="64" cy="64" r="53"/>
+    <ellipse cx="64" cy="64" rx="21" ry="53"/>
+    <path d="M11 64h106"/>
+  </g>
+</svg>

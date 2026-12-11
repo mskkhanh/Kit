@@ -33,7 +33,7 @@ final class DownloadsToolbarButton: IconButton {
         fatalError("DownloadsToolbarButton is created in code only")
     }
 
-    func bind(to manager: DownloadManager, onFinish: @escaping (Download) -> Void) {
+    func bind(to manager: DownloadManager) {
         setClickHandler { [weak self, weak manager] in
             guard let self, let manager else { return }
             self.hasNewCompletion = false
@@ -44,7 +44,6 @@ final class DownloadsToolbarButton: IconButton {
             guard let self, let manager else { return }
             if case .download(let download) = change, download.state == .finished {
                 self.hasNewCompletion = true
-                onFinish(download)
             }
             self.refresh(from: manager)
         }

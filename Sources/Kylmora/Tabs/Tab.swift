@@ -19,13 +19,13 @@ protocol TabDelegate: AnyObject {
 
 
     /// A user opened a link in a separate tab.
-    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool, atEnd: Bool) -> Bool
 
     /// A page finished loading and its plain-text content was extracted for local full-text search indexing.
 }
 
 extension TabDelegate {
-    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool { false }
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool, atEnd: Bool) -> Bool { false }
 }
 
 /// One browsable page.
@@ -406,6 +406,7 @@ final class Tab: Identifiable {
     /// makes it safe to display before commit.
     /// A freshly opened, restored or suspended tab has no page to display yet.
     private(set) var hasCommittedWebPage = false
+    private var committedMIMEType: String?
     private var pendingUserURL: URL?
 
     /// The address that failed, so retrying goes to the right place. `url`
@@ -448,6 +449,15 @@ final class Tab: Identifiable {
     /// as favicon discovery. Deliberately does not create one: a tab that has
     /// never been shown must not cost a content process just to draw its icon.
     var currentWebView: WKWebView? { loadedWebView }
+
+    /// Uses the displayed document's URL even during a provisional navigation.
+    static func pdfURL(in webView: WKWebView) -> URL? {
+        guard let tab = (webView.navigationDelegate as? TabNavigationHandler)?.tab,
+              tab.hasCommittedWebPage, !tab.showsStartPage, tab.failure == nil, !tab.isWebsiteBlocked,
+              let url = webView.backForwardList.currentItem?.url ?? webView.url,
+              NotePDFSource.accepts(url, mimeType: tab.committedMIMEType) else { return nil }
+        return url
+    }
 
     /// Was loaded, has been released, and can be brought back exactly.
     ///
@@ -686,6 +696,7 @@ final class Tab: Identifiable {
         loadedWebView = nil
         isYouTubeTheaterMode = false
         hasCommittedWebPage = false
+        committedMIMEType = nil
         isLoading = false
         estimatedProgress = 0
         didChange.send()
@@ -881,9 +892,10 @@ final class Tab: Identifiable {
         didChange.send()
     }
 
-    fileprivate func navigationCommitted() {
+    fileprivate func navigationCommitted(mimeType: String?) {
         isYouTubeTheaterMode = false
         hasCommittedWebPage = !showsStartPage
+        committedMIMEType = mimeType
         if isRestoringDocument {
             isRestoringDocument = false
             suppressesNextVisit = true
@@ -927,7 +939,8 @@ final class Tab: Identifiable {
 /// Holds the WebKit delegate conformances off `Tab` itself, so `Tab` stays a
 /// plain Swift class rather than an `NSObject` subclass.
 private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDelegate {
-    private weak var tab: Tab?
+    private(set) weak var tab: Tab?
+    private var pendingMIMEType: String?
 
     /// URLs of `<a download>` clicks that have been allowed to load so the
     /// response can be turned into a download.
@@ -957,7 +970,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         // to the page as the window failing to open.
         guard SiteSettings.shared.allowsPopups(for: webView.url) else { return nil }
         if let tab, let url = navigationAction.request.url, tab.blocksWebsite(url) {
-            _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true)
+            _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true, atEnd: false)
             return nil
         }
         // WebKit performs the navigation itself once we hand back a web view
@@ -968,6 +981,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
 
     @MainActor
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        pendingMIMEType = nil
         tab?.navigationStarted()
     }
 
@@ -976,7 +990,9 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         // Zoom is a property of the web view, not the navigation, so it is
         // set once the new page is the one on screen.
         webView.pageZoom = SiteSettings.shared.pageZoom(for: webView.url, spaceDefault: tab?.overrides?.defaultZoom)
-        tab?.navigationCommitted()
+        let mimeType = pendingMIMEType
+        pendingMIMEType = nil
+        tab?.navigationCommitted(mimeType: mimeType)
     }
 
     @MainActor
@@ -1021,7 +1037,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
                 tab.showWebsiteBlocked(at: url)
             } else if navigationAction.targetFrame == nil,
                       SiteSettings.shared.allowsPopups(for: webView.url) {
-                _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true)
+                _ = tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: true, atEnd: false)
             }
             return
         }
@@ -1079,7 +1095,10 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
               let url = action.request.url,
               let target = LinkTabDestination(url: url, modifiers: action.modifierFlags),
               let tab else { return false }
-        return tab.delegate?.tab(tab, requestsOpenInNewTab: url, select: target == .foreground) ?? false
+        return tab.delegate?.tab(
+            tab, requestsOpenInNewTab: url, select: target == .foreground,
+            atEnd: action.modifierFlags.contains(.command)
+        ) ?? false
     }
 
     private static let webSchemes: Set<String> = ["http", "https", "about", "blob", "data", "file", "javascript", "ws", "wss"]
@@ -1159,6 +1178,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
+        if navigationResponse.isForMainFrame { pendingMIMEType = nil }
         // A `<a download>` click that was allowed through to here becomes a
         // download whatever its type, because the page asked for one.
         let responseURL = navigationResponse.response.url
@@ -1173,7 +1193,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         }
         if let responseURL,
            navigationResponse.isForMainFrame,
-           ["application/pdf", "application/x-pdf"].contains(navigationResponse.response.mimeType?.lowercased()),
+           NotePDFSource.isPDFMIMEType(navigationResponse.response.mimeType),
            SiteSettings.shared.downloadsPDF(for: responseURL) {
             decisionHandler(SiteSettings.shared.allowsDownloads(for: responseURL) ? .download : .cancel)
             return
@@ -1182,6 +1202,9 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         if policy == .download, !SiteSettings.shared.allowsDownloads(for: responseURL) {
             decisionHandler(.cancel)
             return
+        }
+        if policy == .allow, navigationResponse.isForMainFrame {
+            pendingMIMEType = navigationResponse.response.mimeType
         }
         decisionHandler(policy)
     }

@@ -2160,11 +2160,11 @@ extension BrowserSession: TabDelegate {
         adoptChildTab(of: tab, configuration: configuration)
     }
 
-    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool) -> Bool {
+    func tab(_ tab: Tab, requestsOpenInNewTab url: URL, select: Bool, atEnd: Bool) -> Bool {
         guard let space = spaces.first(where: { $0.index(of: tab) != nil }),
               let index = space.index(of: tab) else { return false }
         let opened = Tab(url: url, identity: tab.identity)
-        insert(opened, into: space, at: index + 1, select: select && space.id == activeSpaceID)
+        insert(opened, into: space, at: atEnd ? space.tabs.count : index + 1, select: select && space.id == activeSpaceID)
         return true
     }
 

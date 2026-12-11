@@ -12,9 +12,10 @@ struct LinkTabTests {
     func modifiedLinkClick(targetsNewWindow: Bool) async throws {
         let source = try #require(URL(string: "https://source.invalid/reading"))
         let destination = try #require(URL(string: "https://destination.invalid/article"))
-        for modifiers: NSEvent.ModifierFlags in [.command, .shift] {
+        for modifiers: NSEvent.ModifierFlags in [.command, .shift, [.command, .shift]] {
             let session = TestSession.make().0
             let origin = session.newTab(url: source)
+            let later = session.newTab(select: false)
             let webView = origin.webView()
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
@@ -53,12 +54,14 @@ struct LinkTabTests {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(session.activeSpace.tabs.count == previousCount + 1)
-            let opened = try #require(session.activeSpace.tabs.last)
+            let opened = try #require(session.activeSpace.tabs.first { $0.url == destination })
             #expect(opened !== origin)
             #expect(opened.url == destination)
             #expect(opened.identity == origin.identity)
             #expect(origin.url == source)
-            #expect(session.activeTab === (modifiers == .shift ? opened : origin))
+            #expect(session.activeTab === (modifiers.contains(.shift) ? opened : origin))
+            let ids = session.activeSpace.tabs.suffix(3).map(\.id)
+            #expect(ids == (modifiers.contains(.command) ? [origin.id, later.id, opened.id] : [origin.id, opened.id, later.id]))
         }
     }
 

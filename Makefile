@@ -34,7 +34,7 @@ BIN ?= $(shell swift build -c $(CONFIG) $(ARCH_FLAGS) --show-bin-path)/$(APP_NAM
 PLACEHOLDER_VERSION := 0.1.0
 ENTITLEMENTS := Resources/Kylmora.entitlements
 ICON         := Resources/Kylmora.icns
-ICON_MARK    := Resources/Icon/kylmora-mark.png
+ICON_MARK    := Resources/Icon/kylmora-mark.svg
 
 # Signing. With no Developer ID configured the bundle is ad-hoc signed, which
 # still applies the entitlements (and so still sandboxes) on this machine but
@@ -86,7 +86,7 @@ endif
 build:
 	swift build -c $(CONFIG) $(ARCH_FLAGS) $(SWIFT_FLAGS)
 
-# The app icon is generated from the K mark; see Tools/make-icon.py.
+# The app icon is generated from the Kit globe; see Tools/make-icon.py.
 icon: $(ICON)
 
 # The icon is committed, so building the app does not need Pillow. A fresh
