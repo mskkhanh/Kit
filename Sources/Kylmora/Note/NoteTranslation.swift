@@ -11,6 +11,7 @@ enum NoteTranslator: String, CaseIterable, Sendable {
     case claudeHaiku
     case claudeSonnet
     case claudeOpus
+    case vaaya
     case apple
     case off
 
@@ -31,6 +32,7 @@ enum NoteTranslator: String, CaseIterable, Sendable {
         case .claudeHaiku: return "Claude Haiku (fast, cheapest)"
         case .claudeSonnet: return "Claude Sonnet"
         case .claudeOpus: return "Claude Opus (best)"
+        case .vaaya: return "vaaya.ai free (test)"
         case .apple: return "Apple, on this Mac (free)"
         case .off: return "Don't translate"
         }
@@ -41,29 +43,26 @@ enum NoteTranslator: String, CaseIterable, Sendable {
         case .claudeHaiku: return "claude-haiku-5-5"
         case .claudeSonnet: return "claude-sonnet-5-5"
         case .claudeOpus: return "claude-opus-5-5"
-        case .claudePlan, .apple, .off: return nil
+        case .claudePlan, .vaaya, .apple, .off: return nil
         }
     }
 }
 
-/// The Claude API key, kept in the login Keychain and nowhere else.
-@MainActor
-enum ClaudeAPIKeyStore {
-    static let serviceName = "com.kylmora.browser.claude-api-key"
-    static let accountName = "ClaudeAPIKey"
-    /// Stands in for the Keychain in tests.
-    static var testOverride: String??
+/// An API key kept in the login Keychain and nowhere else.
+struct KeychainAPIKey: Sendable {
+    let service: String
+    let account: String
+    let label: String
 
-    private static var query: [String: Any] {
+    private var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: accountName
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
         ]
     }
 
-    static func key() -> String? {
-        if let testOverride { return testOverride }
+    func key() -> String? {
         var query = query
         query[kSecReturnData as String] = kCFBooleanTrue
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -76,12 +75,8 @@ enum ClaudeAPIKeyStore {
 
     /// Stores the key, or removes it when `key` is empty.
     @discardableResult
-    static func setKey(_ key: String) -> Bool {
+    func setKey(_ key: String) -> Bool {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if testOverride != nil {
-            testOverride = .some(key.isEmpty ? nil : key)
-            return true
-        }
         guard !key.isEmpty else {
             let status = SecItemDelete(query as CFDictionary)
             return status == errSecSuccess || status == errSecItemNotFound
@@ -92,13 +87,51 @@ enum ClaudeAPIKeyStore {
         guard update == errSecItemNotFound else { return false }
         var add = query
         add[kSecValueData as String] = data
-        add[kSecAttrLabel as String] = "Kit Claude API key"
+        add[kSecAttrLabel as String] = label
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+}
+
+/// The Claude API key.
+@MainActor
+enum ClaudeAPIKeyStore {
+    static let serviceName = "com.kylmora.browser.claude-api-key"
+    static let accountName = "ClaudeAPIKey"
+    /// Stands in for the Keychain in tests.
+    static var testOverride: String??
+    private static let store = KeychainAPIKey(service: serviceName, account: accountName, label: "Kit Claude API key")
+
+    static func key() -> String? {
+        if let testOverride { return testOverride }
+        return store.key()
+    }
+
+    @discardableResult
+    static func setKey(_ key: String) -> Bool {
+        if testOverride != nil {
+            let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            testOverride = .some(key.isEmpty ? nil : key)
+            return true
+        }
+        return store.setKey(key)
+    }
+}
+
+/// The vaaya.ai API key. Without one saved, VAAYA_API_KEY from the
+/// environment is used, for Kit started from Terminal.
+enum VaayaAPIKeyStore {
+    static let store = KeychainAPIKey(service: "com.kylmora.browser.vaaya-api-key", account: "VaayaAPIKey", label: "Kit vaaya.ai API key")
+
+    static func key() -> String? {
+        if let saved = store.key() { return saved }
+        let env = ProcessInfo.processInfo.environment["VAAYA_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return env?.isEmpty == false ? env : nil
     }
 }
 
 enum NoteTranslationError: LocalizedError, Equatable {
     case noAPIKey
+    case noVaayaKey
     case api(status: Int, message: String)
     case refused
     case truncated
@@ -110,6 +143,7 @@ enum NoteTranslationError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .noAPIKey: return "No Claude API key"
+        case .noVaayaKey: return "No vaaya.ai API key"
         case .api(let status, let message): return "Claude API \(status): \(message)"
         case .refused: return "Claude declined to translate"
         case .truncated: return "The translation was cut off"
@@ -246,6 +280,89 @@ struct ClaudeTranslator: Sendable {
     }
 }
 
+/// English to Vietnamese through vaaya.ai's free, OpenAI-compatible API.
+/// Limits: 30 requests a minute and 200,000 tokens a day.
+struct VaayaTranslator: Sendable {
+    let apiKey: String
+    var model = "vaaya/free"
+    var session: URLSession = .shared
+    var chunkCharacters = 6000
+    var parallelRequests = 2
+
+    static let endpoint = URL(string: "https://vaaya.ai/api/llm/v1/chat/completions")!
+
+    static let systemPrompt = ClaudeTranslator.systemPrompt + """
+
+    Reply with only a JSON object of the form {"translations": ["...", "..."]}, nothing before or after it.
+    """
+
+    func translate(_ texts: [String]) async throws -> [String] {
+        let chunks = ClaudeTranslator.chunks(texts.indices, sizes: texts.map(\.count), limit: chunkCharacters)
+        var results = Array(repeating: "", count: texts.count)
+        for start in stride(from: 0, to: chunks.count, by: parallelRequests) {
+            let wave = chunks[start..<min(start + parallelRequests, chunks.count)]
+            try await withThrowingTaskGroup(of: (Range<Int>, [String]).self) { group in
+                for range in wave {
+                    group.addTask { (range, try await self.translateChunk(Array(texts[range]))) }
+                }
+                for try await (range, translated) in group { results.replaceSubrange(range, with: translated) }
+            }
+        }
+        return results
+    }
+
+    func request(for texts: [String]) throws -> URLRequest {
+        var request = URLRequest(url: Self.endpoint, timeoutInterval: 240)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "authorization")
+        let fragments = String(decoding: try JSONSerialization.data(withJSONObject: texts), as: UTF8.self)
+        let body: [String: Any] = [
+            "model": model,
+            "max_tokens": 16000,
+            "temperature": 0.2,
+            "messages": [
+                ["role": "system", "content": Self.systemPrompt],
+                ["role": "user", "content": fragments]
+            ]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private func translateChunk(_ texts: [String]) async throws -> [String] {
+        let request = try request(for: texts)
+        var attempt = 0
+        while true {
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if [429, 500, 502, 503, 504].contains(status), attempt < 2 {
+                attempt += 1
+                try await Task.sleep(for: .seconds(5 * attempt))
+                continue
+            }
+            return try Self.translations(from: data, status: status, count: texts.count)
+        }
+    }
+
+    static func translations(from data: Data, status: Int, count: Int) throws -> [String] {
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard status == 200 else {
+            let error = object?["error"]
+            let message = (error as? [String: Any])?["message"] as? String ?? error as? String ?? "request failed"
+            throw NoteTranslationError.api(status: status, message: "vaaya: \(message)")
+        }
+        let choice = (object?["choices"] as? [[String: Any]])?.first
+        if choice?["finish_reason"] as? String == "length" { throw NoteTranslationError.truncated }
+        guard let text = (choice?["message"] as? [String: Any])?["content"] as? String,
+              let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"),
+              let reply = try? JSONSerialization.jsonObject(with: Data(text[open...close].utf8)) as? [String: Any],
+              let translations = reply["translations"] as? [String],
+              translations.count == count else { throw NoteTranslationError.badResponse }
+        return translations
+    }
+}
+
 /// English to Vietnamese through Claude Code, so the translation runs on
 /// the user's Claude plan instead of a paid API key. Claude Code has to be
 /// installed and signed in (`claude auth login`) once.
@@ -367,6 +484,18 @@ enum NoteArticleTranslation {
             } catch {
                 lastError = error
                 note = error.localizedDescription
+            }
+        } else if translator == .vaaya {
+            if let key = VaayaAPIKeyStore.key() {
+                do {
+                    let texts = try await VaayaTranslator(apiKey: key).translate(plan.segments)
+                    return (bilingual(article, plan, texts), .translated(by: "vaaya", note: nil))
+                } catch {
+                    lastError = error
+                    note = error.localizedDescription
+                }
+            } else {
+                note = NoteTranslationError.noVaayaKey.localizedDescription
             }
         } else if let model = translator.claudeModel {
             if let key = ClaudeAPIKeyStore.key() {

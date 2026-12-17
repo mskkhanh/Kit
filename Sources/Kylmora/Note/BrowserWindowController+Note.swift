@@ -1,6 +1,10 @@
 import WebKit
 
 extension BrowserWindowController {
+    @objc func addActivePageToNote(_ sender: Any?) {
+        addToNote(from: session.activeTab?.currentWebView)
+    }
+
     func addToNote(from webView: WKWebView?) {
         guard let webView else {
             showNoteToast("No article found", symbol: "doc")
@@ -11,21 +15,37 @@ extension BrowserWindowController {
             showNoteToast("No article found", symbol: "doc")
             return
         }
+        guard let window, window.attachedSheet == nil, !isChoosingNoteFolder else { return }
+        isChoosingNoteFolder = true
         Task { [weak self] in
             guard let self else { return }
+            let folder = await chooseNoteFolder(in: window)
+            isChoosingNoteFolder = false
+            guard let folder else { return }
+            let saver = NoteArticleSaver(directory: folder.url, within: NoteFolder.workspace)
             if let pdfURL {
-                await saveNotePDF(from: pdfURL, in: webView)
+                guard Tab.pdfURL(in: webView) == pdfURL else {
+                    showNoteToast("No article found", symbol: "doc")
+                    return
+                }
+                await saveNotePDF(from: pdfURL, in: webView, saver: saver)
                 return
             }
             guard let article = await ArticleMarkdownScript.extract(in: webView), webView.url == url else {
                 showNoteToast("No article found", symbol: "doc")
                 return
             }
-            await saveNoteArticle(article, url: url, isPDF: false)
+            await saveNoteArticle(article, url: url, isPDF: false, saver: saver)
         }
     }
 
-    private func saveNotePDF(from url: URL, in webView: WKWebView) async {
+    private func chooseNoteFolder(in window: NSWindow) async -> NoteFolder? {
+        let folders = await Task.detached(priority: .userInitiated) { NoteFolder.available() }.value
+        guard window === self.window, window.attachedSheet == nil else { return nil }
+        return await NoteFolderPicker(folders: folders).choose(in: window)
+    }
+
+    private func saveNotePDF(from url: URL, in webView: WKWebView, saver: NoteArticleSaver) async {
         do {
             let data = try await NotePDFSource.data(from: url, in: webView)
             for attempt in 0...2 {
@@ -43,7 +63,7 @@ extension BrowserWindowController {
                         showNoteToast("This PDF is scanned (no text, needs OCR)", symbol: "doc")
                         return
                     }
-                    await saveNoteArticle(article, url: url, isPDF: true)
+                    await saveNoteArticle(article, url: url, isPDF: true, saver: saver)
                     return
                 } catch PDFMarkdown.ReadError.locked {
                     if attempt == 2 {
@@ -70,8 +90,7 @@ extension BrowserWindowController {
         return field.stringValue
     }
 
-    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool) async {
-        let saver = NoteArticleSaver()
+    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool, saver: NoteArticleSaver) async {
         do {
             // The original goes to disk before translation starts.
             try saver.save(article: article, url: url)
@@ -90,7 +109,8 @@ extension BrowserWindowController {
         }
         let usesClaude = translator == .claudePlan
             || (translator.claudeModel != nil && ClaudeAPIKeyStore.key() != nil)
-        showNoteToast(usesClaude ? "Saved, translating with Claude…"
+        let usesVaaya = translator == .vaaya && VaayaAPIKeyStore.key() != nil
+        showNoteToast(usesVaaya ? "Saved, translating with vaaya…" : usesClaude ? "Saved, translating with Claude…"
             : "Saved, translating with Apple (about a minute)…", symbol: ToolbarLayout.addToNoteSymbol)
         let (bilingual, outcome) = await NoteArticleTranslation.translate(article, in: window, translator: translator)
         switch outcome {
