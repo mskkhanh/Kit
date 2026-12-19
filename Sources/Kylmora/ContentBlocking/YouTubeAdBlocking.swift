@@ -12,9 +12,10 @@ enum YouTubeAdBlocking {
         urlFilter: ".*",
         ifDomain: hosts,
         actionType: "css-display-none",
+        // No #player-ads or #masthead-ad: YouTube plants hidden elements with
+        // those ids and treats a display:none on them as an ad blocker.
         selector: """
-            #masthead-ad, #player-ads, #watch7-sidebar-ads,
-            ytd-action-companion-ad-renderer, ytd-companion-slot-renderer,
+            #watch7-sidebar-ads, ytd-action-companion-ad-renderer, ytd-companion-slot-renderer,
             ytd-promoted-sparkles-text-search-renderer, \(feedAdRenderers),
             :is(ytd-rich-item-renderer, ytm-rich-item-renderer):has(
                 > \(feedAdRenderers), > #content > \(feedAdRenderers)
@@ -34,6 +35,7 @@ enum YouTubeAdBlocking {
             for (const field of adFields) {
                 if (Object.hasOwn(player, field)) Reflect.deleteProperty(player, field);
             }
+            recoverFromEnforcement(player);
         }
         function cleanResponse(response) {
             stripPlayerAds(response);
@@ -85,10 +87,8 @@ enum YouTubeAdBlocking {
         interceptInitialData('ytInitialPlayerResponse', cleanResponse);
         interceptInitialData('ytInitialData', response => location.pathname === '/' ? cleanFeed(response) : response);
 
-        const parse = JSON.parse;
-        JSON.parse = function (...args) {
-            return cleanResponse(Reflect.apply(parse, this, args));
-        };
+        // JSON.parse stays untouched: YouTube parses a made-up player response
+        // with adPlacements and playerAds and enforces if the result differs.
         const responseJSON = Response.prototype.json;
         Response.prototype.json = function (...args) {
             const result = Reflect.apply(responseJSON, this, args);
@@ -99,56 +99,72 @@ enum YouTubeAdBlocking {
             return result.then(cleanResponse);
         };
 
-        // Some ads arrive after the player is initialized. Only operate on
-        // the ad-marked player and let playback advance past the seek target.
-        let player;
-        let clicked;
-        let sought;
-        function skipActiveAd() {
-            if (!player?.matches('.ad-showing, .ad-interrupting')) {
-                clicked = undefined;
-                sought = undefined;
-                return;
-            }
-            const button = player.querySelector(
-                '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button'
-            );
-            if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
-                button.getClientRects().length && getComputedStyle(button).visibility === 'visible') {
-                if (button !== clicked) {
-                    clicked = button;
-                    button.click();
-                }
-                return;
-            }
-            const video = player.querySelector('video.html5-main-video') ?? player.querySelector('video');
-            if (!video || video.paused || !Number.isFinite(video.duration)) return;
-            const end = video.duration - 0.12;
-            if (end <= video.currentTime + 0.2) return;
-            if (sought?.video === video && sought.source === video.currentSrc && sought.end === end) return;
-            try {
-                video.currentTime = end;
-                sought = {video, source: video.currentSrc, end};
-            } catch {}
+        // YouTube now refuses playback ("Ad blockers violate YouTube's Terms of
+        // Service") when a page strips the ads it was served. Ask the player
+        // endpoint for the ad-free variants that channel pages and embeds get,
+        // and move to the next variant if YouTube still enforces.
+        const embedded = location.pathname.startsWith('/embed/');
+        const variants = embedded ? ['channel', 'eafg'] : ['channel', 'oaeb', 'eafg'];
+        let variant = 0;
+        let sent = -1;
+        const stringify = JSON.stringify;
+        function isPremium() {
+            return document.getElementById('masthead')?.getAttribute('logo-type') === 'YOUTUBE_PREMIUM_LOGO';
         }
+        function tagPlayerRequest(body) {
+            if (!body || typeof body !== 'object' || !body.playbackContext?.contentPlaybackContext ||
+                !(body.attestationRequest || body.serializedThirdPartyEmbedConfig) ||
+                variant >= variants.length || isPremium()) return;
+            const client = body.context?.client;
+            switch (variants[variant]) {
+            case 'channel':
+                if (client && ['WEB', 'WEB_EMBEDDED_PLAYER'].includes(client.clientName)) client.clientScreen = 'CHANNEL';
+                break;
+            case 'oaeb': body.params = 'oAEBogYBLg'; break;
+            case 'eafg': body.params = 'eAFgAQ'; break;
+            }
+            sent = variant;
+        }
+        JSON.stringify = new Proxy(stringify, {
+            apply(target, self, args) {
+                try { tagPlayerRequest(args[0]); } catch {}
+                return Reflect.apply(target, self, args);
+            }
+        });
 
-        const changes = new MutationObserver(skipActiveAd);
-        function findPlayer() {
-            if (player?.isConnected) return;
-            const next = document.getElementById('movie_player');
-            if (!next) return;
-            player = next;
-            changes.disconnect();
-            changes.observe(player, {
-                subtree: true, childList: true, attributes: true,
-                attributeFilter: ['class', 'disabled', 'aria-disabled']
-            });
-            skipActiveAd();
+        function isEnforced(response) {
+            const status = response?.playabilityStatus;
+            if (status?.status !== 'UNPLAYABLE' || !status.errorScreen ||
+                status.errorScreen.playerErrorMessageRenderer?.playerCaptchaViewModel) return false;
+            return Reflect.apply(stringify, JSON, [status.errorScreen]).includes('support.google.com/youtube/answer/3037019');
         }
-        new MutationObserver(findPlayer).observe(document, {childList: true, subtree: true});
-        document.addEventListener('loadedmetadata', skipActiveAd, true);
-        document.addEventListener('playing', skipActiveAd, true);
-        findPlayer();
+        let reloading;
+        function recoverFromEnforcement(response) {
+            if (reloading || variant >= variants.length || !isEnforced(response)) return;
+            if (sent === variant) variant++;
+            if (variant >= variants.length) return;
+            const query = new URLSearchParams(location.search);
+            const videoId = response.videoDetails?.videoId ?? query.get('v') ??
+                (embedded ? location.pathname.split('/')[2] : undefined);
+            if (!videoId) return;
+            const start = response.playerConfig?.playbackStartConfig?.startSeconds ?? (parseInt(query.get('t'), 10) || 0);
+            let attempts = 0;
+            reloading = setInterval(() => {
+                const moviePlayer = document.getElementById('movie_player');
+                if (!moviePlayer?.loadVideoById && ++attempts < 100) return;
+                clearInterval(reloading);
+                reloading = undefined;
+                moviePlayer?.loadVideoById?.(videoId, start);
+            }, 100);
+        }
+        document.addEventListener('yt-navigate-start', () => {
+            if (variant >= variants.length) { variant = 0; sent = -1; }
+        });
+
+        // Ads that still reach the player play out. Clicking Skip from script
+        // (an untrusted click) or seeking an ad to its end makes the player
+        // fire onAbnormalityDetected, and the page then stops the video and
+        // shows "Ad blockers violate YouTube's Terms of Service".
     })();
     """
 }

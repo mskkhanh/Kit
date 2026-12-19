@@ -370,12 +370,13 @@ final class ContentBlocker {
 
     static let siteAdRules = [xTimelineAdRule, facebookFeedAdRule, genkAdRule, YouTubeAdBlocking.cosmeticRule]
         + MovyAdBlocking.rules + SixteenKAdBlocking.rules + EHentaiAdBlocking.rules
+        + NineGagAdBlocking.rules
 
     private func compileBuiltInAdRules() {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let identifier = "kylmora.built-in-ad-rules.v7"
+                let identifier = "kylmora.built-in-ad-rules.v8"
                 if let cached = await lookUp(identifier) {
                     builtInAdRules = cached
                 } else {

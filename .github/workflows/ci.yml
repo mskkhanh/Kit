@@ -75,7 +75,6 @@ jobs:
           test -x "$app/Contents/MacOS/Kylmora"
           test -f "$app/Contents/Info.plist"
           test -f "$app/Contents/Resources/Kylmora.icns"
-          test -x "$app/Contents/Resources/kylmora-cli"
           codesign --verify --deep --strict "$app"
           echo "bundle ok: $(du -sh "$app" | cut -f1)"
 

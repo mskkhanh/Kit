@@ -18,7 +18,9 @@ final class DownloadsToolbarButton: IconButton {
 
     init() {
         super.init(symbolName: "arrow.down.circle", label: "Downloads",
-                   symbolScale: Style.Metrics.compactTopBarScale)
+                   height: Style.Metrics.compactTopBarHeight,
+                   symbolScale: Style.Metrics.compactTopBarScale,
+                   showsHoverFeedback: false)
         for shape in [track, ring] {
             shape.fillColor = nil
             shape.lineWidth = 2 * Style.Metrics.compactTopBarScale
@@ -112,7 +114,6 @@ final class DownloadsToolbarButton: IconButton {
             description = percent.map { "Downloading \(files) · \($0)%" } ?? "Downloading \(files)"
         }
         CATransaction.commit()
-        toolTip = description ?? "Downloads"
         setAccessibilityValue(description)
     }
 
@@ -121,7 +122,8 @@ final class DownloadsToolbarButton: IconButton {
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let radius = min(bounds.width, bounds.height) * 0.37 * Style.Metrics.compactTopBarScale
         let path = CGMutablePath()
-        path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: 5 * .pi / 2, clockwise: false)
+        // A button's y axis points down, so this starts at the top and fills clockwise.
+        path.addArc(center: center, radius: radius, startAngle: -.pi / 2, endAngle: 3 * .pi / 2, clockwise: false)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for shape in [track, ring] {

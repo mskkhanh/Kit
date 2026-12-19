@@ -28,17 +28,14 @@ struct StartPageModel: Equatable {
         }
     }
 
-    var spaceName: String = ""
-    var spaceColor: NSColor?
     var isPrivate = false
     var bookmarks: [Link] = []
     var hasMoreBookmarks = false
-    var history: [Link] = []
+    var history: [Link]?
     var hasMoreHistory = false
-    var recentlyClosed: [Link] = []
     var readingList: [Link] = []
 
     var isEmpty: Bool {
-        bookmarks.isEmpty && history.isEmpty && recentlyClosed.isEmpty && readingList.isEmpty
+        bookmarks.isEmpty && (history?.isEmpty ?? true) && readingList.isEmpty
     }
 }

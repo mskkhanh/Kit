@@ -11,9 +11,6 @@ final class PrivacySettingsViewController: NSViewController {
     private let historyPopUp = NSPopUpButton()
     private let cookiesPopUp = NSPopUpButton()
     private let disableHistory = NSButton(checkboxWithTitle: "Disable History", target: nil, action: nil)
-    private let crashAsk = NSButton(radioButtonWithTitle: CrashReportPolicy.ask.title, target: nil, action: nil)
-    private let crashAlways = NSButton(radioButtonWithTitle: CrashReportPolicy.always.title, target: nil, action: nil)
-    private let crashNever = NSButton(radioButtonWithTitle: CrashReportPolicy.never.title, target: nil, action: nil)
     private let userAgentField = NSTextField()
     private let adsSwitch = NSSwitch()
     private let cookiesSwitch = NSSwitch()
@@ -98,13 +95,6 @@ final class PrivacySettingsViewController: NSViewController {
         form.addRow("", quitRow)
         form.addNote("Deletes cookies, cache, and storage for all websites when Kit quits, except sites on your allow-list.")
 
-        form.addSection("Crash reports")
-        for radio in [crashAsk, crashAlways, crashNever] {
-            radio.target = self
-            radio.action = #selector(crashPolicyChanged)
-            form.addRow("", radio)
-        }
-
         form.addSection("User agent")
         userAgentField.placeholderString = "Mozilla/5.0 \u{2026}"
         userAgentField.target = self
@@ -183,9 +173,6 @@ final class PrivacySettingsViewController: NSViewController {
         historyPopUp.selectItem(at: HistoryRetention.allCases.firstIndex(of: settings.historyRetention) ?? 0)
         cookiesPopUp.selectItem(at: CookieDeletion.allCases.firstIndex(of: settings.cookieDeletion) ?? 0)
         disableHistory.state = settings.historyDisabled ? .on : .off
-        crashAsk.state = settings.crashReportPolicy == .ask ? .on : .off
-        crashAlways.state = settings.crashReportPolicy == .always ? .on : .off
-        crashNever.state = settings.crashReportPolicy == .never ? .on : .off
         userAgentField.stringValue = settings.customUserAgent ?? ""
         let preferences = settings.contentBlocking
         adsSwitch.state = preferences.blocksAds ? .on : .off
@@ -296,10 +283,6 @@ final class PrivacySettingsViewController: NSViewController {
 
     @objc private func disableHistoryChanged() {
         settings.historyDisabled = disableHistory.state == .on
-    }
-
-    @objc private func crashPolicyChanged(_ sender: NSButton) {
-        settings.crashReportPolicy = sender === crashAlways ? .always : sender === crashNever ? .never : .ask
     }
 
     @objc private func userAgentCommitted() {

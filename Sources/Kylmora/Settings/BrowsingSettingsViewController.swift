@@ -41,6 +41,8 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
     private let noteTranslator = NSPopUpButton()
     private let claudeKeyField = NSSecureTextField()
     private let claudeKeyStatus = NSTextField(labelWithString: "")
+    private let vaayaKeyField = NSSecureTextField()
+    private let vaayaKeyStatus = NSTextField(labelWithString: "")
 
     init(settings: Settings = .shared, session: BrowserSession? = nil) {
         self.settings = settings
@@ -157,7 +159,7 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         noteTranslator.target = self
         noteTranslator.action = #selector(noteTranslatorChanged)
         form.addRow("Translate English articles to Vietnamese", noteTranslator)
-        form.addNote("Every English article you add is saved with its Vietnamese translation under each paragraph. \"Your plan\" uses Claude Code, signed in once with `claude auth login` in Terminal. The other Claude choices need an API key. If Claude fails, Apple translates instead.")
+        form.addNote("Every English article you add is saved with its Vietnamese translation under each paragraph. \"Your plan\" uses Claude Code, signed in once with `claude auth login` in Terminal. The other Claude choices need an API key. If the one you choose is out of quota or fails, Kit tries the others you have set up, the Claude API last.")
         claudeKeyField.placeholderString = "sk-ant-…"
         claudeKeyField.translatesAutoresizingMaskIntoConstraints = false
         claudeKeyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
@@ -167,6 +169,17 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         claudeKeyStatus.textColor = Style.Colors.secondaryText
         form.addContinuation(claudeKeyStatus)
         form.addNote("Kept in your Keychain. Save an empty field to remove it.")
+        vaayaKeyField.placeholderString = "vaaya.ai key"
+        vaayaKeyField.translatesAutoresizingMaskIntoConstraints = false
+        vaayaKeyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        let saveVaaya = NSButton(title: "Save Key", target: self, action: #selector(saveVaayaKey))
+        saveVaaya.bezelStyle = .rounded
+        form.addRow("vaaya.ai API key", [vaayaKeyField, saveVaaya])
+        vaayaKeyStatus.textColor = Style.Colors.secondaryText
+        form.addContinuation(vaayaKeyStatus)
+        let showLog = NSButton(title: "Show in Finder", target: self, action: #selector(showTranslationLog))
+        showLog.bezelStyle = .rounded
+        form.addRow("Translation error log", [showLog])
     }
 
     private func reload() {
@@ -184,6 +197,7 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         escape.state = settings.preventsEscapeExitingFullScreen ? .on : .off
         noteTranslator.selectItem(at: NoteTranslator.allCases.firstIndex(of: NoteTranslator.current()) ?? 0)
         showClaudeKeyStatus()
+        showVaayaKeyStatus()
         syncDependentControls()
     }
 
@@ -368,6 +382,29 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
     private func showClaudeKeyStatus(failed: Bool = false) {
         claudeKeyStatus.stringValue = failed ? "Couldn't save the key to the Keychain."
             : ClaudeAPIKeyStore.key() == nil ? "No key saved." : "A key is saved in the Keychain."
+    }
+
+    @objc private func saveVaayaKey() {
+        let saved = VaayaAPIKeyStore.store.setKey(vaayaKeyField.stringValue)
+        vaayaKeyField.stringValue = ""
+        showVaayaKeyStatus(failed: !saved)
+    }
+
+    private func showVaayaKeyStatus(failed: Bool = false) {
+        vaayaKeyStatus.stringValue = failed ? "Couldn't save the key to the Keychain."
+            : VaayaAPIKeyStore.store.key() != nil ? "A key is saved in the Keychain."
+            : VaayaAPIKeyStore.key() != nil ? "Using VAAYA_API_KEY from the environment." : "No key saved."
+    }
+
+    @objc private func showTranslationLog() {
+        let log = NoteTranslationLog.shared.file
+        if FileManager.default.fileExists(atPath: log.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([log])
+        } else {
+            let folder = log.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
+        }
     }
 
     @objc private func openContextMenuSettings() {

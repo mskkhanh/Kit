@@ -122,11 +122,12 @@ enum Style {
         /// diameter.
         static let pageDotSpacing: CGFloat = 12
 
-        /// Height of the bar above the page: navigation, breadcrumb, actions.
+        /// Height of the bar above the page before compact sizing.
         /// A common value is 42 on macOS and 38 elsewhere.
         static let topBarHeight: CGFloat = 42
         static let compactTopBarScale: CGFloat = 0.75
-        static let compactTopBarHeight = topBarHeight * compactTopBarScale
+        static let compactTopBarHeightScale: CGFloat = 0.60
+        static let compactTopBarHeight = topBarHeight * compactTopBarHeightScale
         /// A 17-point glyph with 6 points of padding on each side.
         static let iconButtonSide: CGFloat = 29
         static let iconButtonSpacing: CGFloat = 4
@@ -293,6 +294,7 @@ enum Style {
         /// for by aiming rather than by reading. The plate is the shape.
         static var fieldFill: NSColor { ink(light: 0.04, dark: 0.08) }
         static var fieldStroke: NSColor { ink(light: 0.05, dark: 0.07) }
+        static let topBarFill = NSColor(srgbRed: 0.05, green: 0.05, blue: 0.05, alpha: 1)
 
         /// What the page card casts onto the chrome beside it. Weaker than a
         /// row's shadow in absolute terms because it is spread over a much
@@ -310,7 +312,7 @@ enum Style {
         }
 
         static var pageFill: NSColor { .textBackgroundColor }
-        static let pageLoadingFill = NSColor(srgbRed: 0.08, green: 0.08, blue: 0.08, alpha: 1)
+        static let pageLoadingFill = NSColor.black
 
         /// The plate a panel or popover of Kylmora's own controls is drawn on.
         ///

@@ -22,6 +22,7 @@ final class WebContainerView: NSView {
     private let pageLoadingCover = NSView()
     private var presentationTask: Task<Void, Never>?
     private var presentationAfterFullscreen: (() -> Void)?
+    private var darkPageCommitCount = 0
 
     var isCoveringUnpaintedPage: Bool { !pageLoadingCover.isHidden }
 
@@ -100,39 +101,74 @@ final class WebContainerView: NSView {
     ///     a document rather than a web page.
     func show(
         _ webView: WKWebView?, document: NSView? = nil, failure: NavigationFailure?, url: URL?,
-        isAwaitingFirstCommit: Bool = false, onRetry: (() -> Void)?
+        isAwaitingFirstCommit: Bool = false, darkPageCommitCount: Int = 0, onRetry: (() -> Void)?
     ) {
+        let committedDarkPage = darkPageCommitCount != 0 && darkPageCommitCount != self.darkPageCommitCount
         if let current, current.fullscreenState != .notInFullscreen || presentationAfterFullscreen != nil {
             // WebKit temporarily moves this view to its own window. Ordinary
             // tab updates (including Theater mode) must leave it there.
             let isClosingFullscreen = presentationAfterFullscreen != nil
-            if !isClosingFullscreen, webView === current, document == nil, failure == nil, !isAwaitingFirstCommit {
+            if !isClosingFullscreen, webView === current, document == nil, failure == nil,
+               !isAwaitingFirstCommit, !committedDarkPage {
                 return
             }
 
             // When the selected page changes, wait for WebKit to return the
             // old view. Keep the most recent presentation if updates arrive meanwhile.
             presentationAfterFullscreen = { [weak self] in
-                self?.show(webView, document: document, failure: failure, url: url,
-                           isAwaitingFirstCommit: isAwaitingFirstCommit, onRetry: onRetry)
+                self?.present(webView, document: document, failure: failure, url: url,
+                              isAwaitingFirstCommit: isAwaitingFirstCommit,
+                              darkPageCommitCount: darkPageCommitCount, onRetry: onRetry)
             }
             if !isClosingFullscreen {
                 current.closeAllMediaPresentations { [weak self] in
-                    guard let self else { return }
-                    let present = self.presentationAfterFullscreen
-                    self.presentationAfterFullscreen = nil
-                    present?()
+                    self?.presentOnceFullscreenEnds()
                 }
             }
             return
         }
 
+        present(webView, document: document, failure: failure, url: url,
+                isAwaitingFirstCommit: isAwaitingFirstCommit,
+                darkPageCommitCount: darkPageCommitCount, onRetry: onRetry)
+    }
+
+    /// WebKit can report that media closed, even synchronously, while the view
+    /// is still leaving fullscreen. Wait for the state itself, for a bounded
+    /// time so a stuck fullscreen cannot hold back the next page forever.
+    private func presentOnceFullscreenEnds() {
+        guard isCurrentInFullscreen else { return presentPending() }
+        Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(3)
+            while self?.isCurrentInFullscreen == true, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            self?.presentPending()
+        }
+    }
+
+    private var isCurrentInFullscreen: Bool {
+        current.map { $0.fullscreenState != .notInFullscreen } ?? false
+    }
+
+    private func presentPending() {
+        let present = presentationAfterFullscreen
+        presentationAfterFullscreen = nil
+        present?()
+    }
+
+    private func present(
+        _ webView: WKWebView?, document: NSView?, failure: NavigationFailure?, url: URL?,
+        isAwaitingFirstCommit: Bool, darkPageCommitCount: Int, onRetry: (() -> Void)?
+    ) {
+        let committedDarkPage = darkPageCommitCount != 0 && darkPageCommitCount != self.darkPageCommitCount
         let replacedOverlay = currentDocument != nil && document == nil
         let changedPage = swapWebView(webView)
+        self.darkPageCommitCount = darkPageCommitCount
         swapDocument(document)
         updatePageCover(for: webView, holdingForCommit: isAwaitingFirstCommit,
                         showingOverlay: document != nil || failure != nil,
-                        changedPage: changedPage || replacedOverlay)
+                        changedPage: changedPage || committedDarkPage || replacedOverlay)
 
         emptyState.isHidden = webView != nil || document != nil || failure != nil
 
@@ -164,6 +200,11 @@ final class WebContainerView: NSView {
     private func swapWebView(_ webView: WKWebView?) -> Bool {
         guard webView !== current || (webView != nil && webView?.superview !== pageHost) else { return false }
 
+        // Removing a focused page does not make WebKit end Secure Input, which a
+        // password field turns on. Left on, it blocks input methods in the next tab.
+        if let current, let focused = window?.firstResponder as? NSView, focused.isDescendant(of: current) {
+            window?.makeFirstResponder(nil)
+        }
         current?.removeFromSuperview()
         current = webView
 
@@ -193,50 +234,83 @@ final class WebContainerView: NSView {
         guard !holdingForCommit, isCoveringUnpaintedPage, presentationTask == nil else { return }
 
         presentationTask = Task { [weak self, weak webView] in
-            guard let webView else { return }
             let deadline = ContinuousClock.now + .seconds(3)
             repeat {
-                let ready = try? await webView.callAsyncJavaScript(
-                    """
-                    if (document.readyState === 'loading' || !document.body) return false;
-                    await new Promise(resolve => {
-                        setTimeout(resolve, 150);
-                        requestAnimationFrame(() => requestAnimationFrame(resolve));
-                    });
-                    return true;
-                    """,
-                    arguments: [:], in: nil, contentWorld: .defaultClient
-                )
-                if ready as? Bool == true { break }
+                let ready = await Self.waitForRenderReply(until: deadline) { [weak webView] reply in
+                    webView?.callAsyncJavaScript(
+                        """
+                        function readyToShow() {
+                            if (!document.body) return false;
+                            const theme = document.getElementById(darkModeStyleID);
+                            if (theme?.hasAttribute(darkModePending)) return false;
+                            // A streaming page can show the HTML that has already been recolored.
+                            return document.readyState !== 'loading'
+                                || (!!theme && getComputedStyle(document.documentElement).colorScheme === 'dark');
+                        }
+                        if (!readyToShow()) return false;
+                        await new Promise(resolve => {
+                            setTimeout(resolve, 150);
+                            requestAnimationFrame(() => requestAnimationFrame(resolve));
+                        });
+                        return readyToShow();
+                        """,
+                        arguments: [
+                            "darkModeStyleID": BoostCoordinator.darkModeElementID,
+                            "darkModePending": SmartDarkMode.pendingAttribute,
+                        ],
+                        in: nil, in: .defaultClient,
+                        completionHandler: { result in
+                            reply(((try? result.get()) as? Bool) == true)
+                        }
+                    )
+                }
+                guard ready == false, !Task.isCancelled else { break }
                 try? await Task.sleep(for: .milliseconds(35))
             } while !Task.isCancelled && ContinuousClock.now < deadline
 
             guard !Task.isCancelled else { return }
-            await Self.waitForCompositedPage(in: webView)
+            // WebKit may report an animation frame before the composited page
+            // reaches the window. Allow a few frames for an all-white snapshot.
+            let configuration = WKSnapshotConfiguration()
+            configuration.snapshotWidth = 32
+            configuration.afterScreenUpdates = true
+            let snapshotDeadline = ContinuousClock.now + .milliseconds(350)
+            repeat {
+                let blank = await Self.waitForRenderReply(until: snapshotDeadline) { [weak webView] reply in
+                    webView?.takeSnapshot(with: configuration) { image, _ in
+                        reply(image.map(Self.isBlankWhiteFrame) ?? false)
+                    }
+                }
+                guard blank == true, !Task.isCancelled else { break }
+                try? await Task.sleep(for: .milliseconds(35))
+            } while !Task.isCancelled && ContinuousClock.now < snapshotDeadline
 
-            guard !Task.isCancelled, let self, self.current === webView else { return }
+            // Give the updated surface time to reach the window before revealing it.
+            try? await Task.sleep(for: .milliseconds(65))
+            guard !Task.isCancelled, let self, let webView, self.current === webView else { return }
             self.presentationTask = nil
             self.pageLoadingCover.isHidden = true
         }
     }
 
-    /// WebKit can acknowledge animation frames before its drawing surface has
-    /// reached the window. Request an updated snapshot while the cover is up.
-    /// A few blank white frames are a normal part of that handoff.
-    private static func waitForCompositedPage(in webView: WKWebView) async {
-        let configuration = WKSnapshotConfiguration()
-        configuration.snapshotWidth = 32
-        configuration.afterScreenUpdates = true
-        let deadline = ContinuousClock.now + .milliseconds(350)
-
-        repeat {
-            guard let image = try? await webView.takeSnapshot(configuration: configuration),
-                  isBlankWhiteFrame(image) else { break }
-            try? await Task.sleep(for: .milliseconds(35))
-        } while !Task.isCancelled && ContinuousClock.now < deadline
-
-        // Let the updated drawing surface reach the window before unmasking it.
-        try? await Task.sleep(for: .milliseconds(65))
+    /// A hidden page can stop its timers before WebKit replies. A cancellable
+    /// wait with a native deadline keeps that reply from owning the web view.
+    private static func waitForRenderReply(
+        until deadline: ContinuousClock.Instant,
+        start: (@escaping @Sendable (Bool) -> Void) -> Void
+    ) async -> Bool? {
+        let (replies, continuation) = AsyncStream<Bool>.makeStream()
+        let timeout = Task {
+            try? await Task.sleep(until: deadline)
+            continuation.finish()
+        }
+        defer { timeout.cancel() }
+        start { value in
+            continuation.yield(value)
+            continuation.finish()
+        }
+        var iterator = replies.makeAsyncIterator()
+        return await iterator.next()
     }
 
     private static func isBlankWhiteFrame(_ image: NSImage) -> Bool {

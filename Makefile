@@ -21,16 +21,8 @@ APP_BUNDLE  := $(BUILD_DIR)/$(APP_NAME).app
 BIN ?= $(shell swift build -c $(CONFIG) $(ARCH_FLAGS) --show-bin-path)/$(APP_NAME)
 # The version in Resources/Info.plist, which is a placeholder and stays one.
 # Releases are tag-driven: CI sets the real version from `vX.Y.Z` before it
-# builds, so the checked-in value is never edited and never true. Local builds
-# then all claim to be this, which makes the About pane offer an "update" to
-# every release ever cut -- and makes a bug report from a dev build say 0.1.0,
-# which names no code at all. `bundle` stamps the copy inside the app from
-# `git describe` instead, so a dev build says which commit it is.
-#
-# The suffix is deliberate and harmless: AppVersion ignores everything after
-# the first hyphen, so 0.1.54-1-g31bc7eb compares equal to 0.1.54 and the
-# update check stops offering a release you already have -- while the About
-# pane still shows the whole string, so you can see it is not a real 0.1.54.
+# builds. For local builds, `bundle` stamps the copy inside the app with
+# `git describe` and the commit count when tags are available.
 PLACEHOLDER_VERSION := 0.1.0
 ENTITLEMENTS := Resources/Kylmora.entitlements
 ICON         := Resources/Kylmora.icns

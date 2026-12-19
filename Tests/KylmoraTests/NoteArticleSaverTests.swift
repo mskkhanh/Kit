@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Kylmora
@@ -7,6 +8,73 @@ struct NoteArticleSaverTests {
     private let directory = FileManager.default.temporaryDirectory
         .appending(path: "kit-note-\(UUID().uuidString)", directoryHint: .isDirectory)
     private let url = URL(string: "https://example.com/article")!
+
+    @Test("Folder destinations include nested folders and filter Vietnamese paths as typed")
+    func findsNoteFolders() throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(at: directory) }
+        for folder in ["Source", "Tiếng Việt/Ý tưởng", "Another/Ý tưởng", ".Private"] {
+            try files.createDirectory(at: directory.appending(path: folder), withIntermediateDirectories: true)
+        }
+        try files.createSymbolicLink(
+            at: directory.appending(path: "Alias"), withDestinationURL: directory.appending(path: "Tiếng Việt")
+        )
+        try Data("A note".utf8).write(to: directory.appending(path: "Article.md"))
+
+        let folders = NoteFolder.available(in: directory)
+        #expect(folders.first?.path == "Source")
+        #expect(Set(folders.map(\.path)) == ["Source", "Tiếng Việt", "Tiếng Việt/Ý tưởng", "Another", "Another/Ý tưởng"])
+        #expect(NoteFolder.matching("tieng tuong", in: folders).map(\.path) == ["Tiếng Việt/Ý tưởng"])
+        #expect(NoteFolder.matching("unknown", in: folders).isEmpty)
+    }
+
+    @Test("The folder sheet filters without leaving the search field and Return chooses the highlighted row")
+    @MainActor
+    func chooseFolderWithKeyboard() async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        let folders = ["Source", "Tiếng Việt/A", "Tiếng Việt/B"].map {
+            NoteFolder(url: directory.appending(path: $0), path: $0)
+        }
+        let picker = NoteFolderPicker(folders: folders)
+        let choice = Task { await picker.choose(in: window) }
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+            window.orderOut(nil)
+        }
+        for _ in 0..<50 where window.attachedSheet == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let sheet = try #require(window.attachedSheet)
+        let content = try #require(sheet.contentView)
+        let search = try #require(UITestSupport.textFields(in: content).first {
+            $0.accessibilityLabel() == "Search note folders"
+        })
+        search.stringValue = "tieng viet"
+        picker.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+        let editor = NSTextView()
+        #expect(picker.control(search, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        #expect(picker.control(search, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(await choice.value == folders[2])
+    }
+
+    @Test("Original and translated notes stay in the selected existing folder")
+    func savesInSelectedFolder() throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(at: directory) }
+        let destination = directory.appending(path: "Research", directoryHint: .isDirectory)
+        try files.createDirectory(at: destination, withIntermediateDirectories: true)
+        let saver = NoteArticleSaver(directory: destination, within: directory)
+        let file = try saver.save(article: NoteArticle(title: "Article", markdown: "Original"), url: url)
+        #expect(file.deletingLastPathComponent() == destination)
+        let translated = try saver.save(article: NoteArticle(title: "Article", markdown: "Vietnamese"), url: url)
+        #expect(translated == file)
+        #expect(try String(contentsOf: translated, encoding: .utf8).contains("Vietnamese"))
+
+        try files.removeItem(at: destination)
+        #expect(throws: CocoaError.self) {
+            try saver.save(article: NoteArticle(title: "Article", markdown: "Original"), url: url)
+        }
+        #expect(!files.fileExists(atPath: destination.path))
+    }
 
     @Test("Note filenames remove unsafe characters and preserve NFC Vietnamese titles")
     func safeNames() throws {

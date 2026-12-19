@@ -96,6 +96,20 @@ actor BrowserDatabase {
         if try !columnExists("tags", in: "bookmarks", database) {
             try database.execute("ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT '';")
         }
+        // The position a bookmark is listed at, from 0. Bookmarks used to be
+        // listed newest first, so existing rows take that order as their
+        // positions; new bookmarks go to the end.
+        if try !columnExists("position", in: "bookmarks", database) {
+            try database.execute("ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;")
+            try database.execute("""
+                UPDATE bookmarks SET position = (
+                    SELECT ranked.rank FROM (
+                        SELECT id, ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) - 1 AS rank FROM bookmarks
+                    ) AS ranked
+                    WHERE ranked.id = bookmarks.id
+                );
+                """)
+        }
 
         // FTS5 Full-Text Search index over page history
         try database.execute("""
@@ -321,11 +335,14 @@ actor BrowserDatabase {
     // MARK: - Bookmarks
 
     /// A blank folder or tag list preserves the existing value on an implicit save.
+    /// The position after the last bookmark, for one that is new.
+    private static let nextBookmarkPosition = "(SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks)"
+
     func addBookmark(url: URL, title: String, folder: String = "", tags: [String] = [], at date: Date = .now) throws {
         let tagString = tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
         try database.run(
             """
-            INSERT INTO bookmarks (url, title, created_at, folder, tags) VALUES (?, ?, ?, ?, ?)
+            INSERT INTO bookmarks (url, title, created_at, folder, tags, position) VALUES (?, ?, ?, ?, ?, \(Self.nextBookmarkPosition))
             ON CONFLICT(url) DO UPDATE SET title = excluded.title,
                                            folder = CASE WHEN excluded.folder != '' THEN excluded.folder ELSE bookmarks.folder END,
                                            tags = CASE WHEN excluded.tags != '' THEN excluded.tags ELSE bookmarks.tags END;
@@ -338,7 +355,7 @@ actor BrowserDatabase {
     func saveBookmark(url: URL, title: String, folder: String) throws {
         try database.run(
             """
-            INSERT INTO bookmarks (url, title, created_at, folder) VALUES (?, ?, ?, ?)
+            INSERT INTO bookmarks (url, title, created_at, folder, position) VALUES (?, ?, ?, ?, \(Self.nextBookmarkPosition))
             ON CONFLICT(url) DO UPDATE SET title = excluded.title, folder = excluded.folder;
             """,
             [.text(url.absoluteString), .text(title), .double(Date.now.timeIntervalSince1970), .text(folder)]
@@ -492,7 +509,7 @@ actor BrowserDatabase {
             for item in items {
                 try database.run(
                     """
-                    INSERT INTO bookmarks (url, title, created_at, folder, tags) VALUES (?, ?, ?, ?, '')
+                    INSERT INTO bookmarks (url, title, created_at, folder, tags, position) VALUES (?, ?, ?, ?, '', \(Self.nextBookmarkPosition))
                     ON CONFLICT(url) DO UPDATE SET title = excluded.title, folder = excluded.folder;
                     """,
                     [.text(item.url.absoluteString), .text(item.title),
@@ -511,8 +528,31 @@ actor BrowserDatabase {
         try database.run("DELETE FROM bookmarks WHERE url = ?;", [.text(url.absoluteString)])
     }
 
+    /// Puts a bookmark at `index` in the list, shifting the others along. The
+    /// positions are rewritten from 0 in one transaction.
+    func moveBookmark(url: URL, toIndex index: Int) throws {
+        let rows = try database.query("SELECT id, url FROM bookmarks ORDER BY position ASC, id ASC;") { row in
+            (id: row.integer(0), url: row.text(1) ?? "")
+        }
+        guard let from = rows.firstIndex(where: { $0.url == url.absoluteString }) else { return }
+        var ids = rows.map(\.id)
+        let moved = ids.remove(at: from)
+        ids.insert(moved, at: min(max(index, 0), ids.count))
+        try database.execute("BEGIN;")
+        do {
+            for (position, id) in ids.enumerated() {
+                try database.run("UPDATE bookmarks SET position = ? WHERE id = ?;",
+                                 [.integer(Int64(position)), .integer(id)])
+            }
+            try database.execute("COMMIT;")
+        } catch {
+            try? database.execute("ROLLBACK;")
+            throw error
+        }
+    }
+
     func bookmarks() throws -> [Bookmark] {
-        try database.query("SELECT id, url, title, created_at, folder, tags FROM bookmarks ORDER BY created_at DESC;") { row in
+        try database.query("SELECT id, url, title, created_at, folder, tags FROM bookmarks ORDER BY position ASC, id ASC;") { row in
             let tagsRaw = row.text(5) ?? ""
             let tags = tagsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             return Bookmark(

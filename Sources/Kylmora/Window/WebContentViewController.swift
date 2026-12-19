@@ -84,6 +84,11 @@ final class WebContentViewController: NSViewController {
         find.install(in: container)
         session.showToast = { [weak self] toast in self?.toasts.show(toast) }
         SiteSettings.shared.addChangeObserver { [weak self] in self?.updateTopBar() }
+        notificationTokens.append(NotificationCenter.default.addObserver(
+            forName: .addressDisplayDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateTopBar() }
+        })
 
         contentContainer.tabStrip.onSelect = { [weak self] tab in self?.session.selectTab(tab) }
         contentContainer.tabStrip.onClose = { [weak self] tab in
@@ -181,6 +186,7 @@ final class WebContentViewController: NSViewController {
             failure: tab.failure,
             url: tab.displayURL,
             isAwaitingFirstCommit: !tab.hasCommittedWebPage && !tab.showsStartPage,
+            darkPageCommitCount: tab.darkPageCommitCount,
             onRetry: { [weak tab] in tab?.reload() }
         )
     }
@@ -209,24 +215,27 @@ final class WebContentViewController: NSViewController {
                 let transState = PageTranslator.shared.state(for: tab.id)
                 if transState.isTranslated {
                     transButton.contentTintColor = .systemBlue
-                    transButton.toolTip = "Translated on-device to \(TranslationLanguages.displayName(for: transState.targetLanguage))"
+                    let language = TranslationLanguages.displayName(for: transState.targetLanguage)
+                    transButton.setAccessibilityValue("Translated on-device to \(language)")
                 } else if case .available(let src, _) = transState.status {
                     transButton.contentTintColor = .systemOrange
-                    transButton.toolTip = "Page is in \(TranslationLanguages.displayName(for: src)) • Click to translate on-device"
+                    transButton.setAccessibilityValue("Page is in \(TranslationLanguages.displayName(for: src))")
                 } else {
                     transButton.contentTintColor = .secondaryLabelColor
-                    transButton.toolTip = "Translate Page (On-Device)"
+                    transButton.setAccessibilityValue(nil)
                 }
             } else {
                 transButton.contentTintColor = .secondaryLabelColor
+                transButton.setAccessibilityValue(nil)
             }
         }
         let settings = Settings.shared
-        let onStartPage = tab?.showsStartPage ?? false
-        let url = onStartPage ? nil : tab?.displayURL
+        let url = tab?.showsStartPage == true ? nil : tab?.displayURL
+        topBar.showBlockCountdown(until: url.flatMap { WebsiteBlocks.shared.startCountdown(for: $0) })
         topBar.addressField.show(
-            display: onStartPage ? "" : tab.map {
-                AddressFormatter.display($0.displayURL, full: false, unicodeDomains: settings.showsUnicodeDomains)
+            display: url.map {
+                AddressFormatter.display($0, full: settings.showsFullAddress,
+                                         unicodeDomains: settings.showsUnicodeDomains, includeHTTPS: true)
             },
             url: url,
             webView: tab?.currentWebView,
@@ -251,29 +260,35 @@ final class WebContentViewController: NSViewController {
 
     private var startPageTask: Task<Void, Never>?
 
-    /// Pinned and saved links are available immediately while history loads.
+    /// Pinned and saved links are available immediately. History loads on demand.
     func refreshStartPage(for tab: Tab) {
         guard tab.showsStartPage, let view = tab.contentOverlay as? StartPageView else { return }
         startPageTask?.cancel()
         let space = session.activeSpace
         var model = view.model.isPrivate == space.isPrivate ? view.model : StartPageModel()
-        model.spaceName = session.usesSingleBrowsingCollection ? "Kit" : space.name
-        model.spaceColor = space.color
         model.isPrivate = space.isPrivate
         model.bookmarks = session.bookmarks.prefix(view.bookmarkLimit).map {
             StartPageModel.Link(id: String($0.id), url: $0.url, title: $0.title)
         }
         model.hasMoreBookmarks = session.bookmarks.count > view.bookmarkLimit
-        model.recentlyClosed = session.closedTabs.prefix(6).map {
-            StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title)
-        }
         model.readingList = ReadingListStore.shared.unreadItems.prefix(5).map {
             StartPageModel.Link(id: $0.id.uuidString, url: $0.url, title: $0.title)
         }
         view.onOpen = { [weak tab] url in tab?.load(url) }
-        view.onRequestMore = { [weak self, weak tab] in
+        view.onRefresh = { [weak self, weak tab] in
             guard let self, let tab, tab === self.session.activeTab else { return }
             self.refreshStartPage(for: tab)
+        }
+        view.onMoveBookmark = { [weak self, weak tab] link, index in
+            guard let self, let tab, tab === self.session.activeTab,
+                  let bookmark = self.session.bookmarks.first(where: { String($0.id) == link.id }) else { return }
+            Task {
+                do {
+                    try await self.session.moveBookmark(bookmark, toIndex: index)
+                } catch {
+                    self.session.showToast?(Toast(symbolName: "exclamationmark.circle", message: "Could not move the bookmark."))
+                }
+            }
         }
         view.onRemoveBookmark = { [weak self, weak tab] link in
             guard let self, let tab, tab === self.session.activeTab,
@@ -288,7 +303,7 @@ final class WebContentViewController: NSViewController {
         }
         view.configure(with: model)
 
-        guard !space.isPrivate else {
+        guard !space.isPrivate, view.isHistoryExpanded else {
             view.finishLoadingHistory()
             return
         }
@@ -297,7 +312,7 @@ final class WebContentViewController: NSViewController {
             guard let self else { return }
             let history = await self.session.searchHistory(query: "", limit: historyLimit + 1)
             guard !Task.isCancelled, let tab, tab === self.session.activeTab, tab.showsStartPage,
-                  self.session.activeSpace.id == space.id, let view else { return }
+                  self.session.activeSpace.id == space.id, let view, view.isHistoryExpanded else { return }
             var filled = view.model
             filled.history = history.prefix(historyLimit).map { StartPageModel.Link(url: $0.url, title: $0.title) }
             filled.hasMoreHistory = history.count > historyLimit

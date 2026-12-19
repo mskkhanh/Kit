@@ -86,6 +86,106 @@ public enum ReaderScript {
     }
     """
 
+    // Sites whose article lives inside social chrome (author rows, view
+    // counts, engagement bars) name their title and body explicitly.
+    static let siteArticle = """
+    function findSiteArticle(doc) {
+      var first = function(selectors) {
+        for (var i = 0; i < selectors.length; i++) {
+          var found = doc.querySelector(selectors[i]);
+          if (found) return found;
+        }
+        return null;
+      };
+      // X (Twitter) Articles, both the current and the older markup.
+      var body = first([
+        '[data-article-body-html]',
+        '[data-article-part="body"]',
+        '[data-testid="twitterArticleRichTextView"]',
+        '[data-testid="longformRichTextComponent"]'
+      ]);
+      if (!body) return null;
+      var title = first([
+        '[data-article-part="title"]',
+        '[data-testid="twitter-article-title"]'
+      ]);
+      var cover = first([
+        '[data-article-part="cover"] img',
+        '[data-testid="twitterArticleCoverImage"] img'
+      ]);
+      return { body: body, title: title, cover: cover };
+    }
+    """
+
+    /// Turns titles such as `Name on X: "Title" / X` or `Title | Site`
+    /// into the article's own title.
+    static let titleCleanup = """
+    function cleanReaderTitle(raw, siteName) {
+      var title = (raw || '').replace(/\\s+/g, ' ').trim();
+      var social = title.match(/^.{1,80}? on (?:X|Twitter):\\s*[“"]?(.+?)[”"]?\\s*(?:\\/\\s*(?:X|Twitter))?$/);
+      if (social) title = social[1].trim();
+      title = title.replace(/\\s+\\/\\s+(?:X|Twitter)$/, '');
+      if (siteName) {
+        var suffix = siteName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+        title = title.replace(new RegExp('\\\\s+[|\\\\-–—·/:]\\\\s+' + suffix + '$', 'i'), '');
+      }
+      return title.trim();
+    }
+    """
+
+    /// Removes social chrome left in an article: engagement counts, view
+    /// counters, reading time, timestamps, handles, and the title repeated
+    /// as the first line of the body.
+    static let chromeCleanup = """
+    function stripReaderChrome(root, title) {
+      var norm = function(s) { return (s || '').replace(/[\\s“”"']+/g, ' ').trim().toLowerCase(); };
+      var inline = /^(?:A|B|I|S|U|EM|STRONG|SPAN|SMALL|SUB|SUP|MARK|ABBR|CITE|Q|DEL|INS)$/;
+      var chrome = /^(?:\\d[\\d.,]*\\s*[KMB]?|\\d+\\s*(?:min|mins|minute|minutes)\\s*read|views?|view quotes|quotes?|replies|reply|reposts?|likes?|bookmarks?|share|follow|following|subscribe|more articles|join [\\d.,]+[KMB]? followers|@[A-Za-z0-9_]{1,30}|[·•|])$/i;
+      var timestamp = /^\\d{1,2}:\\d{2}\\s*(?:AM|PM)?\\s*·/i;
+      var protectedBlock = 'table, pre, code, ol, ul, h1, h2, h3, h4, h5, h6';
+      var hasMedia = function(el) { return el.matches('img, video, picture') || el.querySelector('img, video, picture'); };
+      Array.prototype.slice.call(root.querySelectorAll('*')).reverse().forEach(function(el) {
+        if (!root.contains(el) || hasMedia(el) || el.closest(protectedBlock)) return;
+        var text = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+        if (!text) return;
+        if (text.length <= 60 && timestamp.test(text)) { el.remove(); return; }
+        // An inline run inside a sentence is prose, not chrome.
+        var block = el;
+        while (block !== root && inline.test(block.tagName)) block = block.parentElement;
+        if (block !== el && (block.textContent || '').trim().length > 80) return;
+        if (text.length <= 40 && chrome.test(text)) el.remove();
+      });
+
+      var want = norm(title);
+      if (want) {
+        root.querySelectorAll('h1, h2, h3').forEach(function(h) {
+          if (norm(h.textContent) === want) h.remove();
+        });
+        // The title repeated as a line before the first real paragraph.
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        var node;
+        while ((node = walker.nextNode())) {
+          if (!node.textContent.trim()) continue;
+          var el = node.parentElement;
+          while (el && el.parentElement && el.parentElement !== root && norm(el.parentElement.textContent) === want) {
+            el = el.parentElement;
+          }
+          if (el && el !== root && norm(el.textContent) === want) {
+            el.remove();
+            break;
+          }
+          if (node.parentElement && (node.parentElement.textContent || '').trim().length > 80) break;
+        }
+      }
+
+      // Drop wrappers the removals left empty.
+      Array.prototype.slice.call(root.querySelectorAll('*')).reverse().forEach(function(el) {
+        if (!root.contains(el) || hasMedia(el) || el.matches('br, hr')) return;
+        if (!(el.textContent || '').trim()) el.remove();
+      });
+    }
+    """
+
     /// Generates the extraction and interactive reader toggle script.
     public static func toggleScript(force: Bool = true) -> String {
         return """
@@ -113,7 +213,11 @@ public enum ReaderScript {
           var textOf = function(el) { return (el.innerText || el.textContent || "").trim(); };
 
           \(articleCandidate)
-          var candidate = findArticle(document, textOf, 300) || document.body;
+          \(siteArticle)
+          \(titleCleanup)
+          \(chromeCleanup)
+          var site = findSiteArticle(document);
+          var candidate = (site && site.body) || findArticle(document, textOf, 300) || document.body;
 
           var candidateText = textOf(candidate);
           if (!force && candidateText.length < 500) {
@@ -133,9 +237,23 @@ public enum ReaderScript {
             'form', 'button', 'input', 'select', 'textarea', 'noscript', 'svg',
             '[role="navigation"]', '[role="banner"]', '[role="complementary"]',
             '[aria-hidden="true"]', '.ad', '.ads', '.advertisement', '.social-share',
-            '.share-buttons', '.comments', '#comments', '.disqus', '.newsletter'
+            '.share-buttons', '.comments', '#comments', '.disqus', '.newsletter',
+            'time', '[data-engagement-action]', '[data-testid="User-Name"]',
+            '[data-testid="Tweet-User-Avatar"]', '[data-testid="app-text-transition-container"]',
+            '[data-article-part="byline"]'
           ];
           clone.querySelectorAll(discardSelectors.join(',')).forEach(function(n) { n.remove(); });
+
+          // On X, a link to a profile outside a sentence is the author row.
+          if (/(^|\\.)(x|twitter)\\.com$/.test(location.hostname)) {
+            clone.querySelectorAll('a[href]').forEach(function(a) {
+              var path = a.getAttribute('href').replace(/^https?:\\/\\/(?:www\\.)?(?:x|twitter)\\.com/, '');
+              if (!/^\\/[A-Za-z0-9_]{1,15}\\/?$/.test(path)) return;
+              var block = a.parentElement;
+              while (block && block !== clone && /^(?:SPAN|B|I|EM|STRONG)$/.test(block.tagName)) block = block.parentElement;
+              if (!block || (block.textContent || '').trim().length <= 60) a.remove();
+            });
+          }
 
           // Retain clean content attributes
           clone.querySelectorAll('*').forEach(function(n) {
@@ -147,9 +265,18 @@ public enum ReaderScript {
           });
 
           // Meta extraction
-          var heading = document.querySelector('h1') || candidate.querySelector('h1');
-          var title = (heading && textOf(heading)) || document.title || 'Untitled Article';
-          var byline = document.querySelector('[rel="author"], .byline, .author, [itemprop="author"]');
+          var siteNameMeta = document.querySelector('meta[property="og:site_name"]');
+          var siteName = siteNameMeta ? siteNameMeta.getAttribute('content') : '';
+          var heading = (site && site.title) || document.querySelector('h1') || candidate.querySelector('h1');
+          var title = cleanReaderTitle((heading && textOf(heading)) || document.title, siteName) || 'Untitled Article';
+          stripReaderChrome(clone, title);
+          if (site && site.cover && site.cover.src) {
+            var cover = document.createElement('img');
+            cover.src = site.cover.src;
+            cover.alt = '';
+            clone.insertBefore(cover, clone.firstChild);
+          }
+          var byline = site ? null : document.querySelector('[rel="author"], .byline, .author, [itemprop="author"]');
           var bylineText = byline ? textOf(byline) : '';
 
           var esc = function(s) {
@@ -253,7 +380,7 @@ public enum ReaderScript {
                 h1 {
                   font-size: 2em;
                   line-height: 1.25;
-                  margin: 0 0 16px;
+                  margin: 0 0 32px;
                   letter-spacing: -0.02em;
                 }
                 h2 { font-size: 1.5em; margin: 36px 0 14px; line-height: 1.3; }
@@ -266,7 +393,7 @@ public enum ReaderScript {
                   gap: 12px;
                   color: var(--text-muted);
                   font-size: 0.88em;
-                  margin-bottom: 40px;
+                  margin: -16px 0 40px;
                   padding-bottom: 20px;
                   border-bottom: 1px solid var(--border);
                 }
@@ -326,10 +453,7 @@ public enum ReaderScript {
 
               <main class="kylmora-article">
                 <h1>${esc(title)}</h1>
-                <div class="kylmora-meta">
-                  ${bylineText ? `<span>By ${esc(bylineText)}</span>` : ''}
-                  <span>📖 ${readMinutes} min read</span>
-                </div>
+                ${bylineText ? `<div class="kylmora-meta"><span>By ${esc(bylineText)}</span></div>` : ''}
                 <div class="kylmora-body">${articleHTML}</div>
               </main>
 

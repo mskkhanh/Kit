@@ -184,10 +184,12 @@ struct TabStripTests {
 
         let close = try #require(cell.subviews.compactMap { $0 as? IconButton }.first)
         let inactiveClose = try #require(inactiveCell.subviews.compactMap { $0 as? IconButton }.first)
+        #expect(cell.toolTip == nil && inactiveCell.toolTip == nil)
+        #expect(UITestSupport.textFields(in: inactiveCell).contains { $0.toolTip == other.displayURL.absoluteString })
         #expect(close.isHidden)
         try send(.mouseMoved, to: cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil), in: window)
         #expect(!close.isHidden)
-        #expect(close.frame.midX < 25)
+        #expect(close.frame.midX > cell.bounds.maxX - 25)
 
         let favicon = try #require(inactiveCell.subviews.first(where: { $0 is FaviconImageView }))
         let faviconPoint = NSPoint(x: favicon.frame.midX, y: favicon.frame.midY)
@@ -222,14 +224,19 @@ struct TabStripTests {
         )
         try send(.mouseMoved, to: activeClosePoint, in: window)
         try #require(!remainingClose.isHidden)
+        expectNoHoverFeedback(on: remainingClose, label: "Close Tab")
         try click(activeClosePoint, in: window)
         #expect(!session.allTabs.contains { $0 === active })
     }
 
-    @Test("The address centers the favicon and the hostname, then edits and copies the full link",
+    @Test("The address centers the favicon and the full link, then edits and copies it",
           arguments: [720, 1318])
     func addressEditorAndMenu(width: Int) async throws {
         let url = try #require(URL(string: "https://example.test/path?q=copy#fragment"))
+        let settings = Settings.shared
+        let savedFullAddress = settings.showsFullAddress
+        settings.showsFullAddress = true
+        defer { settings.showsFullAddress = savedFullAddress }
         let session = TestSession.make().0
         let tab = session.newTab(url: url)
         let controller = BrowserWindowController(session: session)
@@ -250,34 +257,66 @@ struct TabStripTests {
 
         let summary = try #require(address.subviews.compactMap { $0 as? NSStackView }.first)
         let label = try #require(summary.arrangedSubviews.compactMap { $0 as? NSTextField }.first)
+        #expect(label.stringValue == url.absoluteString)
+        #expect(summary.toolTip == url.absoluteString)
+        settings.showsFullAddress = false
         #expect(label.stringValue == "example.test")
+        settings.showsFullAddress = true
+        #expect(label.stringValue == url.absoluteString)
         summary.layoutSubtreeIfNeeded()
         let favicon = try #require(summary.arrangedSubviews.first as? FaviconImageView)
         // NSImageView adds alignment insets to its frame around the image.
         let iconRect = favicon.alignmentRect(forFrame: favicon.frame)
-        let faviconSide = FaviconImageView.side * 0.75
+        let faviconSide: CGFloat = 10
         #expect(abs(iconRect.width - faviconSide) < 0.5)
         #expect(abs(iconRect.height - faviconSide) < 0.5)
-        #expect(abs(address.frame.height - Style.Metrics.iconButtonSide * 0.75) < 0.5)
+        #expect(address.bounds.contains(address.pageMenuButton.frame))
+        #expect((address.layer?.cornerRadius ?? 0) == 0)
+        #expect((address.layer?.borderWidth ?? 0) == 0)
+        #expect((address.layer?.backgroundColor?.alpha ?? 0) == 0)
+        #expect((cell.layer?.backgroundColor?.alpha ?? 0) == 0)
         #expect(abs(summary.frame.midX - address.bounds.midX) < 1)
-        #expect(summary.frame.maxX < address.pageMenuButton.frame.minX)
+        #expect(abs(summary.frame.midY - address.bounds.midY) < 0.6)
+        #expect(summary.frame.minX > address.pageMenuButton.frame.maxX)
         #expect(!summary.isHidden)
+        let toolbar = try #require((window.contentView as? ContentContainerView)?.topBar)
+        let addressInBar = address.convert(address.bounds, to: toolbar)
+        #expect(abs(addressInBar.minY - toolbar.bounds.minY) < 0.5)
+        #expect(abs(addressInBar.maxY - toolbar.bounds.maxY) < 0.5)
+        #expect(abs(address.pageMenuButton.frame.midY - address.bounds.midY) < 0.6)
         let center = address.convert(NSPoint(x: address.bounds.midX, y: address.bounds.midY), to: nil)
-        try click(center, in: window)
+        let bottom = address.convert(NSPoint(x: address.bounds.midX, y: address.bounds.minY + 1), to: nil)
+        try click(bottom, in: window)
         #expect(summary.isHidden)
+        #expect((address.layer?.backgroundColor?.alpha ?? 0) == 0)
+        #expect(address.convert(address.bounds, to: toolbar) == addressInBar)
         let input = try #require(UITestSupport.textFields(in: address).first { $0.delegate is CommandBar })
         #expect(!input.isHidden)
         let editor = try #require(window.firstResponder as? NSTextView)
+        let layout = try #require(editor.layoutManager)
+        let textContainer = try #require(editor.textContainer)
+        layout.ensureLayout(for: textContainer)
+        let line = layout.usedRect(for: textContainer).offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        let visibleLine = editor.convert(line, to: address)
+        #expect(abs(visibleLine.midY - address.bounds.midY) < 0.6)
+        #expect(visibleLine.minY > address.bounds.minY)
+        #expect(visibleLine.maxY < address.bounds.maxY)
+        #expect(input.convert(input.bounds, to: address).minX > address.pageMenuButton.frame.maxX)
+        let gray = try #require((editor.selectedTextAttributes[.backgroundColor] as? NSColor)?.usingColorSpace(.sRGB))
+        #expect(gray.redComponent == gray.greenComponent && gray.greenComponent == gray.blueComponent)
+        #expect(abs(gray.redComponent - 0.25) < 0.01)
         #expect(editor.string == url.absoluteString)
         #expect(editor.selectedRange() == NSRange(location: 0, length: (url.absoluteString as NSString).length))
         editor.string = "https://unfinished.test/"
         editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         #expect(!summary.isHidden)
-        #expect(label.stringValue == "example.test")
+        #expect(label.stringValue == url.absoluteString)
+        #expect((address.layer?.backgroundColor?.alpha ?? 0) == 0)
 
         var activatedAnchor: NSView?
         address.onOpenPageMenu = { activatedAnchor = $0 }
         let button = address.pageMenuButton
+        expectNoHoverFeedback(on: button, label: "Page Menu")
         let menuPoint = address.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: nil)
         try #require(strip.visibleCell(at: menuPoint) === cell,
                      "Menu at \(menuPoint), strip \(strip.frame), tab \(cell.frame), visible \(cell.visibleRect)")
@@ -295,6 +334,82 @@ struct TabStripTests {
         reopenedEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         #expect(session.activeTab?.url == URL(string: "https://example.test/next#anchor"))
         #expect(!summary.isHidden)
+        #expect(label.stringValue == "https://example.test/next#anchor")
+    }
+
+    @Test("Dividers follow each gap and both ends of the address as tabs change width or close")
+    func dividerFollowsTabGap() throws {
+        let container = ContentContainerView(frame: NSRect(x: 0, y: 0, width: 1000, height: 400))
+        container.setPage(NSView())
+        let strip = container.tabStrip
+        let tabs = ["a", "b", "c"].map { Tab(url: URL(string: "https://\($0).example/")!, identity: .standard) }
+        strip.show(tabs, activeID: tabs[0].id, isPrivate: false)
+        let row = try #require(strip.cells.first?.superview as? TabStripRow)
+
+        for active in [tabs[0], tabs[2]] {
+            strip.refresh(activeID: active.id)
+            container.layoutSubtreeIfNeeded()
+            let address = try #require(strip.cells.first { $0.isActive }).frame
+            let edges = row.dividers.filter(\.boundsAddress).map(\.rect)
+            #expect(edges.count == 2)
+            #expect(edges.first.map { $0.maxX <= address.minX && address.minX - $0.maxX < 4 } == true)
+            #expect(edges.last.map { $0.minX >= address.maxX && $0.minX - address.maxX < 4 } == true)
+            for (left, right) in zip(strip.cells, strip.cells.dropFirst()) {
+                let gap = row.dividers.map(\.rect).filter { $0.minX >= left.frame.maxX && $0.maxX <= right.frame.minX }
+                #expect(gap.count == 1)
+                let divider = try #require(gap.first)
+                #expect(abs(divider.midX - (left.frame.maxX + right.frame.minX) / 2) < 1)
+                #expect(abs(divider.midY - row.bounds.midY) < 1)
+                #expect(divider.width <= 1 && divider.height > divider.width)
+                let point = row.convert(NSPoint(x: divider.midX, y: divider.midY), to: nil)
+                #expect(strip.visibleCell(at: point) == nil)
+            }
+        }
+
+        strip.cells[0].setHovered(true)
+        #expect((strip.cells[0].layer?.backgroundColor?.alpha ?? 0) == 0)
+        strip.show([tabs[0]], activeID: tabs[0].id, isPrivate: false)
+        container.layoutSubtreeIfNeeded()
+        // A tab on its own keeps only the line after its address.
+        #expect(row.dividers.count == 1)
+        let end = try #require(row.dividers.first)
+        #expect(end.boundsAddress && end.rect.minX >= strip.cells[0].frame.maxX)
+
+        // No tab selected: the stand-in address slot keeps its ends marked.
+        strip.refresh(activeID: nil)
+        container.layoutSubtreeIfNeeded()
+        #expect(row.dividers.filter(\.boundsAddress).count == 2)
+    }
+
+    @Test("Double-clicking empty toolbar space maximizes the browser and restores it on the next double-click")
+    func emptyToolbarDoubleClickMaximizes() throws {
+        let controller = BrowserWindowController(session: TestSession.make().0)
+        let window = try #require(controller.window as? BrowserWindow)
+        let screen = try #require(window.screen ?? NSScreen.main)
+        let toolbar = try #require((window.contentView as? ContentContainerView)?.topBar)
+        let original = screen.visibleFrame.insetBy(dx: 80, dy: 60)
+        window.setFrameAutosaveName("")
+        window.setFrame(original, display: false)
+        defer { window.orderOut(nil) }
+
+        let area = toolbar.inlineTabArea
+        let address = toolbar.addressField
+        for expected in [screen.visibleFrame, original] {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let empty = area.convert(NSPoint(x: area.bounds.maxX - 20, y: area.bounds.midY), to: nil)
+            try #require(window.tabStrip?.visibleCell(at: empty) == nil)
+            let before = window.frame
+            try click(empty, in: window)
+            #expect(window.frame == before)
+            try click(empty, in: window, count: 2)
+            #expect(window.frame == expected)
+        }
+
+        window.contentView?.layoutSubtreeIfNeeded()
+        let center = address.convert(NSPoint(x: address.bounds.midX, y: address.bounds.midY), to: nil)
+        try click(center, in: window, count: 2)
+        #expect(window.frame == original)
+        #expect(window.firstResponder is NSTextView)
     }
 
     @Test("The page menu saves On and Off for the current website across settings reloads")
@@ -335,18 +450,25 @@ struct TabStripTests {
         #expect(NSApp.sendAction(action, to: item.target, from: item))
     }
 
-    private func send(_ type: NSEvent.EventType, to point: NSPoint, in window: BrowserWindow) throws {
+    private func expectNoHoverFeedback(on button: IconButton, label: String) {
+        button.updateTrackingAreas()
+        #expect(button.toolTip == nil)
+        #expect(button.accessibilityLabel() == label)
+        #expect(!button.trackingAreas.contains { $0.owner === button && $0.options.contains(.mouseEnteredAndExited) })
+    }
+
+    private func send(_ type: NSEvent.EventType, to point: NSPoint, in window: BrowserWindow, count: Int = 1) throws {
         let event = try #require(NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-            clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+            clickCount: count, pressure: type == .leftMouseDown ? 1 : 0
         ))
         window.sendEvent(event)
     }
 
-    private func click(_ point: NSPoint, in window: BrowserWindow) throws {
-        try send(.leftMouseDown, to: point, in: window)
-        try send(.leftMouseUp, to: point, in: window)
+    private func click(_ point: NSPoint, in window: BrowserWindow, count: Int = 1) throws {
+        try send(.leftMouseDown, to: point, in: window, count: count)
+        try send(.leftMouseUp, to: point, in: window, count: count)
     }
 
     @Test("The toolbar collapses and returns without moving tabs out of it")
@@ -357,7 +479,12 @@ struct TabStripTests {
         container.layoutSubtreeIfNeeded()
         #expect(container.tabStrip.superview === container.topBar.inlineTabArea)
         let pageHeight = page.frame.height
-        #expect(abs(container.topBar.frame.height - Style.Metrics.topBarHeight * 0.75) < 0.5)
+        #expect(abs(container.topBar.frame.height - Style.Metrics.topBarHeight * 0.75 * 0.80) < 0.5)
+        #expect(container.topBar.layer?.backgroundColor == Style.Colors.topBarFill.cgColor)
+        for button in [container.topBar.backButton, container.topBar.forwardButton, container.topBar.downloadsButton] {
+            let frame = container.topBar.convert(button.bounds, from: button)
+            #expect(container.topBar.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        }
 
         container.setToolbarVisibility(hidden: true, automaticallyHides: false)
         container.layoutSubtreeIfNeeded()
@@ -372,7 +499,7 @@ struct TabStripTests {
 
     @Test("The address field moves to the selected compact tab",
           arguments: [720.0, 1318.0])
-    func inlineLayout(width: CGFloat) {
+    func inlineLayout(width: CGFloat) throws {
         let container = ContentContainerView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
         let bar = container.topBar
         bar.setActions((1...7).map { TopBarAction(symbolName: "gear", label: "Action \($0)") {} })
@@ -390,17 +517,24 @@ struct TabStripTests {
 
         #expect(container.tabStrip.superview === bar.inlineTabArea)
         #expect(bar.addressField.superview === container.tabStrip.cells[0])
+        let inactiveTab = container.tabStrip.cells[1]
+        let icon = try #require(inactiveTab.subviews.compactMap { $0 as? FaviconImageView }.first)
+        let iconRect = icon.alignmentRect(forFrame: icon.frame)
+        #expect(abs(iconRect.width - 10) < 0.5 && abs(iconRect.height - 10) < 0.5)
+        #expect(abs(inactiveTab.convert(iconRect, to: bar).midY - bar.bounds.midY) < 0.6)
         #expect(bar.addressField.frame.width > 70)
         #expect(abs(bar.convert(bar.backButton.bounds, from: bar.backButton).minX - Style.Metrics.chromeInset) < 1)
         if width == 1318.0 {
-            #expect(bar.addressField.frame.width > 370)
+            #expect(abs(container.tabStrip.cells[0].frame.width - 205) < 1)
         }
+        #expect(container.tabStrip.cells[0].frame.width == inactiveTab.frame.width)
         #expect(abs(page.frame.maxY - bar.frame.minY) < 1)
         let firstX = bar.convert(bar.addressField.bounds, from: bar.addressField).minX
 
         container.tabStrip.refresh(activeID: tabs[1].id)
         container.layoutSubtreeIfNeeded()
         #expect(bar.addressField.superview === container.tabStrip.cells[1])
+        #expect(container.tabStrip.cells[0].frame.width == container.tabStrip.cells[1].frame.width)
         #expect(bar.convert(bar.addressField.bounds, from: bar.addressField).minX > firstX)
 
     }

@@ -78,6 +78,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private let siteSearchHint = NSTextField(labelWithString: "")
     private let field = NSTextField()
     private let completionLabel = NSTextField(labelWithString: "")
+    private weak var addressSelectionEditor: NSTextView?
+    private var previousSelectionAttributes: [NSAttributedString.Key: Any]?
     private(set) var activeSiteSearch: SiteSearch?
     private let divider = NSBox()
     private let rowsStack = NSStackView()
@@ -246,9 +248,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             trailingInput,
             field.centerYAnchor.constraint(equalTo: fieldRow.centerYAnchor),
             siteSearchPill.leadingAnchor.constraint(equalTo: fieldRow.leadingAnchor, constant: CommandBarMetrics.fieldInset),
-            siteSearchPill.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            siteSearchPill.centerYAnchor.constraint(equalTo: fieldRow.centerYAnchor),
             siteSearchHint.trailingAnchor.constraint(equalTo: fieldRow.trailingAnchor, constant: -CommandBarMetrics.fieldInset),
-            siteSearchHint.centerYAnchor.constraint(equalTo: field.centerYAnchor)
+            siteSearchHint.centerYAnchor.constraint(equalTo: fieldRow.centerYAnchor)
         ])
     }
 
@@ -323,13 +325,17 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         fieldRow.removeFromSuperview()
         address.addSubview(fieldRow, positioned: .below, relativeTo: address.pageMenuButton)
         address.setEditing(true)
-        field.font = Style.Fonts.body
-        completionLabel.font = field.font
+        updateFieldTypography()
+        let sideInset = AddressField.sideInset - CommandBarMetrics.fieldInset
+        let minimumInputWidth = field.widthAnchor.constraint(greaterThanOrEqualToConstant: 64)
+        minimumInputWidth.priority = .defaultHigh
         inlineConstraints = [
             fieldRow.topAnchor.constraint(equalTo: address.topAnchor),
-            fieldRow.leadingAnchor.constraint(equalTo: address.leadingAnchor),
-            fieldRow.trailingAnchor.constraint(equalTo: address.trailingAnchor, constant: -16),
+            fieldRow.leadingAnchor.constraint(equalTo: address.leadingAnchor, constant: sideInset),
+            fieldRow.trailingAnchor.constraint(equalTo: address.trailingAnchor, constant: -sideInset),
             fieldRow.bottomAnchor.constraint(equalTo: address.bottomAnchor),
+            field.heightAnchor.constraint(lessThanOrEqualTo: fieldRow.heightAnchor, constant: -2),
+            minimumInputWidth,
             shadowHost.topAnchor.constraint(equalTo: address.bottomAnchor),
             shadowHost.leadingAnchor.constraint(equalTo: address.leadingAnchor),
             shadowHost.widthAnchor.constraint(equalTo: address.widthAnchor),
@@ -351,6 +357,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         isHidden = false
         updateFieldPrompt()
         field.stringValue = text
+        updateSiteSearchHint(for: text)
         setResults([])
         // AppKit sizes the field editor when it takes focus. Lay out the
         // expanded bar first so the editor has the full address field width.
@@ -368,6 +375,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         guard isOpen else { return }
         isNewTabMode = false
         websiteOnly = false
+        restoreSelectionAttributes()
         queryTask?.cancel()
         queryTask = nil
         isHidden = true
@@ -383,8 +391,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             fieldRow.removeFromSuperview()
             panel.addSubview(fieldRow)
             NSLayoutConstraint.activate(floatingConstraints)
-            field.font = .systemFont(ofSize: CommandBarMetrics.queryFontSize)
-            completionLabel.font = field.font
+            updateFieldTypography()
             address.setEditing(false)
             shadowHost.isHidden = false
             onCloseInline?()
@@ -413,8 +420,23 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     private func focusField() {
         window?.makeFirstResponder(field)
+        if inlineAddress != nil, let editor = field.currentEditor() as? NSTextView, addressSelectionEditor !== editor {
+            restoreSelectionAttributes()
+            addressSelectionEditor = editor
+            previousSelectionAttributes = editor.selectedTextAttributes
+            editor.selectedTextAttributes[.backgroundColor] = NSColor(srgbRed: 0.25, green: 0.25, blue: 0.25, alpha: 1)
+        }
         field.currentEditor()?.selectAll(nil)
         updateInlineCompletion()
+    }
+
+    /// The window reuses its field editor for other controls after editing ends.
+    private func restoreSelectionAttributes() {
+        if let previousSelectionAttributes {
+            addressSelectionEditor?.selectedTextAttributes = previousSelectionAttributes
+        }
+        addressSelectionEditor = nil
+        previousSelectionAttributes = nil
     }
 
     /// Hands first responder back to whatever had it, which is the page.
@@ -458,7 +480,10 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             // AppKit sends mouseEntered when a new row appears under a still
             // pointer. Keep the address prompt's keyboard choice independent.
             if !websiteOnly { row.onHover = { [weak self] in self?.select(index) } }
-            row.onClick = { [weak self] in self?.run(at: index) }
+            row.onClick = { [weak self] in
+                guard let self, self.isOpen else { return }
+                self.run(result.action, openInNewTab: self.isNewTabMode)
+            }
             if result.kind == .history, onRemoveHistorySuggestion != nil {
                 row.onRemove = { [weak self] in self?.removeHistorySuggestion(result) }
             }
@@ -602,11 +627,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     }
 
     // MARK: - Running
-
-    private func run(at index: Int) {
-        guard visibleResults.indices.contains(index) else { return }
-        run(visibleResults[index].action, openInNewTab: isNewTabMode)
-    }
 
     private func removeHistorySuggestion(_ result: CommandResult) {
         guard let onRemoveHistorySuggestion, case .openURL(let url) = result.action,
@@ -763,6 +783,18 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         field.setAccessibilityLabel(prompt)
     }
 
+    private func updateFieldTypography() {
+        let inline = inlineAddress != nil
+        field.font = inline ? AddressField.textFont : .systemFont(ofSize: CommandBarMetrics.queryFontSize)
+        completionLabel.font = field.font
+        siteSearchPill.font = .systemFont(ofSize: inline ? 10 : 12, weight: .semibold)
+        siteSearchHint.font = .systemFont(ofSize: inline ? 10 : 11, weight: .medium)
+        for label in [siteSearchPill, siteSearchHint] {
+            label.lineBreakMode = inline ? .byTruncatingTail : .byClipping
+            label.setContentCompressionResistancePriority(inline ? .defaultLow : .required, for: .horizontal)
+        }
+    }
+
     private func updateSiteSearchHint(for text: String) {
         if activeSiteSearch == nil, let site = SiteSearch.match(text) {
             siteSearchHint.stringValue = "Tab ⇥ Search \(site.name)"
@@ -791,6 +823,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
+        restoreSelectionAttributes()
         guard isOpen, inlineAddress != nil else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.inlineAddress != nil, !self.fieldHasFocus else { return }
@@ -824,7 +857,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
                 switch item.kind {
                 case .search, .command, .space:
                     fillText = item.title
-                case .openTab, .history, .bookmark, .blockedWebsite:
+                case .openTab, .history, .bookmark, .blockedWebsite, .addressShortcut:
                     fillText = item.subtitle
                 }
                 field.stringValue = fillText

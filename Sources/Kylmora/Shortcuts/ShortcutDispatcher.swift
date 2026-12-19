@@ -1,6 +1,6 @@
 import AppKit
 
-/// Fires two-stroke shortcuts that menus cannot represent.
+/// Handles two-stroke shortcuts and website blocking before the page receives the key.
 ///
 /// A chord is a leader stroke (⌘K) followed, within a moment, by a plain
 /// key (T). The leader is swallowed and remembered; the next stroke either
@@ -25,17 +25,31 @@ final class ShortcutDispatcher {
     func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let swallow = MainActor.assumeIsolated { () -> Bool in
-                guard let self, let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return false }
-                // Typing in a text field is typing, not a chord's second stroke.
-                if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
-                   event.window?.firstResponder is NSTextView, self.pendingLeader == nil {
-                    return false
-                }
-                return self.handle(key: chars.lowercased(), modifiers: event.modifierFlags)
-            }
+            let swallow = MainActor.assumeIsolated { self?.handle(event) ?? false }
             return swallow ? nil : event
         }
+    }
+
+    func handle(_ event: NSEvent, using manager: ShortcutManager = .shared) -> Bool {
+        guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return false }
+        let window = event.window ?? NSApp?.keyWindow
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Keep unmodified typing in a native text field unless a chord is pending.
+        if modifiers.isEmpty, window?.firstResponder is NSTextView, pendingLeader == nil {
+            return false
+        }
+        let key = chars.lowercased()
+        if handle(key: key, modifiers: modifiers) { return true }
+
+        // WebKit editors and page scripts can consume a menu key equivalent.
+        let shortcutID = "block-website"
+        guard window?.attachedSheet == nil,
+              let browser = window?.windowController as? BrowserWindowController,
+              manager.secondKey(for: shortcutID) == nil,
+              let shortcut = manager.effectiveShortcut(for: shortcutID),
+              shortcut.key.lowercased() == key,
+              modifiers == shortcut.modifiers || modifiers.subtracting(.capsLock) == shortcut.modifiers else { return false }
+        return browser.blockWebsite()
     }
 
     func uninstall() {

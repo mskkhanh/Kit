@@ -129,6 +129,22 @@ final class ShortcutManager {
 
         // Appearance
         ShortcutDefinition(
+            id: "zoom-in",
+            title: "Zoom In",
+            category: .appearance,
+            selector: #selector(BrowserWindowController.zoomIn(_:)),
+            defaultKey: "=",
+            defaultModifiers: [.command]
+        ),
+        ShortcutDefinition(
+            id: "zoom-out",
+            title: "Zoom Out",
+            category: .appearance,
+            selector: #selector(BrowserWindowController.zoomOut(_:)),
+            defaultKey: "-",
+            defaultModifiers: [.command]
+        ),
+        ShortcutDefinition(
             id: "toggle-zen-mode",
             title: "Zen Mode (Hide All UI)",
             category: .appearance,
@@ -171,6 +187,14 @@ final class ShortcutManager {
             defaultModifiers: [.command, .option]
         ),
         ShortcutDefinition(
+            id: "add-to-note",
+            title: "Add to Note",
+            category: .tools,
+            selector: #selector(BrowserWindowController.addActivePageToNote(_:)),
+            defaultKey: "N",
+            defaultModifiers: [.command, .shift]
+        ),
+        ShortcutDefinition(
             id: "boost-site",
             title: "Boost This Site",
             category: .tools,
@@ -185,6 +209,14 @@ final class ShortcutManager {
             selector: #selector(BrowserWindowController.toggleDarkModeFromMenu(_:)),
             defaultKey: "d",
             defaultModifiers: [.command, .option]
+        ),
+        ShortcutDefinition(
+            id: "block-website",
+            title: "Block This Website",
+            category: .tools,
+            selector: #selector(BrowserWindowController.blockCurrentWebsite(_:)),
+            defaultKey: "b",
+            defaultModifiers: [.command]
         ),
         ShortcutDefinition(
             id: "block-element",
@@ -313,14 +345,6 @@ final class ShortcutManager {
             selector: #selector(BrowserWindowController.openHistorySearch(_:)),
             defaultKey: "y",
             defaultModifiers: .command
-        ),
-        ShortcutDefinition(
-            id: "check-for-updates",
-            title: "Check for Updates…",
-            category: .tools,
-            selector: #selector(AppDelegate.checkForUpdates(_:)),
-            defaultKey: "",
-            defaultModifiers: []
         ),
         ShortcutDefinition(
             id: "lock-browser",

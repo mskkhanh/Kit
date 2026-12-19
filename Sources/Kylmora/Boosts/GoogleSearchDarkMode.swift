@@ -87,6 +87,32 @@ enum GoogleSearchDarkMode {
             color: #d7aefb !important;
         }
 
+        /* AI Mode: black side rail and composer, no shadow or gray strip. */
+        .qEn1od, .ho072b, .lfsUlf, .sSuaFc {
+            background-color: #000 !important;
+            border-color: #303336 !important;
+        }
+
+        .G8GJkb {
+            background-color: #000 !important;
+            border-color: #303336 !important;
+            box-shadow: none !important;
+        }
+
+        .d4HWzd::before, .d4HWzd::after {
+            box-shadow: none !important;
+        }
+
+        .Zze5V {
+            background: linear-gradient(transparent, #000 30px, #000) !important;
+            box-shadow: none !important;
+        }
+
+        .y4VEUd, .t0ITR {
+            background-color: transparent !important;
+            box-shadow: none !important;
+        }
+
         img#hplogo[src*="googlelogo_color_white_background_272x92dp.png"] {
             content: url("/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png");
         }

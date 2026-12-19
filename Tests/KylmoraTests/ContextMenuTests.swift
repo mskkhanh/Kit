@@ -131,6 +131,136 @@ struct ContextMenuTests {
         }
     }
 
+    @Test("Selected hyperlinks and plain URLs open their full destination in a new tab", arguments: [false, true])
+    func selectedLinkOpensInNewTab(plainText: Bool) async throws {
+        let page = URL(string: "https://source.invalid/catalog")!
+        let fragment = plainText ? "#\(String(repeating: "a", count: 550))" : ""
+        let destination = URL(string: "https://destination.invalid/article\(fragment)")!
+        let contents = plainText
+            ? "<code id=\"article\">\(destination.absoluteString)</code>"
+            : "<a id=\"article\" href=\"\(destination.absoluteString)\">Article</a>"
+        let session = TestSession.make().0
+        let origin = session.newTab(url: page)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        defer { window.orderOut(nil) }
+        let view = try #require(origin.currentWebView as? BrowserWebView)
+        view.loadSimulatedRequest(URLRequest(url: page), responseHTML: "<!doctype html>\(contents)")
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript("!!document.querySelector('#article')") as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        _ = try await view.evaluateJavaScript("""
+            const node = document.querySelector('#article');
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            window.getSelection().removeAllRanges();
+            window.getSelection().addRange(range);
+            node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
+            """)
+        for _ in 0..<60 where view.contextMenuTarget == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(view.contextMenuTarget != nil)
+        #expect(view.contextMenuTarget?.link == (plainText ? nil : destination))
+
+        let menu = NSMenu()
+        let lookup = plainText ? "Look Up “https://destination.invalid/article...”" : "Look Up “Article”"
+        if !plainText {
+            let native = menu.addItem(withTitle: "Open Link in New Window",
+                                      action: #selector(NSResponder.cancelOperation(_:)), keyEquivalent: "")
+            native.identifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierOpenLinkInNewWindow")
+            native.target = view
+        }
+        menu.addItem(withTitle: lookup, action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Copy", action: nil, keyEquivalent: "")
+        let event = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        ))
+        view.willOpenMenu(menu, with: event)
+        #expect(Array(menu.items.prefix(2).map(\.title)) == ["Open Link in New Tab", "Add to Note"])
+        #expect(menu.item(at: 2)?.isSeparatorItem == true)
+        #expect(menu.item(withTitle: lookup) != nil)
+        let item = try #require(menu.item(at: 0))
+        let action = try #require(item.action)
+        let originalCount = session.activeSpace.tabs.count
+        #expect(NSApp.sendAction(action, to: item.target, from: item))
+        #expect(session.activeSpace.tabs.count == originalCount + 1)
+        #expect(session.activeTab?.url == destination)
+        #expect(origin.url == page)
+    }
+
+    @Test("Fallback menu text must be a complete web address", arguments: [
+        ("example.invalid/article#part", true),
+        ("https://example.invalid/article...", false),
+        ("person@example.invalid", false),
+        ("Read https://example.invalid/article", false),
+    ])
+    func selectionLinkFromMenu(text: String, opensLink: Bool) {
+        let manager = ContextMenuManager(settings: makeIsolatedSettings())
+        let view = WKWebView(frame: .zero)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Look Up “\(text)”", action: nil, keyEquivalent: "")
+        manager.customize(menu: menu, for: view, event: NSEvent(), pendingLink: nil)
+        let item = menu.item(withTitle: "Open Link in New Tab")
+        #expect((item != nil) == opensLink)
+    }
+
+    @Test("The native link action is promoted without needing the DOM URL")
+    func nativeOpenLinkKeepsItsAction() throws {
+        let settings = makeIsolatedSettings()
+        let manager = ContextMenuManager(settings: settings)
+        let view = WKWebView(frame: .zero)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Copy Link", action: nil, keyEquivalent: "")
+        let native = menu.addItem(withTitle: "Open Link in New Window", action: #selector(NSResponder.cancelOperation(_:)), keyEquivalent: "")
+        native.identifier = NSUserInterfaceItemIdentifier("WKMenuItemIdentifierOpenLinkInNewWindow")
+        native.target = view
+        manager.customize(menu: menu, for: view, event: NSEvent(), pendingLink: nil)
+        #expect(menu.items.first === native)
+        #expect(native.title == "Open Link in New Tab")
+        #expect(native.target === view)
+        #expect(native.action == #selector(NSResponder.cancelOperation(_:)))
+
+        settings.contextMenuHiddenTitles = ["Open Link in New Window"]
+        manager.customize(menu: menu, for: view, event: NSEvent(), pendingLink: URL(string: "https://example.com/"))
+        #expect(menu.item(withTitle: "Open Link in New Tab") == nil)
+    }
+
+    @Test("Image commands come first and use the image rather than its enclosing link")
+    func imageCommandsComeFirst() throws {
+        let manager = ContextMenuManager(settings: makeIsolatedSettings())
+        let view = WKWebView(frame: .zero)
+        let image = URL(string: "https://example.com/photo.png")!
+        let link = URL(string: "https://example.com/album")!
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open Link", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Open Image in New Window", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Download Image", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Copy Image", action: nil, keyEquivalent: "")
+
+        for _ in 0..<2 {
+            manager.customize(menu: menu, for: view, event: NSEvent(), pendingLink: link, pendingImage: image)
+        }
+        #expect(Array(menu.items.prefix(3).map(\.title)) == ["Save Image to Downloads", "Open Image in New Tab", "Open Link in New Tab"])
+        #expect(menu.item(at: 3)?.isSeparatorItem == true)
+        #expect(menu.item(withTitle: "Open Link") != nil)
+        #expect(menu.items.filter { $0.title == "Save Image to Downloads" }.count == 1)
+        let save = try #require(menu.item(at: 0))
+        let target = try #require(save.representedObject as? (URL, WKWebView))
+        #expect(target.0 == image && target.1 === view)
+        #expect(save.target === manager)
+
+        var opened: (URL, WKWebView)?
+        manager.onOpenInNewTab = { opened = ($0, $1) }
+        let open = try #require(menu.item(at: 1))
+        let action = try #require(open.action)
+        _ = manager.perform(action, with: open)
+        #expect(opened?.0 == image && opened?.1 === view)
+    }
+
     @Test("YouTube's native Loop item comes first and keeps its action and checked state", arguments: [
         ("www.youtube.com", true), ("youtube.com.example", false), ("example.com", false)
     ])

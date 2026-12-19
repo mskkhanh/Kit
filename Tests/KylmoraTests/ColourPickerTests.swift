@@ -90,25 +90,16 @@ struct ColourPickerViewTests {
     }
 
     @Test("No colour panel is ever ordered in")
-    func theStockPanelStaysShut() {
-        // The sheet and the group editor both used to call
-        // `NSColorPanel.shared.orderFront`. Nothing in the sidebar does now.
-        let sources = [
-            "Sources/Kylmora/Spaces/GroupAppearanceEditor.swift",
-            "Sources/Kylmora/Settings/SpaceThemePicker.swift"
-        ]
-        for path in sources {
-            let url = URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()   // KylmoraTests
-                .deletingLastPathComponent()   // Tests
-                .deletingLastPathComponent()   // package root
-                .appendingPathComponent(path)
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            // A comment may still name it; what must be gone is the call.
-            let code = text.split(separator: "\n").filter {
-                !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
-            }.joined(separator: "\n")
-            #expect(!code.contains("NSColorPanel"), "\(path) still opens the stock panel")
+    func theStockPanelStaysShut() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // KylmoraTests
+            .deletingLastPathComponent()   // Tests
+            .deletingLastPathComponent()   // package root
+            .appending(path: "Sources/Kylmora/Settings/SpaceThemePicker.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let code = text.split(separator: "\n").filter {
+            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
         }
+        #expect(!code.contains { $0.contains("NSColorPanel") })
     }
 }

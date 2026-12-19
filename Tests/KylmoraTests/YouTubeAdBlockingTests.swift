@@ -6,7 +6,7 @@ import WebKit
 @Suite("YouTube ad blocking")
 @MainActor
 struct YouTubeAdBlockingTests {
-    @Test("Shield removes sponsored cards and video ads without hiding the player or chat",
+    @Test("Shield removes sponsored cards and video ads without tripping YouTube's ad blocker checks",
           arguments: [true, false])
     func shield(enabled: Bool) async throws {
         let url = try #require(URL(string: "https://www.youtube.com/watch?v=fixture"))
@@ -15,6 +15,7 @@ struct YouTubeAdBlockingTests {
             <!doctype html><head><script>
             var ytInitialPlayerResponse = { videoDetails: {videoId: 'fixture'}, adPlacements: [{}], adSlots: [{}] };
             window.later = JSON.parse('{"playerResponse":{"streamingData":{"formats":[]},"playerAds":[{}]}}');
+            window.bait = JSON.parse('{"adPlacements":true,"playerAds":true,"playerResponse":{"adPlacements":true,"playerAds":true}}');
             window.unrelated = JSON.parse('{"adSlots":[{}],"title":"Keep this"}');
             window.skips = 0;
             </script></head>
@@ -29,6 +30,10 @@ struct YouTubeAdBlockingTests {
                 <ytd-playlist-panel-renderer style="display:block">Playlist</ytd-playlist-panel-renderer>
                 <ytd-live-chat-frame style="display:block">Chat replay</ytd-live-chat-frame>
             </aside>
+            <div id="player-ads"></div>
+            <div class="ytd-two-column-browse-results-renderer">
+                <ytd-rich-grid-renderer><div id="masthead-ad" class="ytd-rich-grid-renderer"></div></ytd-rich-grid-renderer>
+            </div>
             """)
         let ready = "document.readyState === 'complete' && !!document.querySelector('ytd-live-chat-frame')"
         for _ in 0..<100 {
@@ -43,18 +48,21 @@ struct YouTubeAdBlockingTests {
             const hidden = selector => getComputedStyle(document.querySelector(selector)).display === 'none';
             return {
                 initial: !('adPlacements' in ytInitialPlayerResponse) && !('adSlots' in ytInitialPlayerResponse),
-                later: !('playerAds' in window.later.playerResponse),
+                // YouTube enforces when JSON.parse, its bait elements or a
+                // scripted Skip click show an ad blocker at work.
+                untouched: 'playerAds' in window.later.playerResponse && window.bait.adPlacements === true
+                    && window.bait.playerResponse.playerAds === true
+                    && !hidden('#player-ads') && !hidden('#masthead-ad') && window.skips === 0,
                 fetch: !('adSlots' in parsed),
                 adHidden: hidden('ytd-action-companion-ad-renderer'),
                 remaining: window.unrelated.adSlots.length === 1 && ytInitialPlayerResponse.videoDetails.videoId === 'fixture'
                     && parsed.videoDetails.videoId === 'next' && !hidden('.ytp-chrome-bottom')
-                    && !hidden('ytd-playlist-panel-renderer') && !hidden('ytd-live-chat-frame'),
-                skipped: window.skips === 1
+                    && !hidden('ytd-playlist-panel-renderer') && !hidden('ytd-live-chat-frame')
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: Bool]
         #expect(checks == [
-            "initial": enabled, "later": enabled, "fetch": enabled, "adHidden": enabled,
-            "remaining": true, "skipped": enabled
+            "initial": enabled, "untouched": true, "fetch": enabled, "adHidden": enabled,
+            "remaining": true
         ])
     }
 
@@ -120,6 +128,42 @@ struct YouTubeAdBlockingTests {
             "noFirstSlot": enabled, "noLateSlot": enabled, "filled": enabled,
             "initialPruned": enabled, "continuationPruned": enabled, "preserved": true
         ])
+    }
+
+    @Test("Player requests ask for the ad-free variant and step on when YouTube enforces",
+          arguments: [true, false])
+    func enforcement(enabled: Bool) async throws {
+        let url = try #require(URL(string: "https://www.youtube.com/watch?v=fixture"))
+        let view = try await makeView(at: url, enabled: enabled)
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><div id="movie_player"></div>
+            <script>
+            window.loads = [];
+            document.getElementById('movie_player').loadVideoById = (id, start) => window.loads.push(id);
+            </script>
+            """)
+        let ready = "document.readyState === 'complete' && !!window.loads"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let checks = try await view.callAsyncJavaScript("""
+            const request = () => JSON.parse(JSON.stringify({context: {client: {clientName: 'WEB'}},
+                playbackContext: {contentPlaybackContext: {}}, attestationRequest: {}}));
+            const first = request();
+            const enforced = new Response(JSON.stringify({videoDetails: {videoId: 'fixture'}, playabilityStatus: {status: 'UNPLAYABLE',
+                errorScreen: {url: 'https://support.google.com/youtube/answer/3037019'}}}));
+            Object.defineProperty(enforced, 'url', {value: location.origin + '/youtubei/v1/player?prettyPrint=false'});
+            await enforced.json();
+            await new Promise(resolve => setTimeout(resolve, 300));
+            const second = request();
+            return {
+                channel: first.context.client.clientScreen === 'CHANNEL',
+                reloaded: window.loads.length === 1 && window.loads[0] === 'fixture',
+                nextVariant: second.params === 'oAEBogYBLg' && !second.context.client.clientScreen
+            };
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: Bool]
+        #expect(checks == ["channel": enabled, "reloaded": enabled, "nextVariant": enabled])
     }
 
     private func makeView(at url: URL, enabled: Bool) async throws -> WKWebView {

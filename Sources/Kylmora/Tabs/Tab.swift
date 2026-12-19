@@ -386,7 +386,7 @@ final class Tab: Identifiable {
     var contentOverlay: NSView? {
         if isWebsiteBlocked {
             if let websiteBlockedView { return websiteBlockedView }
-            let view = WebsiteBlockedView()
+            let view = WebsiteBlockedView(websiteBlocks: websiteBlocks)
             websiteBlockedView = view
             return view
         }
@@ -406,6 +406,9 @@ final class Tab: Identifiable {
     /// makes it safe to display before commit.
     /// A freshly opened, restored or suspended tab has no page to display yet.
     private(set) var hasCommittedWebPage = false
+    /// A new dark document may reuse the web view that is already visible.
+    private(set) var darkPageCommitCount = 0
+    private var committedMIMEType: String?
     private var pendingUserURL: URL?
 
     /// The address that failed, so retrying goes to the right place. `url`
@@ -448,6 +451,15 @@ final class Tab: Identifiable {
     /// as favicon discovery. Deliberately does not create one: a tab that has
     /// never been shown must not cost a content process just to draw its icon.
     var currentWebView: WKWebView? { loadedWebView }
+
+    /// Uses the displayed document's URL even during a provisional navigation.
+    static func pdfURL(in webView: WKWebView) -> URL? {
+        guard let tab = (webView.navigationDelegate as? TabNavigationHandler)?.tab,
+              tab.hasCommittedWebPage, !tab.showsStartPage, tab.failure == nil, !tab.isWebsiteBlocked,
+              let url = webView.backForwardList.currentItem?.url ?? webView.url,
+              NotePDFSource.accepts(url, mimeType: tab.committedMIMEType) else { return nil }
+        return url
+    }
 
     /// Was loaded, has been released, and can be brought back exactly.
     ///
@@ -686,6 +698,7 @@ final class Tab: Identifiable {
         loadedWebView = nil
         isYouTubeTheaterMode = false
         hasCommittedWebPage = false
+        committedMIMEType = nil
         isLoading = false
         estimatedProgress = 0
         didChange.send()
@@ -881,9 +894,15 @@ final class Tab: Identifiable {
         didChange.send()
     }
 
-    fileprivate func navigationCommitted() {
+    fileprivate func navigationCommitted(mimeType: String?) {
         isYouTubeTheaterMode = false
         hasCommittedWebPage = !showsStartPage
+        if let url = loadedWebView?.url, let host = url.host(),
+           BoostCoordinator.shared.websiteDarkMode(for: url) == true,
+           !BoostCoordinator.usesNativeTheme(for: host) {
+            darkPageCommitCount += 1
+        }
+        committedMIMEType = mimeType
         if isRestoringDocument {
             isRestoringDocument = false
             suppressesNextVisit = true
@@ -927,7 +946,8 @@ final class Tab: Identifiable {
 /// Holds the WebKit delegate conformances off `Tab` itself, so `Tab` stays a
 /// plain Swift class rather than an `NSObject` subclass.
 private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDelegate {
-    private weak var tab: Tab?
+    private(set) weak var tab: Tab?
+    private var pendingMIMEType: String?
 
     /// URLs of `<a download>` clicks that have been allowed to load so the
     /// response can be turned into a download.
@@ -968,6 +988,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
 
     @MainActor
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        pendingMIMEType = nil
         tab?.navigationStarted()
     }
 
@@ -976,7 +997,9 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         // Zoom is a property of the web view, not the navigation, so it is
         // set once the new page is the one on screen.
         webView.pageZoom = SiteSettings.shared.pageZoom(for: webView.url, spaceDefault: tab?.overrides?.defaultZoom)
-        tab?.navigationCommitted()
+        let mimeType = pendingMIMEType
+        pendingMIMEType = nil
+        tab?.navigationCommitted(mimeType: mimeType)
     }
 
     @MainActor
@@ -1162,6 +1185,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
+        if navigationResponse.isForMainFrame { pendingMIMEType = nil }
         // A `<a download>` click that was allowed through to here becomes a
         // download whatever its type, because the page asked for one.
         let responseURL = navigationResponse.response.url
@@ -1176,7 +1200,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         }
         if let responseURL,
            navigationResponse.isForMainFrame,
-           ["application/pdf", "application/x-pdf"].contains(navigationResponse.response.mimeType?.lowercased()),
+           NotePDFSource.isPDFMIMEType(navigationResponse.response.mimeType),
            SiteSettings.shared.downloadsPDF(for: responseURL) {
             decisionHandler(SiteSettings.shared.allowsDownloads(for: responseURL) ? .download : .cancel)
             return
@@ -1185,6 +1209,9 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         if policy == .download, !SiteSettings.shared.allowsDownloads(for: responseURL) {
             decisionHandler(.cancel)
             return
+        }
+        if policy == .allow, navigationResponse.isForMainFrame {
+            pendingMIMEType = navigationResponse.response.mimeType
         }
         decisionHandler(policy)
     }
@@ -1196,6 +1223,13 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
 
     @MainActor
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadManager.shared.adopt(download)
+    }
+
+    /// WebKit delivers downloads from its native context menu separately from navigation downloads.
+    @MainActor
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func contextMenuDidCreateDownload(_ webView: WKWebView, download: WKDownload) {
         DownloadManager.shared.adopt(download)
     }
 

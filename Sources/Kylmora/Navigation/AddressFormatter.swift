@@ -1,6 +1,6 @@
 import Foundation
 
-/// Renders a URL the way an address bar should: no `https://`, no bare `//`.
+/// Formats URLs for the address bar and its suggestions.
 enum AddressFormatter {
     /// Removes the common prefixes that can be omitted when typing an address.
     static func matchingAddress(_ address: String) -> String {
@@ -52,7 +52,8 @@ enum AddressFormatter {
     ///     than `xn--` and a code. Off by default: `paypal.com` written with
     ///     a Cyrillic letter looks identical to the real thing, and the code
     ///     is what gives it away.
-    static func display(_ url: URL, full: Bool, unicodeDomains: Bool) -> String {
+    ///   - includeHTTPS: keep the HTTPS scheme in the full address.
+    static func display(_ url: URL, full: Bool, unicodeDomains: Bool, includeHTTPS: Bool = false) -> String {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme == "https" || components.scheme == "http" else {
             return url.absoluteString
@@ -62,12 +63,12 @@ enum AddressFormatter {
         let encodedHost = url.host() ?? components.percentEncodedHost ?? ""
         let shownHost = unicodeDomains ? (Punycode.decodeHost(encodedHost) ?? encodedHost) : encodedHost
         if !full { return shownHost }
-        if components.scheme == "https" { components.scheme = nil }
-        var string = components.string ?? url.absoluteString
-        if string.hasPrefix("//") { string.removeFirst(2) }
-        if shownHost != encodedHost, let range = string.range(of: encodedHost) {
+        if !includeHTTPS && components.scheme == "https" { components.scheme = nil }
+        guard var string = components.string else { return url.absoluteString }
+        if shownHost != encodedHost, let range = components.rangeOfHost {
             string.replaceSubrange(range, with: shownHost)
         }
+        if string.hasPrefix("//") { string.removeFirst(2) }
         return string
     }
 }

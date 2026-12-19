@@ -11,6 +11,16 @@ final class YouTubeMP3Transfer {
     private let process = Process()
     private let workspace: URL
     private let diagnostics: FileHandle
+    private let output = Pipe()
+
+    /// Bytes of audio fetched. Indeterminate until the size is known, and again
+    /// while FFmpeg converts the file, which reports nothing.
+    let progress: Progress = {
+        let progress = Progress(totalUnitCount: -1)
+        progress.kind = .file
+        progress.fileOperationKind = .downloading
+        return progress
+    }()
     private var wasCancelled = false
 
     struct Failure: LocalizedError {
@@ -30,6 +40,23 @@ final class YouTubeMP3Transfer {
               query.filter({ $0.name == "v" }).map(\.value) == [videoID]
         else { return nil }
         return URL(string: "https://www.youtube.com/watch?v=\(videoID)")
+    }
+
+    private static let progressTemplate = "download:KIT %(progress.status)s %(progress.downloaded_bytes)s "
+        + "%(progress.total_bytes)s %(progress.total_bytes_estimate)s"
+
+    /// Applies the newest progress line in a chunk of yt-dlp output.
+    nonisolated static func update(_ progress: Progress, from text: String) {
+        guard let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("KIT ") }) else { return }
+        let fields = line.split(separator: " ")
+        guard fields.count == 5, fields[1] == "downloading", let received = Double(fields[2]),
+              let total = Double(fields[3]) ?? Double(fields[4]), total.isFinite, total > 0
+        else {
+            progress.totalUnitCount = -1
+            return
+        }
+        progress.totalUnitCount = Int64(total)
+        progress.completedUnitCount = Int64(min(received, total))
     }
 
     init(source: URL) throws {
@@ -56,14 +83,15 @@ final class YouTubeMP3Transfer {
         process.executableURL = URL(filePath: downloader)
         process.currentDirectoryURL = workspace
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        process.standardOutput = output
         process.standardError = diagnostics
         process.arguments = [
             "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-update",
             "--no-cookies", "--no-cookies-from-browser", "--no-cache-dir",
             "--no-js-runtimes", "--js-runtimes", runtime,
             "--ffmpeg-location", URL(filePath: ffmpeg).deletingLastPathComponent().path(percentEncoded: false),
-            "--no-playlist", "--quiet", "--no-warnings", "--socket-timeout", "20",
+            "--no-playlist", "--quiet", "--no-warnings",
+            "--progress", "--newline", "--progress-template", Self.progressTemplate, "--socket-timeout", "20",
             "--abort-on-unavailable-fragments", "--format", "bestaudio/best",
             "--extract-audio", "--audio-format", "mp3", "--audio-quality", "0",
             "--output", "audio.%(ext)s", "--", source.absoluteString
@@ -88,6 +116,14 @@ final class YouTubeMP3Transfer {
                 }
                 completion(.success(file))
             }
+        }
+        output.fileHandleForReading.readabilityHandler = { [progress] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            Self.update(progress, from: String(decoding: data, as: UTF8.self))
         }
         do {
             try process.run()
@@ -118,6 +154,7 @@ final class YouTubeMP3Transfer {
 
     private func cleanUp() {
         process.terminationHandler = nil
+        output.fileHandleForReading.readabilityHandler = nil
         try? diagnostics.close()
         try? FileManager.default.removeItem(at: workspace)
     }

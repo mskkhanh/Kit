@@ -20,6 +20,7 @@ final class AboutSettingsViewController: NSViewController {
     private func buildLayout(in form: SettingsForm) {
         form.addHero(makeHero())
         form.addRow("Source", Self.link("Kit on GitHub", url: AppInfo.website))
+        form.addRow("Releases", Self.link("Kit Releases", url: AppInfo.website.appending(path: "releases")))
         form.addRow("License", Self.link("Apache 2.0 · Credits", url: AppInfo.website.appending(path: "blob/main/NOTICE")))
     }
 

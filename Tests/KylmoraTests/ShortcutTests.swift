@@ -76,6 +76,7 @@ struct ShortcutTests {
         #expect(manager.displayString(for: "duplicate-tab") == "⌥⇧⌘D")
         #expect(manager.displayString(for: "new-tab") == "⌘T")
         #expect(manager.displayString(for: "close-tab") == "⌘W")
+        #expect(manager.displayString(for: "add-to-note") == "⇧⌘N")
         #expect(!manager.isCustomized(id: "copy-url"))
 
         // 2. Custom override
@@ -87,6 +88,65 @@ struct ShortcutTests {
         manager.resetShortcut(id: "copy-url")
         #expect(!manager.isCustomized(id: "copy-url"))
         #expect(manager.displayString(for: "copy-url") == "⇧⌘C")
+    }
+
+    @Test("Command-Shift-N invokes Add to Note through the File menu")
+    func addToNoteKeys() throws {
+        let session = TestSession.make().0
+        session.newTab(url: URL(string: "data:text/html,<p>Note</p>")!)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        defer { window.orderOut(nil) }
+        var toast: Toast?
+        session.showToast = { toast = $0 }
+
+        let delegate = MenuDelegateStub()
+        let menu = MainMenu.build(bookmarks: delegate, history: delegate, tabs: delegate, pinnedSites: delegate)
+        let item = try #require(menu.item(withTitle: "File")?.submenu?.item(withTitle: "Add to Note"))
+        item.target = controller
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "N",
+            charactersIgnoringModifiers: "N", isARepeat: false, keyCode: 45
+        ))
+        #expect(menu.performKeyEquivalent(with: event))
+        #expect(toast?.identity == "add-to-note")
+    }
+
+    @Test("The keyboard event dispatcher blocks the current website before the page receives Command-B")
+    func blockWebsiteKeys() throws {
+        let url = URL(string: "https://kit-\(UUID().uuidString.lowercased()).invalid/page")!
+        let blocks = WebsiteBlocks.shared
+        defer { if blocks.contains(url) { blocks.toggle(url) } }
+        let session = TestSession.make().0
+        let tab = session.newTab(url: url)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        defer { window.orderOut(nil) }
+
+        let delegate = MenuDelegateStub()
+        let menu = MainMenu.build(bookmarks: delegate, history: delegate, tabs: delegate, pinnedSites: delegate)
+        let item = try #require(menu.item(withTitle: "View")?.submenu?.item(withTitle: "Block This Website"))
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = ShortcutManager(store: ShortcutStore(fileURL: directory.appending(path: "shortcuts.json")))
+        let dispatcher = ShortcutDispatcher()
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "b",
+            charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11
+        ))
+        manager.setShortcut(id: "block-website", key: "b", modifiers: [.command, .control])
+        #expect(!dispatcher.handle(event, using: manager))
+        #expect(!tab.isWebsiteBlocked)
+        manager.resetShortcut(id: "block-website")
+        #expect(dispatcher.handle(event, using: manager))
+        #expect(tab.isWebsiteBlocked)
+        #expect(tab.contentOverlay is WebsiteBlockedView)
+        #expect(!controller.validateMenuItem(item))
+        #expect(!dispatcher.handle(event, using: manager))
+        controller.blockCurrentWebsite(item)
+        #expect(tab.isWebsiteBlocked)
     }
 
     @Test("Conflict detection identifies overlapping shortcuts")
@@ -142,6 +202,33 @@ struct ShortcutTests {
         #expect(item.keyEquivalent == "t")
         #expect(!item.keyEquivalentModifierMask.contains(.option))
         #expect(item.keyEquivalentModifierMask.contains(.command))
+    }
+
+    @Test("Command-equals and Command-minus change the active page zoom by one step")
+    func pageZoomKeys() throws {
+        let session = TestSession.make().0
+        let tab = session.newTab(url: URL(string: "data:text/html,<p>Zoom</p>")!)
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        defer { window.orderOut(nil) }
+        let webView = try #require(tab.currentWebView)
+        webView.pageZoom = 1
+
+        let delegate = MenuDelegateStub()
+        let menu = MainMenu.build(bookmarks: delegate, history: delegate, tabs: delegate, pinnedSites: delegate)
+        let view = try #require(menu.item(withTitle: "View")?.submenu)
+        for (title, key, keyCode, expected) in [("Zoom In", "=", 24, 1.15), ("Zoom Out", "-", 27, 1.0),
+                                                ("Zoom Out", "-", 27, 0.85)] {
+            let item = try #require(view.item(withTitle: title))
+            item.target = controller
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(keyCode)
+            ))
+            #expect(menu.performKeyEquivalent(with: event))
+            #expect(abs(Double(webView.pageZoom) - expected) < 0.001)
+        }
     }
 
     @Test("Arrow-key defaults use function-key scalars AppKit can match")

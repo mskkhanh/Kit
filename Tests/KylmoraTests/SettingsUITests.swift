@@ -627,11 +627,12 @@ struct SettingsControlSkinTests {
 
     @Test("About shows the app identity and project links in one card")
     func aboutIsCompact() throws {
-        let form = try #require(form(for: .about))
+        let form = try #require(self.form(for: .about))
         let labels = all(NSTextField.self, in: form).map(\.stringValue)
         #expect(labels.contains(AppInfo.name))
         #expect(labels.contains { $0.hasPrefix("Version ") && $0.hasSuffix("(\(AppInfo.build))") })
         #expect(labels.contains("Kit on GitHub"))
+        #expect(labels.contains("Kit Releases"))
         #expect(labels.contains("Apache 2.0 · Credits"))
         #expect(!labels.contains { $0.count > 120 })
         #expect(all(SettingsCardView.self, in: form).count == 1)

@@ -28,18 +28,7 @@ enum MainMenu {
         root.addItem(windowMenuItem())
         root.addItem(submenu("Help", [
             item("Keyboard Shortcuts", #selector(BrowserWindowController.showShortcutCheatSheet(_:)), "/"),
-            .separator(),
-            // Kylmora sends nothing on its own, so these are the whole of how
-            // we ever hear that something is wrong. They belong in the menu
-            // macOS has taught people to open when they are stuck.
-            item("Report a Problem\u{2026}", #selector(AppDelegate.reportAProblem(_:))),
-            item("Suggest a Feature\u{2026}", #selector(AppDelegate.suggestAFeature(_:))),
-            item("Contact Support\u{2026}", #selector(AppDelegate.contactSupport(_:))),
-            .separator(),
-            item("Issues on GitHub", #selector(AppDelegate.openIssues(_:))),
-            item("Report a Security Issue\u{2026}", #selector(AppDelegate.reportSecurityIssue(_:))),
-            .separator(),
-            item("\(appName) Website", #selector(AppDelegate.openWebsite(_:)))
+            item("Kit Issues on GitHub", #selector(AppDelegate.openIssues(_:)))
         ]))
         ShortcutManager.shared.apply(to: root)
         return root
@@ -99,7 +88,6 @@ enum MainMenu {
     private static func appMenuItem() -> NSMenuItem {
         submenu(appName, [
             item("About \(appName)", #selector(AppDelegate.showAbout(_:))),
-            item("Check for Updates\u{2026}", #selector(AppDelegate.checkForUpdates(_:))),
             .separator(),
             item("Settings\u{2026}", #selector(AppDelegate.showSettings(_:)), ","),
             .separator(),
@@ -137,6 +125,7 @@ enum MainMenu {
             item("Page Setup\u{2026}", #selector(BrowserWindowController.runPageSetup(_:))),
             item("Print\u{2026}", #selector(BrowserWindowController.printPage(_:)), "p"),
             item("Export as PDF\u{2026}", #selector(BrowserWindowController.exportPageAsPDF(_:))),
+            item("Add to Note", #selector(BrowserWindowController.addActivePageToNote(_:))),
             .separator(),
             .separator(),
             submenu("Capture Screenshot", [
@@ -213,6 +202,8 @@ enum MainMenu {
             item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
             .separator(),
+            item("Zoom In", #selector(BrowserWindowController.zoomIn(_:))),
+            item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:))),
             .separator(),
             .separator(),
             item("Next Tab", #selector(BrowserWindowController.selectNextTab(_:)), "\u{F703}",
@@ -240,6 +231,7 @@ enum MainMenu {
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f",
                  modifiers: [.command, .control]),
             .separator(),
+            item("Block This Website", #selector(BrowserWindowController.blockCurrentWebsite(_:)), "b"),
             item("Block Element on Page\u{2026}",
                  #selector(BrowserWindowController.startElementPickerFromMenu(_:)), "b",
                  modifiers: [.command, .option]),

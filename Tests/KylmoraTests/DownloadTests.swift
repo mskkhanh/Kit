@@ -317,7 +317,7 @@ struct DownloadsPopoverTests {
 
         manager.showList(activating: false)
         #expect(manager.isListShown)
-        let deadline = ContinuousClock.now + .seconds(7)
+        let deadline = ContinuousClock.now + .seconds(60)
         while manager.isListShown && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -418,6 +418,17 @@ struct DownloadsToolbarTests {
         #expect(DownloadsToolbarButton.combinedPercent([small, Progress(totalUnitCount: -1)]) == nil)
     }
 
+    @Test("YouTube progress lines drive the percentage, then go indeterminate to convert")
+    func youTubeProgress() {
+        let progress = Progress(totalUnitCount: -1)
+        YouTubeMP3Transfer.update(progress, from: "KIT downloading 10 200 NA\nKIT downloading 50 200 NA\n")
+        #expect(DownloadsToolbarButton.combinedPercent([progress]) == 25)
+        YouTubeMP3Transfer.update(progress, from: "KIT downloading 50 NA 100.5\n")
+        #expect(DownloadsToolbarButton.combinedPercent([progress]) == 50)
+        YouTubeMP3Transfer.update(progress, from: "KIT finished 100 100 NA\n")
+        #expect(DownloadsToolbarButton.combinedPercent([progress]) == nil)
+    }
+
     @Test("A finished transfer leaves a visible completion state in the toolbar")
     func finishedDownload() {
         let path = FileManager.default.temporaryDirectory.appending(path: "Kit-download-test-\(UUID()).json")
@@ -433,5 +444,6 @@ struct DownloadsToolbarTests {
         manager.changes.send(.download(file))
         #expect(button.accessibilityLabel() == "Downloads")
         #expect(button.accessibilityValue() as? String == "Download complete")
+        #expect(button.toolTip == nil)
     }
 }

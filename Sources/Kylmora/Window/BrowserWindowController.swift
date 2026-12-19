@@ -18,6 +18,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     private var shieldPopover: NSPopover?
     private var translationPopover: NSPopover?
     var quotePopover: NoteQuotePopover?
+    var isChoosingNoteFolder = false
     /// The screenshot editor, kept while it is open.
     private var readingListPopover: NSPopover?
     private var bookmarkManager: BookmarkManagerWindowController?
@@ -109,6 +110,11 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         ContextMenuManager.shared.onAddToNote = { [weak self] webView in
             self?.addToNote(from: webView)
         }
+        ContextMenuManager.shared.onOpenInNewTab = { [weak self] url, webView in
+            guard let session = self?.session,
+                  let source = session.allTabs.first(where: { $0.currentWebView === webView }) else { return }
+            _ = session.tab(source, requestsOpenInNewTab: url, select: true, atEnd: false)
+        }
         observeWindowState()
         observeTitle()
 
@@ -166,8 +172,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         bar.addressField.onOpenPageMenu = { [weak self] anchor in self?.showPageMenu(from: anchor) }
         let actions = [
             TopBarAction(symbolName: ToolbarLayout.addToNoteSymbol, label: "Add to Note") { [weak self] in
-                guard let self else { return }
-                addToNote(from: session.activeTab?.currentWebView)
+                self?.addActivePageToNote(nil)
             },
             TopBarAction(symbolName: "checkmark.shield.fill", label: "Shield") { [weak self] in
                 self?.showShieldPopover()
@@ -216,7 +221,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         guard let tab = session.activeTab, !tab.showsStartPage else { return nil }
         let url = tab.displayURL
         let menu = NSMenu()
-        func add(_ title: String, symbol: String, action: Selector) -> NSMenuItem {
+        func add(_ title: String, symbol: String, action: Selector?) -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -230,10 +235,8 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         }
         _ = add("Reader Mode", symbol: "doc.plaintext", action: #selector(toggleReaderMode(_:)))
         if WebsiteBlocks.host(for: url) != nil {
-            let blocked = tab.isWebsiteBlocked
-            _ = add(blocked ? "Unblock This Website" : "Block This Website",
-                    symbol: blocked ? "lock.open" : "lock",
-                    action: #selector(toggleWebsiteBlock(_:)))
+            let block = add("Block This Website", symbol: tab.isWebsiteBlocked ? "lock.fill" : "lock", action: nil)
+            block.submenu = makeBlockMenu(for: url, blocked: tab.isWebsiteBlocked)
         }
         menu.addItem(.separator())
         _ = add("Copy Address", symbol: "doc.on.doc", action: #selector(copyCurrentURL(_:)))
@@ -248,9 +251,55 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         return menu
     }
 
-    @objc private func toggleWebsiteBlock(_ sender: Any?) {
-        guard let tab = session.activeTab else { return }
-        WebsiteBlocks.shared.toggle(tab.displayURL)
+    private func makeBlockMenu(for url: URL, blocked: Bool) -> NSMenu {
+        let menu = NSMenu()
+        let now = menu.addItem(withTitle: blocked ? "Unblock This Website" : "Block Now",
+                               action: blocked ? #selector(toggleWebsiteBlock(_:)) : #selector(blockCurrentWebsite(_:)),
+                               keyEquivalent: "")
+        now.target = self
+        now.representedObject = url
+        if !blocked, ShortcutManager.shared.secondKey(for: "block-website") == nil,
+           let shortcut = ShortcutManager.shared.effectiveShortcut(for: "block-website") {
+            now.keyEquivalent = shortcut.key
+            now.keyEquivalentModifierMask = shortcut.modifiers
+        }
+        menu.addItem(.separator())
+
+        let currentDelay = WebsiteBlocks.shared.delay(for: url)
+        for delay in WebsiteBlocks.Delay.allCases {
+            let item = menu.addItem(withTitle: delay.title, action: #selector(setWebsiteBlockDelay(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.tag = delay.rawValue
+            item.state = currentDelay == delay ? .on : .off
+        }
+        menu.addItem(.separator())
+        let off = menu.addItem(withTitle: "Off", action: #selector(setWebsiteBlockDelay(_:)), keyEquivalent: "")
+        off.target = self
+        off.representedObject = url
+        off.state = currentDelay == nil ? .on : .off
+        return menu
+    }
+
+    @objc private func toggleWebsiteBlock(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        WebsiteBlocks.shared.toggle(url)
+    }
+
+    @objc func blockCurrentWebsite(_ sender: Any?) {
+        _ = blockWebsite(at: (sender as? NSMenuItem)?.representedObject as? URL)
+    }
+
+    func blockWebsite(at menuURL: URL? = nil) -> Bool {
+        guard !BrowserLockManager.shared.isLocked,
+              let url = menuURL ?? session.activeTab?.displayURL else { return false }
+        return WebsiteBlocks.shared.block(url)
+    }
+
+    @objc private func setWebsiteBlockDelay(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        WebsiteBlocks.shared.setDelay(WebsiteBlocks.Delay(rawValue: sender.tag), for: url)
+        content.updateTopBar()
     }
 
     @objc private func confirmClearWebsiteData(_ sender: Any?) {
@@ -620,7 +669,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
-    /// The zoom steps the Websites pane offers, so the toolbar buttons and the
+    /// The zoom steps the Websites pane offers, so the browser commands and the
     /// per-site setting speak the same language.
     private static let zoomSteps = ["0.5", "0.75", "0.85", "1", "1.15", "1.25", "1.5", "1.75", "2", "2.5", "3"]
 
@@ -639,6 +688,14 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
 
     private func resetZoom() {
         session.activeTab?.setPageZoom("1")
+    }
+
+    @objc func zoomIn(_ sender: Any?) {
+        stepZoom(by: 1)
+    }
+
+    @objc func zoomOut(_ sender: Any?) {
+        stepZoom(by: -1)
     }
 
     /// The command bar is Kit's omnibox. It never sees
@@ -719,7 +776,8 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
                     searchEngine: sources.searchEngine,
                     topHits: sources.topHits
                 ),
-                blockedWebsiteHosts: WebsiteBlocks.shared.hosts
+                blockedWebsiteHosts: WebsiteBlocks.shared.hosts,
+                preferredAddress: settings.addressShortcut(for: query)
             )
         }
 
@@ -761,6 +819,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
                 case .activeTab:
                     self.updateTitle()
                     self.refreshSpaceColors()
+                    if self.session.activeTab == nil { self.openStartTabIfEmpty() }
                 case .tabs:
                     self.updateTitle()
                 case .spaces:
@@ -945,6 +1004,16 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         focusAddressField()
     }
 
+    /// Closing the last tab lands where Cmd-T does. Deferred, so a sweep over
+    /// many tabs, or a close that is followed by a replacement tab, finishes
+    /// first.
+    private func openStartTabIfEmpty() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.session.activeTab == nil else { return }
+            self.newTab(nil)
+        }
+    }
+
     @discardableResult
     private func focusAddressField() -> Bool {
         commandBar.close()
@@ -959,6 +1028,11 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         // The mis-hit Cmd-W is exactly what the lock is for, so this is the
         // path that has to say something rather than appear to do nothing.
         guard !tab.isLocked else { return session.reportCloseRefused(tab) }
+        // Closing a lone start page would only open another one.
+        if tab.showsStartPage, session.activeSpace.tabs.count == 1 {
+            focusAddressField()
+            return
+        }
         guard TabClosing.confirm(closing: tab) else { return }
         session.closeTab(tab)
     }
@@ -1113,8 +1187,6 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             captureFullPage(nil)
         case "copy-full-page":
             copyFullPageToClipboard(nil)
-        case "check-for-updates":
-            UpdateController.shared.checkForUpdates(userInitiated: true, in: window)
         case "lock-browser":
             BrowserLockManager.shared.lock(animated: true)
         case "pip-video":
@@ -1194,9 +1266,9 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         case "show-reading-list", "reading-list":
             toggleReadingListPopover(nil)
         case "zoom-in":
-            stepZoom(by: 1)
+            zoomIn(nil)
         case "zoom-out":
-            stepZoom(by: -1)
+            zoomOut(nil)
         case "zoom-reset":
             resetZoom()
         case "toggle-archive":
@@ -1358,7 +1430,14 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             return session.activeTab != nil
         case #selector(goBack(_:)): return session.activeTab?.canGoBack ?? false
         case #selector(goForward(_:)): return session.activeTab?.canGoForward ?? false
+        case #selector(addActivePageToNote(_:)):
+            guard let tab = session.activeTab else { return false }
+            return !tab.showsStartPage && tab.currentWebView != nil
+        case #selector(blockCurrentWebsite(_:)):
+            guard let url = menuItem.representedObject as? URL ?? session.activeTab?.displayURL else { return false }
+            return WebsiteBlocks.host(for: url) != nil && !WebsiteBlocks.shared.contains(url)
         case #selector(closeTab(_:)), #selector(reloadPage(_:)),
+             #selector(zoomIn(_:)), #selector(zoomOut(_:)),
              #selector(captureVisibleArea(_:)), #selector(copyVisibleAreaToClipboard(_:)),
              #selector(captureFullPage(_:)), #selector(copyFullPageToClipboard(_:)),
              #selector(toggleReaderMode(_:)), #selector(toggleDomainReaderMode(_:)),
@@ -1400,6 +1479,10 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
 }
 
 extension BrowserWindowController: NSWindowDelegate {
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
+        window.screen?.visibleFrame ?? newFrame
+    }
+
     func windowWillClose(_ notification: Notification) {
         bookmarkManager?.close()
         let activeTabs = session.activeSpace.tabs.filter { !$0.isLocked }

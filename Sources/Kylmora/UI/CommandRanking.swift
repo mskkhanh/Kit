@@ -96,6 +96,7 @@ struct CommandResult: Equatable, Sendable, Identifiable {
         case history
         case bookmark
         case blockedWebsite
+        case addressShortcut
         case search
     }
 
@@ -169,7 +170,8 @@ enum CommandRanker {
         search: SearchCandidate? = nil,
         sources: CommandSources = CommandSources(),
         limit: Int = defaultLimit,
-        blockedWebsiteHosts: Set<String> = []
+        blockedWebsiteHosts: Set<String> = [],
+        preferredAddress: URL? = nil
     ) -> [CommandResult] {
         let normalisedQuery = matchKey(query)
         guard !normalisedQuery.isEmpty, limit > 0 else { return [] }
@@ -180,6 +182,14 @@ enum CommandRanker {
 
         func siteSymbol(for url: URL, otherwise symbol: String) -> String {
             WebsiteBlocks.isBlocked(url, by: blockedWebsiteHosts) ? "lock.fill" : symbol
+        }
+
+        func destination(for row: CommandResult) -> URL? {
+            switch row.action {
+            case .openURL(let url): url
+            case .switchToTab(let id): tabURLs[id]
+            default: nil
+            }
         }
 
         // 1. Open tabs
@@ -302,21 +312,32 @@ enum CommandRanker {
             ))
         }
 
-        // The top hit: of the destinations whose address starts with what
-        // was typed, the shortest, which is what a bare hostname means. Open
-        // tabs are candidates too, so a tab already on the site stays the
-        // answer -- switching still beats reloading.
-        if sources.topHits {
+        if let preferredAddress, let host = WebsiteBlocks.host(for: preferredAddress) {
+            let key = AddressFormatter.suggestionKey(preferredAddress)
+            let rootPaths = ["", "/"]
+            let prefersPage = !rootPaths.contains(preferredAddress.path())
+            results.removeAll { row in
+                guard let url = destination(for: row) else { return false }
+                return AddressFormatter.suggestionKey(url) == key
+                    || (prefersPage && WebsiteBlocks.host(for: url) == host && rootPaths.contains(url.path()))
+            }
+            results.append(CommandResult(
+                id: "address-shortcut:\(key)",
+                kind: .addressShortcut,
+                title: host,
+                subtitle: AddressFormatter.matchingAddress(AddressFormatter.display(preferredAddress)),
+                symbolName: siteSymbol(for: preferredAddress, otherwise: "link"),
+                action: .openURL(preferredAddress),
+                score: Tier.exactHost + topHitBonus,
+                completionAddress: AddressFormatter.completion(for: preferredAddress, matching: query)
+            ))
+        } else if sources.topHits {
+            // When no shortcut is set, prefer the shortest matching address.
             let prefixed = results.enumerated().compactMap { index, row -> (index: Int, row: CommandResult, address: String, url: URL)? in
-                let destination: URL? = switch row.action {
-                case .openURL(let url): url
-                case .switchToTab(let id): tabURLs[id]
-                default: nil
-                }
-                guard let destination else { return nil }
-                let address = matchKey(AddressFormatter.display(destination))
+                guard let url = destination(for: row) else { return nil }
+                let address = matchKey(AddressFormatter.display(url))
                 guard address.hasPrefix(normalisedQuery) else { return nil }
-                return (index, row, address, destination)
+                return (index, row, address, url)
             }
             // Ties broken the same way the final order is, so the choice
             // never depends on the order candidates were gathered in.
@@ -370,7 +391,8 @@ enum CommandRanker {
         case .bookmark: return 3
         case .history: return 4
         case .blockedWebsite: return 5
-        case .search: return 6
+        case .addressShortcut: return 6
+        case .search: return 7
         }
     }
 
