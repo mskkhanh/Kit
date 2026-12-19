@@ -148,16 +148,92 @@ struct NoteTranslationTests {
     @Test("Claude Code replies are read from structured output, and errors are reported")
     func claudeCodeReplies() throws {
         func reply(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
-        let structured = try reply(["is_error": false, "structured_output": ["translations": ["Một", "Hai"]]])
-        #expect(try ClaudeCodeTranslator.translations(from: structured, count: 2) == ["Một", "Hai"])
-        let text = try reply(["is_error": false, "result": #"{"translations":["Một"]}"#])
-        #expect(try ClaudeCodeTranslator.translations(from: text, count: 1) == ["Một"])
+        let structured = try reply(["is_error": false, "structured_output": ["translations": [
+            ["id": 0, "text": "Một"], ["id": 1, "text": "Hai"], ["id": 1, "text": "Hai nữa"], ["id": 9, "text": "Thừa"]
+        ]]])
+        #expect(try ClaudeCodeTranslator.translations(from: structured, ids: [0, 1, 2]) == [0: "Một"])
+        let text = try reply(["is_error": false, "result": #"{"translations":[{"id":0,"text":"Một"}]}"#])
+        #expect(try ClaudeCodeTranslator.translations(from: text, ids: [0]) == [0: "Một"])
         #expect(throws: NoteTranslationError.claudeCode("Not logged in")) {
-            try ClaudeCodeTranslator.translations(from: reply(["is_error": true, "result": "Not logged in"]), count: 1)
+            try ClaudeCodeTranslator.translations(from: reply(["is_error": true, "result": "Not logged in"]), ids: [0])
         }
         #expect(ClaudeCodeTranslator.arguments().contains("--json-schema"))
         #expect(!ClaudeCodeTranslator.arguments().contains("--bare"))
         #expect(ClaudeCodeTranslator.arguments().contains("--strict-mcp-config"))
+    }
+
+    private static func pieces(_ input: Data) -> [Int] {
+        (try? JSONSerialization.jsonObject(with: input) as? [[String: Any]])?.compactMap { $0["id"] as? Int } ?? []
+    }
+
+    private static func reply(_ ids: [Int]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["is_error": false, "structured_output": [
+            "translations": ids.map { ["id": $0, "text": "vi \($0)"] as [String: Any] }
+        ]])
+    }
+
+    private func temporaryLog(maxBytes: Int = 1_000_000) -> NoteTranslationLog {
+        NoteTranslationLog(
+            file: FileManager.default.temporaryDirectory.appendingPathComponent("kit-log-\(UUID().uuidString)/t.log"),
+            maxBytes: maxBytes
+        )
+    }
+
+    @Test("A skipped piece is asked for again, alone, and logged")
+    func retriesMissing() async throws {
+        let log = temporaryLog()
+        defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+        let result = try await NoteTranslationLog.$current.withValue(log) {
+            try await ClaudeCodeTranslator().translate(["a", "b", "c"]) { input in
+                let ids = Self.pieces(input)
+                return try Self.reply(ids.count == 3 ? [0, 2] : ids)
+            }
+        }
+        #expect(result == ["vi 0", "vi 1", "vi 2"])
+        #expect(try String(contentsOf: log.file, encoding: .utf8).contains("missing 1"))
+    }
+
+    @Test("One failing chunk leaves only its own pieces in English; all failing is an error")
+    func partialFailure() async throws {
+        let log = temporaryLog()
+        defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+        try await NoteTranslationLog.$current.withValue(log) {
+            let translator = ClaudeCodeTranslator(chunkCharacters: 1)
+            let result = try await translator.translate(["a", "b", "c"]) { input in
+                let ids = Self.pieces(input)
+                if ids == [1] { throw NoteTranslationError.claudeCode("timed out") }
+                return try Self.reply(ids)
+            }
+            #expect(result == ["vi 0", "", "vi 2"])
+            await #expect(throws: NoteTranslationError.claudeCode("Not logged in")) {
+                try await translator.translate(["a", "b"]) { _ in throw NoteTranslationError.claudeCode("Not logged in") }
+            }
+        }
+    }
+
+    @Test("The log names the article and starts over when it grows too large")
+    func logRotates() throws {
+        let log = temporaryLog(maxBytes: 50)
+        let folder = log.file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        NoteTranslationLog.$article.withValue("Title (https://example.com)") {
+            log.append("First failure", details: [("error", "boom")])
+        }
+        let first = try String(contentsOf: log.file, encoding: .utf8)
+        #expect(first.contains("article: Title (https://example.com)") && first.contains("error: boom"))
+        log.append("Second failure")
+        #expect(try !String(contentsOf: log.file, encoding: .utf8).contains("First failure"))
+        #expect(try String(contentsOf: folder.appendingPathComponent("t.old.log"), encoding: .utf8) == first)
+    }
+
+    /// Runs the real Claude Code on a saved article: KIT_LIVE_ARTICLE=path.
+    @Test("Live article", .enabled(if: ProcessInfo.processInfo.environment["KIT_LIVE_ARTICLE"] != nil))
+    func live() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["KIT_LIVE_ARTICLE"])
+        let plan = BilingualMarkdown(try String(contentsOfFile: path, encoding: .utf8))
+        let result = try await ClaudeCodeTranslator().translate(plan.segments)
+        #expect(result.count == plan.segments.count)
+        #expect(result.filter(\.isEmpty).isEmpty)
     }
 
     @Test("Translation off leaves the article alone")

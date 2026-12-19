@@ -177,6 +177,9 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         form.addRow("vaaya.ai API key", [vaayaKeyField, saveVaaya])
         vaayaKeyStatus.textColor = Style.Colors.secondaryText
         form.addContinuation(vaayaKeyStatus)
+        let showLog = NSButton(title: "Show in Finder", target: self, action: #selector(showTranslationLog))
+        showLog.bezelStyle = .rounded
+        form.addRow("Translation error log", [showLog])
     }
 
     private func reload() {
@@ -391,6 +394,17 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         vaayaKeyStatus.stringValue = failed ? "Couldn't save the key to the Keychain."
             : VaayaAPIKeyStore.store.key() != nil ? "A key is saved in the Keychain."
             : VaayaAPIKeyStore.key() != nil ? "Using VAAYA_API_KEY from the environment." : "No key saved."
+    }
+
+    @objc private func showTranslationLog() {
+        let log = NoteTranslationLog.shared.file
+        if FileManager.default.fileExists(atPath: log.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([log])
+        } else {
+            let folder = log.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
+        }
     }
 
     @objc private func openContextMenuSettings() {

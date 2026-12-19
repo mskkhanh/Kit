@@ -112,7 +112,9 @@ extension BrowserWindowController {
         let usesVaaya = translator == .vaaya && VaayaAPIKeyStore.key() != nil
         showNoteToast(usesVaaya ? "Saved, translating with vaaya…" : usesClaude ? "Saved, translating with Claude…"
             : "Saved, translating with Apple (about a minute)…", symbol: ToolbarLayout.addToNoteSymbol)
-        let (bilingual, outcome) = await NoteArticleTranslation.translate(article, in: window, translator: translator)
+        let (bilingual, outcome) = await NoteTranslationLog.$article.withValue("\(article.title) (\(url.absoluteString))") {
+            await NoteArticleTranslation.translate(article, in: window, translator: translator)
+        }
         switch outcome {
         case .notNeeded:
             showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)

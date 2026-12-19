@@ -368,10 +368,24 @@ struct VaayaTranslator: Sendable {
 /// installed and signed in (`claude auth login`) once.
 struct ClaudeCodeTranslator: Sendable {
     var chunkCharacters = 6000
-    var parallelRuns = 2
+    var parallelRuns = 4
     var timeout: Duration = .seconds(240)
 
-    static let schema = #"{"type":"object","properties":{"translations":{"type":"array","items":{"type":"string"}}},"required":["translations"],"additionalProperties":false}"#
+    /// Each piece carries its number, so a piece Claude splits or skips is
+    /// seen for what it is. Matching by position alone lost the whole
+    /// article whenever one reply had a piece too many.
+    static let systemPrompt = """
+    You translate English web articles into natural, fluent Vietnamese for a Vietnamese reader.
+    You receive a JSON array of Markdown fragments from one article, in order, each with an "id" and its \
+    "text". Return one entry per fragment in the "translations" array, with the same "id" and the Vietnamese \
+    "text". Never split a fragment into several entries, merge fragments or skip one, even when a fragment \
+    has several lines.
+    Keep all Markdown syntax exactly: emphasis marks, inline code in backticks, and links. In a link \
+    [text](url), translate only the text and copy the url unchanged. Never translate code, URLs, file \
+    paths, or product and person names. Keep line breaks inside a fragment. Do not add notes or explanations.
+    """
+
+    static let schema = #"{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}}},"required":["translations"],"additionalProperties":false}"#
 
     static var executable: URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -386,30 +400,89 @@ struct ClaudeCodeTranslator: Sendable {
         // about 2,500 for the article text itself.
         ["-p", "--model", "haiku", "--tools", "", "--no-session-persistence", "--output-format", "json",
          "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
-         "--system-prompt", ClaudeTranslator.systemPrompt, "--json-schema", schema]
+         "--system-prompt", systemPrompt, "--json-schema", schema]
     }
 
+    /// The translations in order. A piece that could not be translated comes
+    /// back empty; only when nothing works does the whole article fail.
     func translate(_ texts: [String]) async throws -> [String] {
         guard let executable = Self.executable else { throw NoteTranslationError.claudeCodeMissing }
+        return try await translate(texts) { try await Self.run(executable, input: $0, timeout: timeout) }
+    }
+
+    func translate(
+        _ texts: [String], run: @escaping @Sendable (Data) async throws -> Data
+    ) async throws -> [String] {
         let chunks = ClaudeTranslator.chunks(texts.indices, sizes: texts.map(\.count), limit: chunkCharacters)
         var results = Array(repeating: "", count: texts.count)
         for start in stride(from: 0, to: chunks.count, by: parallelRuns) {
             let wave = chunks[start..<min(start + parallelRuns, chunks.count)]
-            try await withThrowingTaskGroup(of: (Range<Int>, [String]).self) { group in
+            var failure: Error?
+            var succeeded = false
+            await withTaskGroup(of: Result<[Int: String], Error>.self) { group in
                 for range in wave {
-                    let pieces = Array(texts[range])
                     group.addTask {
-                        let output = try await Self.run(executable, input: pieces, timeout: timeout)
-                        return (range, try Self.translations(from: output, count: pieces.count))
+                        do {
+                            return .success(try await Self.translateChunk(texts, range, run: run))
+                        } catch {
+                            return .failure(error)
+                        }
                     }
                 }
-                for try await (range, translated) in group { results.replaceSubrange(range, with: translated) }
+                for await result in group {
+                    switch result {
+                    case .success(let translated):
+                        succeeded = true
+                        for (index, text) in translated { results[index] = text }
+                    case .failure(let error):
+                        failure = error
+                    }
+                }
+            }
+            // Signed out, offline or out of quota: the rest would fail too.
+            if !succeeded, let failure {
+                if start == 0 { throw failure }
+                break
             }
         }
         return results
     }
 
-    private static func run(_ executable: URL, input: [String], timeout: Duration) async throws -> Data {
+    /// Runs one chunk, then once more for whatever the first reply left out.
+    private static func translateChunk(
+        _ texts: [String], _ range: Range<Int>, run: @Sendable (Data) async throws -> Data
+    ) async throws -> [Int: String] {
+        var found: [Int: String] = [:]
+        var lastError: Error?
+        for attempt in 1...2 {
+            let wanted = range.filter { found[$0] == nil }
+            guard !wanted.isEmpty else { break }
+            var output = Data()
+            do {
+                output = try await run(try input(texts, wanted))
+                let reply = try translations(from: output, ids: Set(wanted))
+                found.merge(reply) { old, _ in old }
+                lastError = nil
+                if reply.count < wanted.count { throw NoteTranslationError.badResponse }
+            } catch {
+                lastError = error
+                let missing = range.filter { found[$0] == nil }
+                NoteTranslationLog.record("Claude Code attempt \(attempt) of 2 failed", details: [
+                    ("error", NoteTranslationLog.describe(error)),
+                    ("pieces", "\(range.lowerBound)-\(range.upperBound - 1), missing \(missing.map(String.init).joined(separator: ", "))"),
+                    ("reply", String(decoding: output, as: UTF8.self))
+                ])
+            }
+        }
+        if found.isEmpty, let lastError { throw lastError }
+        return found
+    }
+
+    static func input(_ texts: [String], _ ids: [Int]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ids.map { ["id": $0, "text": texts[$0]] as [String: Any] })
+    }
+
+    private static func run(_ executable: URL, input: Data, timeout: Duration) async throws -> Data {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments()
@@ -420,24 +493,38 @@ struct ClaudeCodeTranslator: Sendable {
         environment["ANTHROPIC_API_KEY"] = nil
         environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
         process.environment = environment
-        let stdin = Pipe(), stdout = Pipe()
+        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
+        process.standardError = stderr
         try process.run()
-        stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: input))
-        try stdin.fileHandleForWriting.close()
+        let errors = Task.detached { (try? stderr.fileHandleForReading.readToEnd()) ?? Data() }
         let watchdog = Task {
             try await Task.sleep(for: timeout)
             if process.isRunning { process.terminate() }
         }
         defer { watchdog.cancel() }
+        try stdin.fileHandleForWriting.write(contentsOf: input)
+        try stdin.fileHandleForWriting.close()
         let data = try await Task.detached { try stdout.fileHandleForReading.readToEnd() ?? Data() }.value
         process.waitUntilExit()
+        if data.isEmpty {
+            if process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGTERM {
+                throw NoteTranslationError.claudeCode("timed out")
+            }
+            let message = String(decoding: await errors.value, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw NoteTranslationError.claudeCode(
+                "no reply (exit \(process.terminationStatus))" + (message.isEmpty ? "" : ": \(message.prefix(500))")
+            )
+        }
         return data
     }
 
-    static func translations(from output: Data, count: Int) throws -> [String] {
+    /// The translated pieces by number. Numbers that were not asked for are
+    /// dropped, and so is a number given twice: the piece was split, and
+    /// half of it would read as the whole.
+    static func translations(from output: Data, ids: Set<Int>) throws -> [Int: String] {
         guard let object = try? JSONSerialization.jsonObject(with: output) as? [String: Any] else {
             throw NoteTranslationError.claudeCode("no reply")
         }
@@ -448,10 +535,16 @@ struct ClaudeCodeTranslator: Sendable {
         if reply == nil, let text = object["result"] as? String {
             reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         }
-        guard let translations = reply?["translations"] as? [String], translations.count == count else {
+        guard let entries = reply?["translations"] as? [[String: Any]] else {
             throw NoteTranslationError.badResponse
         }
-        return translations
+        var byID: [Int: [String]] = [:]
+        for entry in entries {
+            guard let id = entry["id"] as? Int, ids.contains(id), let text = entry["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            byID[id, default: []].append(text)
+        }
+        return byID.compactMapValues { $0.count == 1 ? $0[0] : nil }
     }
 }
 
@@ -480,7 +573,9 @@ enum NoteArticleTranslation {
         if translator == .claudePlan {
             do {
                 let texts = try await ClaudeCodeTranslator().translate(plan.segments)
-                return (bilingual(article, plan, texts), .translated(by: "Claude", note: nil))
+                let missing = texts.count { $0.isEmpty }
+                let note = missing == 0 ? nil : "\(missing) of \(texts.count) parts left in English"
+                return (bilingual(article, plan, texts), .translated(by: "Claude", note: note))
             } catch {
                 lastError = error
                 note = error.localizedDescription
@@ -510,10 +605,19 @@ enum NoteArticleTranslation {
                 note = NoteTranslationError.noAPIKey.localizedDescription
             }
         }
+        if let note {
+            NoteTranslationLog.record("\(translator.title) failed, trying Apple", details: [
+                ("error", lastError.map(NoteTranslationLog.describe) ?? note),
+                ("size", "\(plan.segments.count) pieces, \(article.markdown.count) characters")
+            ])
+        }
         do {
             let texts = try await apple(plan.segments, in: window)
             return (bilingual(article, plan, texts), .translated(by: "Apple", note: note))
         } catch {
+            NoteTranslationLog.record("Apple translation failed, article left in English", details: [
+                ("error", NoteTranslationLog.describe(error))
+            ])
             return (article, .failed((lastError ?? error).localizedDescription))
         }
     }
