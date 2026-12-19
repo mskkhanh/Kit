@@ -25,6 +25,31 @@ struct WebPresentationTests {
         #expect(closedView == nil)
     }
 
+    @Test("A page gives up the keyboard before it leaves the window, so Secure Input ends with it")
+    func outgoingPageResignsKeyboard() {
+        final class RecordingWebView: WKWebView {
+            var resignedInWindow = false
+            override func resignFirstResponder() -> Bool {
+                resignedInWindow = resignedInWindow || window != nil
+                return super.resignFirstResponder()
+            }
+        }
+        let container = WebContainerView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let window = NSWindow(contentRect: container.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.close() }
+        let first = RecordingWebView(frame: .zero)
+        let second = WKWebView(frame: .zero)
+
+        container.show(first, failure: nil, url: nil, onRetry: nil)
+        #expect(window.firstResponder === first)
+        container.show(second, failure: nil, url: nil, onRetry: nil)
+
+        #expect(first.resignedInWindow)
+        #expect(window.firstResponder === second)
+    }
+
     @Test("Closing a loaded tab releases its web view while WebKit is waiting for a paint")
     func closeWhileWaitingForPaint() async throws {
         let session = TestSession.make().0
