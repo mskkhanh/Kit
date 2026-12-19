@@ -141,8 +141,11 @@ struct NoteTranslationTests {
         let defaults = try #require(UserDefaults(suiteName: "NoteTranslationTests"))
         defaults.removePersistentDomain(forName: "NoteTranslationTests")
         #expect(NoteTranslator.current(defaults) == .claudePlan)
-        NoteTranslator.set(.apple, defaults)
-        #expect(NoteTranslator.current(defaults) == .apple)
+        NoteTranslator.set(.claudeSonnet, defaults)
+        #expect(NoteTranslator.current(defaults) == .claudeSonnet)
+        // Apple was a choice once; a Mac that still names it gets the default.
+        defaults.set("apple", forKey: NoteTranslator.defaultsKey)
+        #expect(NoteTranslator.current(defaults) == .claudePlan)
     }
 
     @Test("Claude Code replies are read from structured output, and errors are reported")
@@ -236,11 +239,27 @@ struct NoteTranslationTests {
         #expect(result.filter(\.isEmpty).isEmpty)
     }
 
+    @Test("A failed translation keeps the English article and is logged")
+    @MainActor
+    func failureKeepsEnglish() async throws {
+        ClaudeAPIKeyStore.testOverride = .some(nil)
+        defer { ClaudeAPIKeyStore.testOverride = nil }
+        let log = temporaryLog()
+        defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+        let article = NoteArticle(title: "T", markdown: "This is an English article about browsers and notes.")
+        let (result, outcome) = await NoteTranslationLog.$current.withValue(log) {
+            await NoteArticleTranslation.translate(article, translator: .claudeHaiku)
+        }
+        #expect(outcome == .failed("No Claude API key"))
+        #expect(result.markdown == article.markdown)
+        #expect(try String(contentsOf: log.file, encoding: .utf8).contains("No Claude API key"))
+    }
+
     @Test("Translation off leaves the article alone")
     @MainActor
     func off() async {
         let article = NoteArticle(title: "T", markdown: "This is an English article about browsers and notes.")
-        let (result, outcome) = await NoteArticleTranslation.translate(article, in: nil, translator: .off)
+        let (result, outcome) = await NoteArticleTranslation.translate(article, translator: .off)
         #expect(outcome == .notNeeded)
         #expect(result.markdown == article.markdown)
     }

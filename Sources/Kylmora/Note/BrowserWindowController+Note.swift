@@ -107,13 +107,10 @@ extension BrowserWindowController {
             showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
             return
         }
-        let usesClaude = translator == .claudePlan
-            || (translator.claudeModel != nil && ClaudeAPIKeyStore.key() != nil)
-        let usesVaaya = translator == .vaaya && VaayaAPIKeyStore.key() != nil
-        showNoteToast(usesVaaya ? "Saved, translating with vaaya…" : usesClaude ? "Saved, translating with Claude…"
-            : "Saved, translating with Apple (about a minute)…", symbol: ToolbarLayout.addToNoteSymbol)
+        showNoteToast("Saved, translating with \(translator == .vaaya ? "vaaya" : "Claude")…",
+                      symbol: ToolbarLayout.addToNoteSymbol)
         let (bilingual, outcome) = await NoteTranslationLog.$article.withValue("\(article.title) (\(url.absoluteString))") {
-            await NoteArticleTranslation.translate(article, in: window, translator: translator)
+            await NoteArticleTranslation.translate(article, translator: translator)
         }
         switch outcome {
         case .notNeeded:

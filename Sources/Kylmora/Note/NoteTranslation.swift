@@ -1,9 +1,5 @@
-import AppKit
 import Foundation
 import Security
-#if canImport(Translation)
-@preconcurrency import Translation
-#endif
 
 /// Who translates English articles saved with Add to Note.
 enum NoteTranslator: String, CaseIterable, Sendable {
@@ -12,7 +8,6 @@ enum NoteTranslator: String, CaseIterable, Sendable {
     case claudeSonnet
     case claudeOpus
     case vaaya
-    case apple
     case off
 
     static let defaultsKey = "noteTranslator"
@@ -33,7 +28,6 @@ enum NoteTranslator: String, CaseIterable, Sendable {
         case .claudeSonnet: return "Claude Sonnet"
         case .claudeOpus: return "Claude Opus (best)"
         case .vaaya: return "vaaya.ai free (test)"
-        case .apple: return "Apple, on this Mac (free)"
         case .off: return "Don't translate"
         }
     }
@@ -43,7 +37,7 @@ enum NoteTranslator: String, CaseIterable, Sendable {
         case .claudeHaiku: return "claude-haiku-5-5"
         case .claudeSonnet: return "claude-sonnet-5-5"
         case .claudeOpus: return "claude-opus-5-5"
-        case .claudePlan, .vaaya, .apple, .off: return nil
+        case .claudePlan, .vaaya, .off: return nil
         }
     }
 }
@@ -136,7 +130,6 @@ enum NoteTranslationError: LocalizedError, Equatable {
     case refused
     case truncated
     case badResponse
-    case appleUnavailable
     case claudeCodeMissing
     case claudeCode(String)
 
@@ -148,7 +141,6 @@ enum NoteTranslationError: LocalizedError, Equatable {
         case .refused: return "Claude declined to translate"
         case .truncated: return "The translation was cut off"
         case .badResponse: return "Unexpected reply from Claude"
-        case .appleUnavailable: return "Apple translation is not available"
         case .claudeCodeMissing: return "Claude Code is not installed"
         case .claudeCode(let message): return "Claude Code: \(message)"
         }
@@ -549,7 +541,7 @@ struct ClaudeCodeTranslator: Sendable {
 }
 
 /// Translates a saved article's English into Vietnamese, with whichever
-/// translator Settings names and Apple as the fallback.
+/// translator Settings names. If it fails the article stays in English.
 @MainActor
 enum NoteArticleTranslation {
     enum Outcome: Equatable {
@@ -561,109 +553,38 @@ enum NoteArticleTranslation {
 
     static func translate(
         _ article: NoteArticle,
-        in window: NSWindow?,
         translator: NoteTranslator = .current()
     ) async -> (NoteArticle, Outcome) {
         guard translator != .off else { return (article, .notNeeded) }
         let plan = BilingualMarkdown(article.markdown)
         guard !plan.segments.isEmpty, plan.isEnglish else { return (article, .notNeeded) }
 
-        var note: String?
-        var lastError: Error?
-        if translator == .claudePlan {
-            do {
-                let texts = try await ClaudeCodeTranslator().translate(plan.segments)
-                let missing = texts.count { $0.isEmpty }
-                let note = missing == 0 ? nil : "\(missing) of \(texts.count) parts left in English"
-                return (bilingual(article, plan, texts), .translated(by: "Claude", note: note))
-            } catch {
-                lastError = error
-                note = error.localizedDescription
-            }
-        } else if translator == .vaaya {
-            if let key = VaayaAPIKeyStore.key() {
-                do {
-                    let texts = try await VaayaTranslator(apiKey: key).translate(plan.segments)
-                    return (bilingual(article, plan, texts), .translated(by: "vaaya", note: nil))
-                } catch {
-                    lastError = error
-                    note = error.localizedDescription
-                }
+        do {
+            let texts: [String]
+            var by = "Claude"
+            if translator == .claudePlan {
+                texts = try await ClaudeCodeTranslator().translate(plan.segments)
+            } else if let model = translator.claudeModel {
+                guard let key = ClaudeAPIKeyStore.key() else { throw NoteTranslationError.noAPIKey }
+                texts = try await ClaudeTranslator(apiKey: key, model: model).translate(plan.segments)
             } else {
-                note = NoteTranslationError.noVaayaKey.localizedDescription
+                guard let key = VaayaAPIKeyStore.key() else { throw NoteTranslationError.noVaayaKey }
+                texts = try await VaayaTranslator(apiKey: key).translate(plan.segments)
+                by = "vaaya"
             }
-        } else if let model = translator.claudeModel {
-            if let key = ClaudeAPIKeyStore.key() {
-                do {
-                    let texts = try await ClaudeTranslator(apiKey: key, model: model).translate(plan.segments)
-                    return (bilingual(article, plan, texts), .translated(by: "Claude", note: nil))
-                } catch {
-                    lastError = error
-                    note = error.localizedDescription
-                }
-            } else {
-                note = NoteTranslationError.noAPIKey.localizedDescription
-            }
-        }
-        if let note {
-            NoteTranslationLog.record("\(translator.title) failed, trying Apple", details: [
-                ("error", lastError.map(NoteTranslationLog.describe) ?? note),
+            let missing = texts.count { $0.isEmpty }
+            let note = missing == 0 ? nil : "\(missing) of \(texts.count) parts left in English"
+            return (bilingual(article, plan, texts), .translated(by: by, note: note))
+        } catch {
+            NoteTranslationLog.record("\(translator.title) failed, article left in English", details: [
+                ("error", NoteTranslationLog.describe(error)),
                 ("size", "\(plan.segments.count) pieces, \(article.markdown.count) characters")
             ])
-        }
-        do {
-            let texts = try await apple(plan.segments, in: window)
-            return (bilingual(article, plan, texts), .translated(by: "Apple", note: note))
-        } catch {
-            NoteTranslationLog.record("Apple translation failed, article left in English", details: [
-                ("error", NoteTranslationLog.describe(error))
-            ])
-            return (article, .failed((lastError ?? error).localizedDescription))
+            return (article, .failed(error.localizedDescription))
         }
     }
 
     private static func bilingual(_ article: NoteArticle, _ plan: BilingualMarkdown, _ texts: [String]) -> NoteArticle {
         NoteArticle(title: article.title, markdown: plan.interleaved(with: texts), byline: article.byline)
     }
-
-    /// Apple's model sees link text without the link: it does not keep
-    /// Markdown link syntax intact.
-    private static func apple(_ texts: [String], in window: NSWindow?) async throws -> [String] {
-        switch await NativeTranslation.availability(from: "en", to: "vi") {
-        case .installed, .downloadable: break
-        case .unsupported, .needsNewerMacOS: throw NoteTranslationError.appleUnavailable
-        }
-        let plain = texts.map {
-            $0.replacingOccurrences(of: #"!?\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
-        }
-        #if canImport(Translation)
-        // macOS 26 hands out a session directly once the language pack is on
-        // this Mac. The SwiftUI route below never ran its task for a window
-        // the article was saved from, and the translation waited forever.
-        if #available(macOS 26.0, *), await NativeTranslation.availability(from: "en", to: "vi") == .installed {
-            return try await installedApple(plain)
-        }
-        #endif
-        guard let window else { throw NoteTranslationError.appleUnavailable }
-        return try await NativeTranslation.translate(plain, from: "en", to: "vi", in: window) { _, _ in }
-    }
-
-    #if canImport(Translation)
-    @available(macOS 26.0, *)
-    private nonisolated static func installedApple(_ texts: [String]) async throws -> [String] {
-        let session = TranslationSession(
-            installedSource: Locale.Language(identifier: "en"), target: Locale.Language(identifier: "vi")
-        )
-        var results: [String] = []
-        for range in TranslationBatch.ranges(count: texts.count) {
-            let requests = range.map { TranslationSession.Request(sourceText: texts[$0], clientIdentifier: String($0)) }
-            var byIndex: [Int: String] = [:]
-            for response in try await session.translations(from: requests) {
-                if let id = response.clientIdentifier, let index = Int(id) { byIndex[index] = response.targetText }
-            }
-            results += range.map { byIndex[$0] ?? texts[$0] }
-        }
-        return results
-    }
-    #endif
 }
