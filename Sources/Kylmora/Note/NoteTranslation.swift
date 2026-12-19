@@ -32,6 +32,30 @@ enum NoteTranslator: String, CaseIterable, Sendable {
         }
     }
 
+    /// The service's name in messages.
+    var service: String { self == .vaaya ? "vaaya" : "Claude" }
+
+    /// Whether this one could translate now: installed, or with a key saved.
+    @MainActor var isSetUp: Bool {
+        switch self {
+        case .claudePlan: return ClaudeCodeTranslator.executable != nil
+        case .vaaya: return VaayaAPIKeyStore.key() != nil
+        case .claudeHaiku, .claudeSonnet, .claudeOpus: return ClaudeAPIKeyStore.key() != nil
+        case .off: return false
+        }
+    }
+
+    /// Who to ask, in turn: the one chosen in Settings, then the others that
+    /// are set up. The API comes last, since it is the one that costs money,
+    /// and not at all after itself: the same key would fail again.
+    func order(isSetUp: (NoteTranslator) -> Bool) -> [NoteTranslator] {
+        guard self != .off else { return [] }
+        let others: [NoteTranslator] = [.claudePlan, .vaaya, .claudeHaiku]
+        return [self] + others.filter {
+            $0 != self && !($0.claudeModel != nil && claudeModel != nil) && isSetUp($0)
+        }
+    }
+
     var claudeModel: String? {
         switch self {
         case .claudeHaiku: return "claude-haiku-5-5"
@@ -132,17 +156,29 @@ enum NoteTranslationError: LocalizedError, Equatable {
     case badResponse
     case claudeCodeMissing
     case claudeCode(String)
+    case timedOut
+
+    /// Not after a refused key, a spent quota or a full wait: asking the
+    /// same service again would only keep the next one waiting.
+    var isWorthRetrying: Bool {
+        switch self {
+        case .noAPIKey, .noVaayaKey, .claudeCodeMissing, .timedOut: return false
+        case .api(let status, _): return ![401, 402, 403, 429].contains(status)
+        case .refused, .truncated, .badResponse, .claudeCode: return true
+        }
+    }
 
     var errorDescription: String? {
         switch self {
         case .noAPIKey: return "No Claude API key"
         case .noVaayaKey: return "No vaaya.ai API key"
-        case .api(let status, let message): return "Claude API \(status): \(message)"
-        case .refused: return "Claude declined to translate"
+        case .api(let status, let message): return "\(message) (\(status))"
+        case .refused: return "The translator declined"
         case .truncated: return "The translation was cut off"
-        case .badResponse: return "Unexpected reply from Claude"
+        case .badResponse: return "Unexpected reply"
         case .claudeCodeMissing: return "Claude Code is not installed"
         case .claudeCode(let message): return "Claude Code: \(message)"
+        case .timedOut: return "The translator took too long"
         }
     }
 }
@@ -152,80 +188,32 @@ struct ClaudeTranslator: Sendable {
     let apiKey: String
     let model: String
     var session: URLSession = .shared
-    /// Source characters per request. Vietnamese comes back at roughly two
-    /// to three times the tokens, which keeps a reply far under `maxTokens`.
-    var chunkCharacters = 6000
-    var parallelRequests = 4
-
     static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
     static let apiVersion = "2026-10-21"
     static let maxTokens = 16000
 
-    static let systemPrompt = """
-    You translate English web articles into natural, fluent Vietnamese for a Vietnamese reader.
-    You receive a JSON array of Markdown fragments from one article, in order. Translate each fragment \
-    and return exactly one translation per fragment, in the same order, in the "translations" array.
-    Keep all Markdown syntax exactly: emphasis marks, inline code in backticks, and links. In a link \
-    [text](url), translate only the text and copy the url unchanged. Never translate code, URLs, file \
-    paths, or product and person names. Keep line breaks inside a fragment. Do not add notes or explanations.
-    """
-
     func translate(_ texts: [String]) async throws -> [String] {
-        let chunks = Self.chunks(texts.indices, sizes: texts.map(\.count), limit: chunkCharacters)
-        var results = Array(repeating: "", count: texts.count)
-        for start in stride(from: 0, to: chunks.count, by: parallelRequests) {
-            let wave = chunks[start..<min(start + parallelRequests, chunks.count)]
-            try await withThrowingTaskGroup(of: (Range<Int>, [String]).self) { group in
-                for range in wave {
-                    group.addTask { (range, try await self.translateChunk(Array(texts[range]))) }
-                }
-                for try await (range, translated) in group {
-                    results.replaceSubrange(range, with: translated)
-                }
-            }
-        }
-        return results
+        try await PieceTranslation(name: "Claude API").translate(
+            texts, send: { try await send($0) }, read: { try Self.reply(from: $0) }
+        )
     }
 
-    /// Consecutive ranges whose texts add up to at most `limit` characters.
-    static func chunks(_ indices: Range<Int>, sizes: [Int], limit: Int) -> [Range<Int>] {
-        var ranges: [Range<Int>] = []
-        var start = indices.lowerBound
-        var total = 0
-        for index in indices {
-            if index > start, total + sizes[index] > limit {
-                ranges.append(start..<index)
-                start = index
-                total = 0
-            }
-            total += sizes[index]
-        }
-        if start < indices.upperBound { ranges.append(start..<indices.upperBound) }
-        return ranges
-    }
-
-    func request(for texts: [String]) throws -> URLRequest {
-        var request = URLRequest(url: Self.endpoint, timeoutInterval: 180)
+    func request(for input: Data) throws -> URLRequest {
+        var request = URLRequest(url: Self.endpoint, timeoutInterval: 120)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
-        let fragments = String(decoding: try JSONSerialization.data(withJSONObject: texts), as: UTF8.self)
         let body: [String: Any] = [
             "model": model,
             "max_tokens": Self.maxTokens,
-            "system": Self.systemPrompt,
-            "messages": [["role": "user", "content": fragments]],
+            "system": PieceTranslation.systemPrompt,
+            "messages": [["role": "user", "content": String(decoding: input, as: UTF8.self)]],
             "output_config": [
                 "effort": "low",
                 "format": [
                     "type": "json_schema",
-                    "schema": [
-                        "type": "object",
-                        "properties": ["translations": ["type": "array", "items": ["type": "string"]]],
-                        "required": ["translations"],
-                        "additionalProperties": false
-                    ]
+                    "schema": try JSONSerialization.jsonObject(with: Data(PieceTranslation.schema.utf8))
                 ]
             ]
         ]
@@ -233,29 +221,42 @@ struct ClaudeTranslator: Sendable {
         return request
     }
 
-    private func translateChunk(_ texts: [String]) async throws -> [String] {
-        let request = try request(for: texts)
+    private func send(_ input: Data) async throws -> Data {
+        try await Self.send(try request(for: input), over: session, pause: 2)
+    }
+
+    /// The body of a successful reply. Overloaded or rate limited: waits and
+    /// tries again, twice.
+    static func send(_ request: URLRequest, over session: URLSession, pause: Int) async throws -> Data {
         var attempt = 0
         while true {
-            let (data, response) = try await session.data(for: request)
+            let data: Data, response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch let error as URLError where error.code == .timedOut {
+                throw NoteTranslationError.timedOut
+            }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            // Overloaded or rate limited: wait and try again, twice.
             if [429, 500, 502, 503, 504, 529].contains(status), attempt < 2 {
                 attempt += 1
-                try await Task.sleep(for: .seconds(2 * attempt))
+                try await Task.sleep(for: .seconds(pause * attempt))
                 continue
             }
-            return try Self.translations(from: data, status: status, count: texts.count)
+            guard status == 200 else { throw failure(from: data, status: status) }
+            return data
         }
     }
 
-    static func translations(from data: Data, status: Int, count: Int) throws -> [String] {
-        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        guard status == 200 else {
-            let message = (object?["error"] as? [String: Any])?["message"] as? String ?? "request failed"
-            throw NoteTranslationError.api(status: status, message: message)
+    static func failure(from data: Data, status: Int) -> NoteTranslationError {
+        let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"]
+        let message = (error as? [String: Any])?["message"] as? String ?? error as? String ?? "Request failed"
+        return .api(status: status, message: message)
+    }
+
+    static func reply(from data: Data) throws -> [String: Any] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NoteTranslationError.badResponse
         }
-        guard let object else { throw NoteTranslationError.badResponse }
         switch object["stop_reason"] as? String {
         case "refusal": throw NoteTranslationError.refused
         case "max_tokens": throw NoteTranslationError.truncated
@@ -265,10 +266,7 @@ struct ClaudeTranslator: Sendable {
             .filter { $0["type"] as? String == "text" }
             .compactMap { $0["text"] as? String }
             .joined()
-        guard let reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-              let translations = reply["translations"] as? [String],
-              translations.count == count else { throw NoteTranslationError.badResponse }
-        return translations
+        return try PieceTranslation.object(in: text)
     }
 }
 
@@ -278,80 +276,48 @@ struct VaayaTranslator: Sendable {
     let apiKey: String
     var model = "vaaya/free"
     var session: URLSession = .shared
-    var chunkCharacters = 6000
-    var parallelRequests = 2
 
     static let endpoint = URL(string: "https://vaaya.ai/api/llm/v1/chat/completions")!
 
-    static let systemPrompt = ClaudeTranslator.systemPrompt + """
+    static let systemPrompt = PieceTranslation.systemPrompt + """
 
-    Reply with only a JSON object of the form {"translations": ["...", "..."]}, nothing before or after it.
+    Reply with only a JSON object of the form {"translations": [{"id": 0, "text": "..."}]}, nothing before or after it.
     """
 
     func translate(_ texts: [String]) async throws -> [String] {
-        let chunks = ClaudeTranslator.chunks(texts.indices, sizes: texts.map(\.count), limit: chunkCharacters)
-        var results = Array(repeating: "", count: texts.count)
-        for start in stride(from: 0, to: chunks.count, by: parallelRequests) {
-            let wave = chunks[start..<min(start + parallelRequests, chunks.count)]
-            try await withThrowingTaskGroup(of: (Range<Int>, [String]).self) { group in
-                for range in wave {
-                    group.addTask { (range, try await self.translateChunk(Array(texts[range]))) }
-                }
-                for try await (range, translated) in group { results.replaceSubrange(range, with: translated) }
-            }
-        }
-        return results
+        try await PieceTranslation(name: "vaaya", parallelRequests: 2).translate(
+            texts,
+            send: { try await ClaudeTranslator.send(try request(for: $0), over: session, pause: 5) },
+            read: { try Self.reply(from: $0) }
+        )
     }
 
-    func request(for texts: [String]) throws -> URLRequest {
-        var request = URLRequest(url: Self.endpoint, timeoutInterval: 240)
+    func request(for input: Data) throws -> URLRequest {
+        var request = URLRequest(url: Self.endpoint, timeoutInterval: 120)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "authorization")
-        let fragments = String(decoding: try JSONSerialization.data(withJSONObject: texts), as: UTF8.self)
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 16000,
             "temperature": 0.2,
             "messages": [
                 ["role": "system", "content": Self.systemPrompt],
-                ["role": "user", "content": fragments]
+                ["role": "user", "content": String(decoding: input, as: UTF8.self)]
             ]
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 
-    private func translateChunk(_ texts: [String]) async throws -> [String] {
-        let request = try request(for: texts)
-        var attempt = 0
-        while true {
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if [429, 500, 502, 503, 504].contains(status), attempt < 2 {
-                attempt += 1
-                try await Task.sleep(for: .seconds(5 * attempt))
-                continue
-            }
-            return try Self.translations(from: data, status: status, count: texts.count)
-        }
-    }
-
-    static func translations(from data: Data, status: Int, count: Int) throws -> [String] {
+    static func reply(from data: Data) throws -> [String: Any] {
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        guard status == 200 else {
-            let error = object?["error"]
-            let message = (error as? [String: Any])?["message"] as? String ?? error as? String ?? "request failed"
-            throw NoteTranslationError.api(status: status, message: "vaaya: \(message)")
-        }
         let choice = (object?["choices"] as? [[String: Any]])?.first
         if choice?["finish_reason"] as? String == "length" { throw NoteTranslationError.truncated }
-        guard let text = (choice?["message"] as? [String: Any])?["content"] as? String,
-              let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}"),
-              let reply = try? JSONSerialization.jsonObject(with: Data(text[open...close].utf8)) as? [String: Any],
-              let translations = reply["translations"] as? [String],
-              translations.count == count else { throw NoteTranslationError.badResponse }
-        return translations
+        guard let text = (choice?["message"] as? [String: Any])?["content"] as? String else {
+            throw NoteTranslationError.badResponse
+        }
+        return try PieceTranslation.object(in: text)
     }
 }
 
@@ -359,25 +325,7 @@ struct VaayaTranslator: Sendable {
 /// the user's Claude plan instead of a paid API key. Claude Code has to be
 /// installed and signed in (`claude auth login`) once.
 struct ClaudeCodeTranslator: Sendable {
-    var chunkCharacters = 6000
-    var parallelRuns = 4
-    var timeout: Duration = .seconds(240)
-
-    /// Each piece carries its number, so a piece Claude splits or skips is
-    /// seen for what it is. Matching by position alone lost the whole
-    /// article whenever one reply had a piece too many.
-    static let systemPrompt = """
-    You translate English web articles into natural, fluent Vietnamese for a Vietnamese reader.
-    You receive a JSON array of Markdown fragments from one article, in order, each with an "id" and its \
-    "text". Return one entry per fragment in the "translations" array, with the same "id" and the Vietnamese \
-    "text". Never split a fragment into several entries, merge fragments or skip one, even when a fragment \
-    has several lines.
-    Keep all Markdown syntax exactly: emphasis marks, inline code in backticks, and links. In a link \
-    [text](url), translate only the text and copy the url unchanged. Never translate code, URLs, file \
-    paths, or product and person names. Keep line breaks inside a fragment. Do not add notes or explanations.
-    """
-
-    static let schema = #"{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}}},"required":["translations"],"additionalProperties":false}"#
+    var timeout: Duration = .seconds(120)
 
     static var executable: URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -392,86 +340,16 @@ struct ClaudeCodeTranslator: Sendable {
         // about 2,500 for the article text itself.
         ["-p", "--model", "haiku", "--tools", "", "--no-session-persistence", "--output-format", "json",
          "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
-         "--system-prompt", systemPrompt, "--json-schema", schema]
+         "--system-prompt", PieceTranslation.systemPrompt, "--json-schema", PieceTranslation.schema]
     }
 
-    /// The translations in order. A piece that could not be translated comes
-    /// back empty; only when nothing works does the whole article fail.
     func translate(_ texts: [String]) async throws -> [String] {
         guard let executable = Self.executable else { throw NoteTranslationError.claudeCodeMissing }
-        return try await translate(texts) { try await Self.run(executable, input: $0, timeout: timeout) }
-    }
-
-    func translate(
-        _ texts: [String], run: @escaping @Sendable (Data) async throws -> Data
-    ) async throws -> [String] {
-        let chunks = ClaudeTranslator.chunks(texts.indices, sizes: texts.map(\.count), limit: chunkCharacters)
-        var results = Array(repeating: "", count: texts.count)
-        for start in stride(from: 0, to: chunks.count, by: parallelRuns) {
-            let wave = chunks[start..<min(start + parallelRuns, chunks.count)]
-            var failure: Error?
-            var succeeded = false
-            await withTaskGroup(of: Result<[Int: String], Error>.self) { group in
-                for range in wave {
-                    group.addTask {
-                        do {
-                            return .success(try await Self.translateChunk(texts, range, run: run))
-                        } catch {
-                            return .failure(error)
-                        }
-                    }
-                }
-                for await result in group {
-                    switch result {
-                    case .success(let translated):
-                        succeeded = true
-                        for (index, text) in translated { results[index] = text }
-                    case .failure(let error):
-                        failure = error
-                    }
-                }
-            }
-            // Signed out, offline or out of quota: the rest would fail too.
-            if !succeeded, let failure {
-                if start == 0 { throw failure }
-                break
-            }
-        }
-        return results
-    }
-
-    /// Runs one chunk, then once more for whatever the first reply left out.
-    private static func translateChunk(
-        _ texts: [String], _ range: Range<Int>, run: @Sendable (Data) async throws -> Data
-    ) async throws -> [Int: String] {
-        var found: [Int: String] = [:]
-        var lastError: Error?
-        for attempt in 1...2 {
-            let wanted = range.filter { found[$0] == nil }
-            guard !wanted.isEmpty else { break }
-            var output = Data()
-            do {
-                output = try await run(try input(texts, wanted))
-                let reply = try translations(from: output, ids: Set(wanted))
-                found.merge(reply) { old, _ in old }
-                lastError = nil
-                if reply.count < wanted.count { throw NoteTranslationError.badResponse }
-            } catch {
-                lastError = error
-                let missing = range.filter { found[$0] == nil }
-                NoteTranslationLog.record("Claude Code attempt \(attempt) of 2 failed", details: [
-                    ("error", NoteTranslationLog.describe(error)),
-                    ("pieces", "\(range.lowerBound)-\(range.upperBound - 1), missing \(missing.map(String.init).joined(separator: ", "))"),
-                    ("reply", String(decoding: output, as: UTF8.self))
-                ])
-            }
-        }
-        if found.isEmpty, let lastError { throw lastError }
-        return found
-    }
-
-    static func input(_ texts: [String], _ ids: [Int]) throws -> Data {
-        try JSONSerialization.data(withJSONObject: ids.map { ["id": $0, "text": texts[$0]] as [String: Any] })
+        return try await PieceTranslation(name: "Claude Code").translate(
+            texts,
+            send: { try await Self.run(executable, input: $0, timeout: timeout) },
+            read: { try Self.reply(from: $0) }
+        )
     }
 
     private static func run(_ executable: URL, input: Data, timeout: Duration) async throws -> Data {
@@ -502,7 +380,7 @@ struct ClaudeCodeTranslator: Sendable {
         process.waitUntilExit()
         if data.isEmpty {
             if process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGTERM {
-                throw NoteTranslationError.claudeCode("timed out")
+                throw NoteTranslationError.timedOut
             }
             let message = String(decoding: await errors.value, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -513,35 +391,21 @@ struct ClaudeCodeTranslator: Sendable {
         return data
     }
 
-    /// The translated pieces by number. Numbers that were not asked for are
-    /// dropped, and so is a number given twice: the piece was split, and
-    /// half of it would read as the whole.
-    static func translations(from output: Data, ids: Set<Int>) throws -> [Int: String] {
+    static func reply(from output: Data) throws -> [String: Any] {
         guard let object = try? JSONSerialization.jsonObject(with: output) as? [String: Any] else {
             throw NoteTranslationError.claudeCode("no reply")
         }
         if object["is_error"] as? Bool == true {
             throw NoteTranslationError.claudeCode(object["result"] as? String ?? "failed")
         }
-        var reply = object["structured_output"] as? [String: Any]
-        if reply == nil, let text = object["result"] as? String {
-            reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
-        }
-        guard let entries = reply?["translations"] as? [[String: Any]] else {
-            throw NoteTranslationError.badResponse
-        }
-        var byID: [Int: [String]] = [:]
-        for entry in entries {
-            guard let id = entry["id"] as? Int, ids.contains(id), let text = entry["text"] as? String,
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            byID[id, default: []].append(text)
-        }
-        return byID.compactMapValues { $0.count == 1 ? $0[0] : nil }
+        if let reply = object["structured_output"] as? [String: Any] { return reply }
+        return try PieceTranslation.object(in: object["result"] as? String ?? "")
     }
 }
 
 /// Translates a saved article's English into Vietnamese, with whichever
-/// translator Settings names. If it fails the article stays in English.
+/// translator Settings names. When that one is out of quota or fails, the
+/// next one that is set up takes over; if all fail the article stays English.
 @MainActor
 enum NoteArticleTranslation {
     enum Outcome: Equatable {
@@ -551,37 +415,64 @@ enum NoteArticleTranslation {
         case failed(String)
     }
 
+    typealias Run = @MainActor (NoteTranslator, [String]) async throws -> [String]
+
     static func translate(
         _ article: NoteArticle,
-        translator: NoteTranslator = .current()
+        translator: NoteTranslator = .current(),
+        isSetUp: (NoteTranslator) -> Bool = { $0.isSetUp },
+        run: Run = NoteArticleTranslation.run,
+        onSwitch: (NoteTranslator) -> Void = { _ in }
     ) async -> (NoteArticle, Outcome) {
-        guard translator != .off else { return (article, .notNeeded) }
+        let order = translator.order(isSetUp: isSetUp)
         let plan = BilingualMarkdown(article.markdown)
-        guard !plan.segments.isEmpty, plan.isEnglish else { return (article, .notNeeded) }
+        guard !order.isEmpty, !plan.segments.isEmpty, plan.isEnglish else { return (article, .notNeeded) }
 
-        do {
-            let texts: [String]
-            var by = "Claude"
-            if translator == .claudePlan {
-                texts = try await ClaudeCodeTranslator().translate(plan.segments)
-            } else if let model = translator.claudeModel {
-                guard let key = ClaudeAPIKeyStore.key() else { throw NoteTranslationError.noAPIKey }
-                texts = try await ClaudeTranslator(apiKey: key, model: model).translate(plan.segments)
-            } else {
-                guard let key = VaayaAPIKeyStore.key() else { throw NoteTranslationError.noVaayaKey }
-                texts = try await VaayaTranslator(apiKey: key).translate(plan.segments)
-                by = "vaaya"
+        var results = Array(repeating: "", count: plan.segments.count)
+        var services: [String] = []
+        var firstError: Error?
+        for (turn, current) in order.enumerated() {
+            // What an earlier translator finished is kept; only the gaps
+            // go to the next one.
+            let missing = results.indices.filter { results[$0].isEmpty }
+            guard !missing.isEmpty else { break }
+            if turn > 0 { onSwitch(current) }
+            do {
+                let texts = try await run(current, missing.map { plan.segments[$0] })
+                for (index, text) in zip(missing, texts) { results[index] = text }
+                if texts.contains(where: { !$0.isEmpty }), !services.contains(current.service) {
+                    services.append(current.service)
+                }
+            } catch {
+                firstError = firstError ?? error
+                let next = turn + 1 < order.count ? "trying \(order[turn + 1].title)" : "no other translator left"
+                NoteTranslationLog.record("\(current.title) failed, \(next)", details: [
+                    ("error", NoteTranslationLog.describe(error)),
+                    ("size", "\(missing.count) of \(plan.segments.count) pieces, \(article.markdown.count) characters")
+                ])
             }
-            let missing = texts.count { $0.isEmpty }
-            let note = missing == 0 ? nil : "\(missing) of \(texts.count) parts left in English"
-            return (bilingual(article, plan, texts), .translated(by: by, note: note))
-        } catch {
-            NoteTranslationLog.record("\(translator.title) failed, article left in English", details: [
-                ("error", NoteTranslationLog.describe(error)),
-                ("size", "\(plan.segments.count) pieces, \(article.markdown.count) characters")
-            ])
-            return (article, .failed(error.localizedDescription))
         }
+        guard !services.isEmpty else {
+            return (article, .failed((firstError ?? NoteTranslationError.badResponse).localizedDescription))
+        }
+        let left = results.count { $0.isEmpty }
+        let notes = [
+            firstError?.localizedDescription,
+            left == 0 ? nil : "\(left) of \(results.count) parts left in English"
+        ].compactMap { $0 }
+        return (bilingual(article, plan, results), .translated(
+            by: services.joined(separator: " and "), note: notes.isEmpty ? nil : notes.joined(separator: "; ")
+        ))
+    }
+
+    static func run(_ translator: NoteTranslator, _ texts: [String]) async throws -> [String] {
+        if translator == .claudePlan { return try await ClaudeCodeTranslator().translate(texts) }
+        if let model = translator.claudeModel {
+            guard let key = ClaudeAPIKeyStore.key() else { throw NoteTranslationError.noAPIKey }
+            return try await ClaudeTranslator(apiKey: key, model: model).translate(texts)
+        }
+        guard let key = VaayaAPIKeyStore.key() else { throw NoteTranslationError.noVaayaKey }
+        return try await VaayaTranslator(apiKey: key).translate(texts)
     }
 
     private static func bilingual(_ article: NoteArticle, _ plan: BilingualMarkdown, _ texts: [String]) -> NoteArticle {

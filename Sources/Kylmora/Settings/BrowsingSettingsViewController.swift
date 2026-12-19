@@ -159,7 +159,7 @@ final class BrowsingSettingsViewController: NSViewController, NSTextFieldDelegat
         noteTranslator.target = self
         noteTranslator.action = #selector(noteTranslatorChanged)
         form.addRow("Translate English articles to Vietnamese", noteTranslator)
-        form.addNote("Every English article you add is saved with its Vietnamese translation under each paragraph. \"Your plan\" uses Claude Code, signed in once with `claude auth login` in Terminal. The other Claude choices need an API key. If translation fails, the article stays saved in English.")
+        form.addNote("Every English article you add is saved with its Vietnamese translation under each paragraph. \"Your plan\" uses Claude Code, signed in once with `claude auth login` in Terminal. The other Claude choices need an API key. If the one you choose is out of quota or fails, Kit tries the others you have set up, the Claude API last.")
         claudeKeyField.placeholderString = "sk-ant-…"
         claudeKeyField.translatesAutoresizingMaskIntoConstraints = false
         claudeKeyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true

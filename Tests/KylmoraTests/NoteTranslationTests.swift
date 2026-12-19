@@ -93,20 +93,22 @@ struct NoteTranslationTests {
 
     @Test("Long articles are split into requests under the size limit")
     func chunks() {
-        let ranges = ClaudeTranslator.chunks(0..<5, sizes: [3000, 3000, 100, 7000, 10], limit: 6000)
+        let ranges = PieceTranslation.chunks(0..<5, sizes: [3000, 3000, 100, 7000, 10], limit: 6000)
         #expect(ranges == [0..<2, 2..<3, 3..<4, 4..<5])
     }
 
     @Test("The request names the model, the API version and a JSON reply")
     func request() throws {
         let translator = ClaudeTranslator(apiKey: "test-key", model: NoteTranslator.claudeHaiku.claudeModel!)
-        let request = try translator.request(for: ["One", "Two"])
+        let request = try translator.request(for: PieceTranslation.input(["One", "Two"], [0, 1]))
         #expect(request.value(forHTTPHeaderField: "x-api-key") == "test-key")
         #expect(request.value(forHTTPHeaderField: "anthropic-version") == ClaudeTranslator.apiVersion)
         let body = try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
         #expect(body["model"] as? String == "claude-haiku-5-5")
         let messages = try #require(body["messages"] as? [[String: Any]])
-        #expect(messages.first?["content"] as? String == #"["One","Two"]"#)
+        let content = try #require(messages.first?["content"] as? String)
+        let sent = try #require(JSONSerialization.jsonObject(with: Data(content.utf8)) as? [[String: Any]])
+        #expect(sent.map { $0["text"] as? String } == ["One", "Two"])
         let config = try #require(body["output_config"] as? [String: Any])
         #expect((config["format"] as? [String: Any])?["type"] as? String == "json_schema")
     }
@@ -116,24 +118,21 @@ struct NoteTranslationTests {
         func reply(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
         let ok = try reply([
             "stop_reason": "end_turn",
-            "content": [["type": "text", "text": #"{"translations":["Một","Hai"]}"#]]
+            "content": [["type": "text", "text": #"{"translations":[{"id":0,"text":"Một"}]}"#]]
         ])
-        #expect(try ClaudeTranslator.translations(from: ok, status: 200, count: 2) == ["Một", "Hai"])
-        #expect(throws: NoteTranslationError.badResponse) {
-            try ClaudeTranslator.translations(from: ok, status: 200, count: 3)
-        }
+        #expect(try PieceTranslation.pieces(in: ClaudeTranslator.reply(from: ok), ids: [0, 1]) == [0: "Một"])
         #expect(throws: NoteTranslationError.refused) {
-            try ClaudeTranslator.translations(from: reply(["stop_reason": "refusal", "content": []]), status: 200, count: 1)
+            try ClaudeTranslator.reply(from: reply(["stop_reason": "refusal", "content": []]))
         }
         #expect(throws: NoteTranslationError.truncated) {
-            try ClaudeTranslator.translations(from: reply(["stop_reason": "max_tokens", "content": []]), status: 200, count: 1)
+            try ClaudeTranslator.reply(from: reply(["stop_reason": "max_tokens", "content": []]))
         }
-        #expect(throws: NoteTranslationError.api(status: 401, message: "invalid x-api-key")) {
-            try ClaudeTranslator.translations(
-                from: reply(["type": "error", "error": ["type": "authentication_error", "message": "invalid x-api-key"]]),
-                status: 401, count: 1
-            )
-        }
+        let rejected = try reply(["type": "error", "error": ["type": "authentication_error", "message": "invalid x-api-key"]])
+        #expect(ClaudeTranslator.failure(from: rejected, status: 401) == .api(status: 401, message: "invalid x-api-key"))
+        let vaaya = try reply(["choices": [["finish_reason": "stop", "message": [
+            "content": "Here you go: {\"translations\":[{\"id\":0,\"text\":\"Một\"}]}"
+        ]]]])
+        #expect(try PieceTranslation.pieces(in: VaayaTranslator.reply(from: vaaya), ids: [0]) == [0: "Một"])
     }
 
     @Test("Claude on the user's plan is the default translator")
@@ -154,11 +153,11 @@ struct NoteTranslationTests {
         let structured = try reply(["is_error": false, "structured_output": ["translations": [
             ["id": 0, "text": "Một"], ["id": 1, "text": "Hai"], ["id": 1, "text": "Hai nữa"], ["id": 9, "text": "Thừa"]
         ]]])
-        #expect(try ClaudeCodeTranslator.translations(from: structured, ids: [0, 1, 2]) == [0: "Một"])
+        #expect(try PieceTranslation.pieces(in: ClaudeCodeTranslator.reply(from: structured), ids: [0, 1, 2]) == [0: "Một"])
         let text = try reply(["is_error": false, "result": #"{"translations":[{"id":0,"text":"Một"}]}"#])
-        #expect(try ClaudeCodeTranslator.translations(from: text, ids: [0]) == [0: "Một"])
+        #expect(try PieceTranslation.pieces(in: ClaudeCodeTranslator.reply(from: text), ids: [0]) == [0: "Một"])
         #expect(throws: NoteTranslationError.claudeCode("Not logged in")) {
-            try ClaudeCodeTranslator.translations(from: reply(["is_error": true, "result": "Not logged in"]), ids: [0])
+            try ClaudeCodeTranslator.reply(from: reply(["is_error": true, "result": "Not logged in"]))
         }
         #expect(ClaudeCodeTranslator.arguments().contains("--json-schema"))
         #expect(!ClaudeCodeTranslator.arguments().contains("--bare"))
@@ -187,10 +186,10 @@ struct NoteTranslationTests {
         let log = temporaryLog()
         defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
         let result = try await NoteTranslationLog.$current.withValue(log) {
-            try await ClaudeCodeTranslator().translate(["a", "b", "c"]) { input in
+            try await PieceTranslation(name: "Test").translate(["a", "b", "c"], send: { input in
                 let ids = Self.pieces(input)
                 return try Self.reply(ids.count == 3 ? [0, 2] : ids)
-            }
+            }, read: { try ClaudeCodeTranslator.reply(from: $0) })
         }
         #expect(result == ["vi 0", "vi 1", "vi 2"])
         #expect(try String(contentsOf: log.file, encoding: .utf8).contains("missing 1"))
@@ -201,15 +200,16 @@ struct NoteTranslationTests {
         let log = temporaryLog()
         defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
         try await NoteTranslationLog.$current.withValue(log) {
-            let translator = ClaudeCodeTranslator(chunkCharacters: 1)
-            let result = try await translator.translate(["a", "b", "c"]) { input in
+            let translator = PieceTranslation(name: "Test", chunkCharacters: 1)
+            let result = try await translator.translate(["a", "b", "c"], send: { input in
                 let ids = Self.pieces(input)
-                if ids == [1] { throw NoteTranslationError.claudeCode("timed out") }
+                if ids == [1] { throw NoteTranslationError.timedOut }
                 return try Self.reply(ids)
-            }
+            }, read: { try ClaudeCodeTranslator.reply(from: $0) })
             #expect(result == ["vi 0", "", "vi 2"])
             await #expect(throws: NoteTranslationError.claudeCode("Not logged in")) {
-                try await translator.translate(["a", "b"]) { _ in throw NoteTranslationError.claudeCode("Not logged in") }
+                try await translator.translate(["a", "b"], send: { _ in throw NoteTranslationError.claudeCode("Not logged in") },
+                                               read: { _ in [:] })
             }
         }
     }
@@ -231,12 +231,20 @@ struct NoteTranslationTests {
 
     /// Runs the real Claude Code on a saved article: KIT_LIVE_ARTICLE=path.
     @Test("Live article", .enabled(if: ProcessInfo.processInfo.environment["KIT_LIVE_ARTICLE"] != nil))
+    @MainActor
     func live() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["KIT_LIVE_ARTICLE"])
-        let plan = BilingualMarkdown(try String(contentsOfFile: path, encoding: .utf8))
-        let result = try await ClaudeCodeTranslator().translate(plan.segments)
-        #expect(result.count == plan.segments.count)
-        #expect(result.filter(\.isEmpty).isEmpty)
+        // The first choice fails, so the real Claude Code has to take over.
+        let quota = NoteTranslationError.api(status: 429, message: "Out of quota")
+        let article = NoteArticle(title: "T", markdown: try String(contentsOfFile: path, encoding: .utf8))
+        let (result, outcome) = await NoteTranslationLog.$current.withValue(temporaryLog()) {
+            await NoteArticleTranslation.translate(article, translator: .vaaya, isSetUp: { $0 == .claudePlan }, run: {
+                if $0 == .vaaya { throw quota }
+                return try await NoteArticleTranslation.run($0, $1)
+            })
+        }
+        #expect(outcome == .translated(by: "Claude", note: quota.localizedDescription))
+        #expect(result.markdown.count > article.markdown.count * 3 / 2)
     }
 
     @Test("A failed translation keeps the English article and is logged")
@@ -248,11 +256,61 @@ struct NoteTranslationTests {
         defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
         let article = NoteArticle(title: "T", markdown: "This is an English article about browsers and notes.")
         let (result, outcome) = await NoteTranslationLog.$current.withValue(log) {
-            await NoteArticleTranslation.translate(article, translator: .claudeHaiku)
+            await NoteArticleTranslation.translate(article, translator: .claudeHaiku, isSetUp: { _ in false })
         }
         #expect(outcome == .failed("No Claude API key"))
         #expect(result.markdown == article.markdown)
         #expect(try String(contentsOf: log.file, encoding: .utf8).contains("No Claude API key"))
+    }
+
+    @Test("The chosen translator goes first, then the others that are set up")
+    func order() {
+        #expect(NoteTranslator.claudePlan.order { _ in true } == [.claudePlan, .vaaya, .claudeHaiku])
+        #expect(NoteTranslator.vaaya.order { _ in true } == [.vaaya, .claudePlan, .claudeHaiku])
+        #expect(NoteTranslator.claudeSonnet.order { _ in true } == [.claudeSonnet, .claudePlan, .vaaya])
+        #expect(NoteTranslator.claudePlan.order { $0 == .vaaya } == [.claudePlan, .vaaya])
+        #expect(NoteTranslator.off.order { _ in true }.isEmpty)
+    }
+
+    @Test("Out of quota, the next translator takes over, and only for what is missing")
+    @MainActor
+    func switches() async {
+        let log = temporaryLog()
+        defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+        let article = NoteArticle(title: "T", markdown: "This is the first English paragraph.\n\nThis is the second English paragraph.")
+        func translate(_ claude: @escaping () throws -> [String]) async -> (NoteArticle, NoteArticleTranslation.Outcome, [[String]], [NoteTranslator]) {
+            var asked: [[String]] = []
+            var switched: [NoteTranslator] = []
+            let (result, outcome) = await NoteTranslationLog.$current.withValue(log) {
+                await NoteArticleTranslation.translate(article, translator: .claudePlan, isSetUp: { $0 == .vaaya }, run: { who, texts in
+                    if who == .claudePlan { return try claude() }
+                    asked.append(texts)
+                    return texts.map { "vi " + $0 }
+                }, onSwitch: { switched.append($0) })
+            }
+            return (result, outcome, asked, switched)
+        }
+        let quota = NoteTranslationError.claudeCode("usage limit reached")
+        let failed = await translate { throw quota }
+        #expect(failed.1 == .translated(by: "vaaya", note: quota.localizedDescription))
+        #expect(failed.2 == [["This is the first English paragraph.", "This is the second English paragraph."]])
+        #expect(failed.3 == [.vaaya])
+
+        let partial = await translate { ["Đoạn một.", ""] }
+        #expect(partial.1 == .translated(by: "Claude and vaaya", note: nil))
+        #expect(partial.2 == [["This is the second English paragraph."]])
+        #expect(partial.0.markdown.contains("Đoạn một.") && partial.0.markdown.contains("vi This is the second"))
+
+        let complete = await translate { ["Đoạn một.", "Đoạn hai."] }
+        #expect(complete.1 == .translated(by: "Claude", note: nil))
+        #expect(complete.3.isEmpty)
+    }
+
+    @Test("A spent quota or refused key is not asked again")
+    func noRetryOnQuota() {
+        #expect(!NoteTranslationError.api(status: 429, message: "").isWorthRetrying)
+        #expect(!NoteTranslationError.timedOut.isWorthRetrying)
+        #expect(NoteTranslationError.badResponse.isWorthRetrying)
     }
 
     @Test("Translation off leaves the article alone")
