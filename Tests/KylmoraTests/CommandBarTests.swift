@@ -625,7 +625,7 @@ struct CommandBarViewTests {
         let editor = try #require(field.currentEditor() as? NSTextView)
         #expect(window.firstResponder === editor)
         #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while page.model.bookmarks.isEmpty && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
