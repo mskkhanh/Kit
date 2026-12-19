@@ -200,6 +200,11 @@ final class WebContainerView: NSView {
     private func swapWebView(_ webView: WKWebView?) -> Bool {
         guard webView !== current || (webView != nil && webView?.superview !== pageHost) else { return false }
 
+        // Removing a focused page does not make WebKit end Secure Input, which a
+        // password field turns on. Left on, it blocks input methods in the next tab.
+        if let current, let focused = window?.firstResponder as? NSView, focused.isDescendant(of: current) {
+            window?.makeFirstResponder(nil)
+        }
         current?.removeFromSuperview()
         current = webView
 
