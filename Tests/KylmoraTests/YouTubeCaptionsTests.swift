@@ -31,6 +31,12 @@ struct YouTubeCaptionsTests {
              "automatic_captions":{"en":\(track("en")),"vi-orig":\(track("auto"))}}
             """)
         #expect(vietnamese.captions?.lastPathComponent == "written")
+        let dubbed = """
+            "automatic_captions":{"de-orig":\(track("de")),"es-orig":\(track("es")),"en":\(track("translated"))
+            """
+        #expect(try video(#"{"title":"T","language":"en-US","# + dubbed + #","en-orig":"# + track("en") + "}}")
+            .captions?.lastPathComponent == "en")
+        #expect(try video(#"{"title":"T","language":"es","# + dubbed + "}}").captions?.lastPathComponent == "es")
         #expect(try video(#"{"title":"T","subtitles":{"live_chat":[{"ext":"json","url":"https://y.test/c"}]}}"#).captions == nil)
     }
 

@@ -35,7 +35,7 @@ extension BrowserWindowController {
                 showNoteToast("No article found", symbol: "doc")
                 return
             }
-            await saveNoteArticle(article, url: url, mayBeTooLong: false, saver: saver)
+            await saveNoteArticle(article, url: url, isPDF: false, saver: saver)
         }
     }
 
@@ -57,7 +57,7 @@ extension BrowserWindowController {
             showNoteToast("Getting the captions…", symbol: ToolbarLayout.addToNoteSymbol)
             do {
                 let article = try await YouTubeCaptions.article(for: video)
-                await saveNoteArticle(article, url: video, mayBeTooLong: true,
+                await saveNoteArticle(article, url: video, isPDF: false,
                                       saver: NoteArticleSaver(directory: folder.url, within: NoteFolder.workspace))
             } catch {
                 showNoteToast(error.localizedDescription, symbol: "exclamationmark.triangle")
@@ -89,7 +89,7 @@ extension BrowserWindowController {
                         showNoteToast("This PDF is scanned (no text, needs OCR)", symbol: "doc")
                         return
                     }
-                    await saveNoteArticle(article, url: url, mayBeTooLong: true, saver: saver)
+                    await saveNoteArticle(article, url: url, isPDF: true, saver: saver)
                     return
                 } catch PDFMarkdown.ReadError.locked {
                     if attempt == 2 {
@@ -116,7 +116,7 @@ extension BrowserWindowController {
         return field.stringValue
     }
 
-    private func saveNoteArticle(_ article: NoteArticle, url: URL, mayBeTooLong: Bool, saver: NoteArticleSaver) async {
+    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool, saver: NoteArticleSaver) async {
         do {
             // The original goes to disk before translation starts.
             try saver.save(article: article, url: url)
@@ -124,7 +124,7 @@ extension BrowserWindowController {
             showNoteToast("Couldn't save", symbol: "exclamationmark.triangle")
             return
         }
-        if mayBeTooLong, NotePDFSource.exceedsTranslationLimit(article.markdown) {
+        if isPDF, NotePDFSource.exceedsTranslationLimit(article.markdown) {
             showNoteToast("Saved to Note (too long to translate)", symbol: ToolbarLayout.addToNoteSymbol)
             return
         }

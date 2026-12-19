@@ -367,6 +367,10 @@ struct ClaudeCodeTranslator: Sendable {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
+        // Not waitUntilExit(): on a background thread it can miss the exit
+        // and wait for ever, which a long text with many runs ran into.
+        let (exit, exited) = AsyncStream.makeStream(of: Void.self)
+        process.terminationHandler = { _ in exited.finish() }
         try process.run()
         let errors = Task.detached { (try? stderr.fileHandleForReading.readToEnd()) ?? Data() }
         let watchdog = Task {
@@ -377,8 +381,9 @@ struct ClaudeCodeTranslator: Sendable {
         try stdin.fileHandleForWriting.write(contentsOf: input)
         try stdin.fileHandleForWriting.close()
         let data = try await Task.detached { try stdout.fileHandleForReading.readToEnd() ?? Data() }.value
-        process.waitUntilExit()
         if data.isEmpty {
+            for await _ in exit {}
+            try Task.checkCancellation()
             if process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGTERM {
                 throw NoteTranslationError.timedOut
             }

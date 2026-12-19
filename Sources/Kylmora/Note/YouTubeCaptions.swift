@@ -31,12 +31,12 @@ struct YouTubeCaptions {
         var chapters: [Chapter]?
         /// Written by people, by language.
         var subtitles: [String: [File]]?
-        /// YouTube's own. "xx-orig" is what was spoken; nearly every other
+        /// YouTube's own. "xx-orig" is what was heard; nearly every other
         /// language is a machine translation of it.
         var automatic_captions: [String: [File]]?
 
-        /// The best captions to read: English written by people, then the
-        /// spoken language, written by people before recognized.
+        /// The best captions to read: English written by people, then
+        /// English as heard, then the spoken language.
         var captions: URL? {
             let written = (subtitles ?? [:]).compactMapValues(Self.json)
             let automatic = (automatic_captions ?? [:]).compactMapValues(Self.json)
@@ -44,7 +44,13 @@ struct YouTubeCaptions {
                 files[language] ?? files.filter { $0.key.hasPrefix(language + "-") }.min { $0.key < $1.key }?.value
             }
             if let english = pick(written, "en") { return english }
-            let original = automatic.filter { $0.key.hasSuffix("-orig") }.min { $0.key < $1.key }
+            // A video dubbed into other languages has an "-orig" for each of them.
+            let heard = automatic.filter { $0.key.hasSuffix("-orig") }
+            if let english = pick(heard, "en") { return english }
+            let main = language?.split(separator: "-").first.map { $0 + "-" }
+            let original = heard.min {
+                (main.map($0.key.hasPrefix) == true ? 0 : 1, $0.key) < (main.map($1.key.hasPrefix) == true ? 0 : 1, $1.key)
+            }
             let spoken = (original?.key ?? language)?.split(separator: "-").first.map(String.init)
             if spoken != "en", let spoken, let own = pick(written, spoken) { return own }
             return original?.value ?? automatic["en"] ?? written.min { $0.key < $1.key }?.value
