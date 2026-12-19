@@ -313,6 +313,18 @@ struct NoteTranslationTests {
         #expect(NoteTranslationError.badResponse.isWorthRetrying)
     }
 
+    @Test("Note is asked to open the translated file through its inbox")
+    func opensInNote() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kit-inbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try NoteFileOpener(inboxDirectory: folder).request(URL(fileURLWithPath: "/tmp/Bài viết.md"))
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(files.map(\.pathExtension) == ["open"])
+        let request = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: files[0])) as? [String: Any])
+        #expect(request["version"] as? Int == 1)
+        #expect(request["path"] as? String == "/tmp/Bài viết.md")
+    }
+
     @Test("Translation off leaves the article alone")
     @MainActor
     func off() async {

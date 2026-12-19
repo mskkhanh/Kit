@@ -119,7 +119,8 @@ extension BrowserWindowController {
             showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
         case .translated(let by, let note):
             do {
-                try saver.save(article: bilingual, url: url)
+                let file = try saver.save(article: bilingual, url: url)
+                try? NoteFileOpener().open(file)
                 let detail = note.map { " (\($0))" } ?? ""
                 showNoteToast("Saved with Vietnamese by \(by)\(detail)", symbol: ToolbarLayout.addToNoteSymbol)
             } catch {
