@@ -178,6 +178,8 @@ struct ContextMenuTests {
             with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
         ))
+        // The target counts for a second, which a slow machine can use up getting here.
+        view.contextMenuTarget?.time = .now
         view.willOpenMenu(menu, with: event)
         #expect(Array(menu.items.prefix(2).map(\.title)) == ["Open Link in New Tab", "Add to Note"])
         #expect(menu.item(at: 2)?.isSeparatorItem == true)

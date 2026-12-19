@@ -9,7 +9,7 @@ enum YouTubeLoopButton {
         const style = document.createElement('style');
         style.id = 'kylmora-youtube-loop-style';
         style.textContent = `
-            :is(#kylmora-youtube-loop, #kylmora-youtube-mp3) {
+            :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3) {
                 appearance: none;
                 box-sizing: border-box;
                 display: inline-grid;
@@ -25,19 +25,19 @@ enum YouTubeLoopButton {
                 color: var(--yt-spec-text-primary, #0f0f0f);
                 cursor: pointer;
             }
-            html[dark] :is(#kylmora-youtube-loop, #kylmora-youtube-mp3) {
+            html[dark] :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3) {
                 background: var(--yt-spec-10-percent-layer, rgba(255, 255, 255, .1));
                 color: var(--yt-spec-text-primary, #f1f1f1);
             }
-            :is(#kylmora-youtube-loop, #kylmora-youtube-mp3):hover { background: rgba(0, 0, 0, .1); }
-            html[dark] :is(#kylmora-youtube-loop, #kylmora-youtube-mp3):hover { background: rgba(255, 255, 255, .2); }
-            :is(#kylmora-youtube-loop, #kylmora-youtube-mp3) svg { width: 24px; height: 24px; }
+            :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3):hover { background: rgba(0, 0, 0, .1); }
+            html[dark] :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3):hover { background: rgba(255, 255, 255, .2); }
+            :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3) svg { width: 24px; height: 24px; }
             #kylmora-youtube-loop .loop-check { display: none; }
             #kylmora-youtube-loop:is([aria-pressed="true"], [data-range-active]) .loop-check {
                 display: inline;
             }
-            :is(#kylmora-youtube-loop, #kylmora-youtube-mp3):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-            :is(#kylmora-youtube-loop, #kylmora-youtube-mp3):disabled {
+            :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+            :is(#kylmora-youtube-loop, #kylmora-youtube-note, #kylmora-youtube-mp3):disabled {
                 opacity: 0.55;
                 cursor: default;
             }
@@ -119,7 +119,7 @@ enum YouTubeLoopButton {
         mp3Button.addEventListener('click', async event => {
             if (!event.isTrusted || !mp3Bridge || mp3Button.disabled || !mp3Button.isConnected) return;
             const id = watchVideoID();
-            if (!isMP3VideoID(id)) return;
+            if (!isVideoID(id)) return;
             mp3Button.disabled = true;
             try {
                 await mp3Bridge.postMessage(id);
@@ -128,6 +128,23 @@ enum YouTubeLoopButton {
             } finally {
                 mp3Button.disabled = false;
             }
+        });
+
+        const noteBridge = window.webkit?.messageHandlers?.kylmoraYouTubeNote;
+        const noteButton = document.createElement('button');
+        noteButton.id = 'kylmora-youtube-note';
+        noteButton.type = 'button';
+        noteButton.title = 'Add to Note';
+        noteButton.setAttribute('aria-label', noteButton.title);
+        noteButton.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/>
+            </svg>`;
+        noteButton.addEventListener('click', event => {
+            const id = watchVideoID();
+            if (!event.isTrusted || !noteBridge || !noteButton.isConnected || !isVideoID(id)) return;
+            noteBridge.postMessage(id).catch(error => window.alert(error.message));
         });
 
         const editor = document.createElement('form');
@@ -243,7 +260,7 @@ enum YouTubeLoopButton {
             return location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : null;
         }
 
-        function isMP3VideoID(id) {
+        function isVideoID(id) {
             return typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id);
         }
 
@@ -300,10 +317,17 @@ enum YouTubeLoopButton {
                 closeEditor();
                 button.remove();
                 mp3Button.remove();
+                noteButton.remove();
                 return;
             }
             if (button.parentElement !== rail) rail.prepend(button);
-            if (mp3Bridge && isMP3VideoID(id)) {
+            // Leads the row, left of the loop button.
+            if (noteBridge && isVideoID(id)) {
+                if (button.previousElementSibling !== noteButton) button.before(noteButton);
+            } else {
+                noteButton.remove();
+            }
+            if (mp3Bridge && isVideoID(id)) {
                 if (button.nextElementSibling !== mp3Button) button.after(mp3Button);
             } else {
                 mp3Button.remove();

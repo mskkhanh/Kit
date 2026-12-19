@@ -265,7 +265,7 @@ struct NoteTranslationTests {
 
     @Test("The chosen translator goes first, then the others that are set up")
     func order() {
-        #expect(NoteTranslator.claudePlan.order { _ in true } == [.claudePlan, .vaaya, .claudeHaiku])
+        #expect(NoteTranslator.claudePlan.order { _ in true } == [.claudePlan, .claudeHaiku, .vaaya])
         #expect(NoteTranslator.vaaya.order { _ in true } == [.vaaya, .claudePlan, .claudeHaiku])
         #expect(NoteTranslator.claudeSonnet.order { _ in true } == [.claudeSonnet, .claudePlan, .vaaya])
         #expect(NoteTranslator.claudePlan.order { $0 == .vaaya } == [.claudePlan, .vaaya])

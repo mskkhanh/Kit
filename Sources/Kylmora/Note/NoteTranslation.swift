@@ -46,11 +46,11 @@ enum NoteTranslator: String, CaseIterable, Sendable {
     }
 
     /// Who to ask, in turn: the one chosen in Settings, then the others that
-    /// are set up. The API comes last, since it is the one that costs money,
-    /// and not at all after itself: the same key would fail again.
+    /// are set up, better translations first. The API is left out after itself:
+    /// the same key would fail again.
     func order(isSetUp: (NoteTranslator) -> Bool) -> [NoteTranslator] {
         guard self != .off else { return [] }
-        let others: [NoteTranslator] = [.claudePlan, .vaaya, .claudeHaiku]
+        let others: [NoteTranslator] = [.claudePlan, .claudeHaiku, .vaaya]
         return [self] + others.filter {
             $0 != self && !($0.claudeModel != nil && claudeModel != nil) && isSetUp($0)
         }
@@ -367,6 +367,10 @@ struct ClaudeCodeTranslator: Sendable {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
+        // Not waitUntilExit(): on a background thread it can miss the exit
+        // and wait for ever, which a long text with many runs ran into.
+        let (exit, exited) = AsyncStream.makeStream(of: Void.self)
+        process.terminationHandler = { _ in exited.finish() }
         try process.run()
         let errors = Task.detached { (try? stderr.fileHandleForReading.readToEnd()) ?? Data() }
         let watchdog = Task {
@@ -377,8 +381,9 @@ struct ClaudeCodeTranslator: Sendable {
         try stdin.fileHandleForWriting.write(contentsOf: input)
         try stdin.fileHandleForWriting.close()
         let data = try await Task.detached { try stdout.fileHandleForReading.readToEnd() ?? Data() }.value
-        process.waitUntilExit()
         if data.isEmpty {
+            for await _ in exit {}
+            try Task.checkCancellation()
             if process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGTERM {
                 throw NoteTranslationError.timedOut
             }

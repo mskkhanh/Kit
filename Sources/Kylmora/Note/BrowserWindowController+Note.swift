@@ -39,6 +39,32 @@ extension BrowserWindowController {
         }
     }
 
+    /// Saves a YouTube video's captions the way an article is saved.
+    func addVideoToNote(_ video: URL) {
+        guard let window, window.attachedSheet == nil, !isChoosingNoteFolder else { return }
+        guard !videosBeingNoted.contains(video) else {
+            showNoteToast("Still working on this video…", symbol: ToolbarLayout.addToNoteSymbol)
+            return
+        }
+        isChoosingNoteFolder = true
+        Task { [weak self] in
+            guard let self else { return }
+            let folder = await chooseNoteFolder(in: window)
+            isChoosingNoteFolder = false
+            guard let folder else { return }
+            videosBeingNoted.insert(video)
+            defer { videosBeingNoted.remove(video) }
+            showNoteToast("Getting the captions…", symbol: ToolbarLayout.addToNoteSymbol)
+            do {
+                let article = try await YouTubeCaptions.article(for: video)
+                await saveNoteArticle(article, url: video, isPDF: false,
+                                      saver: NoteArticleSaver(directory: folder.url, within: NoteFolder.workspace))
+            } catch {
+                showNoteToast(error.localizedDescription, symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
     private func chooseNoteFolder(in window: NSWindow) async -> NoteFolder? {
         let folders = await Task.detached(priority: .userInitiated) { NoteFolder.available() }.value
         guard window === self.window, window.attachedSheet == nil else { return nil }
