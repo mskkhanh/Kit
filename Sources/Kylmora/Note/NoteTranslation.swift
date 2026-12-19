@@ -46,11 +46,11 @@ enum NoteTranslator: String, CaseIterable, Sendable {
     }
 
     /// Who to ask, in turn: the one chosen in Settings, then the others that
-    /// are set up. The API comes last, since it is the one that costs money,
-    /// and not at all after itself: the same key would fail again.
+    /// are set up, better translations first. The API is left out after itself:
+    /// the same key would fail again.
     func order(isSetUp: (NoteTranslator) -> Bool) -> [NoteTranslator] {
         guard self != .off else { return [] }
-        let others: [NoteTranslator] = [.claudePlan, .vaaya, .claudeHaiku]
+        let others: [NoteTranslator] = [.claudePlan, .claudeHaiku, .vaaya]
         return [self] + others.filter {
             $0 != self && !($0.claudeModel != nil && claudeModel != nil) && isSetUp($0)
         }

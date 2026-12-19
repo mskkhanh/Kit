@@ -19,6 +19,8 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
     private var translationPopover: NSPopover?
     var quotePopover: NoteQuotePopover?
     var isChoosingNoteFolder = false
+    /// Videos whose captions are being fetched or translated for Note.
+    var videosBeingNoted: Set<URL> = []
     /// The screenshot editor, kept while it is open.
     private var readingListPopover: NSPopover?
     private var bookmarkManager: BookmarkManagerWindowController?

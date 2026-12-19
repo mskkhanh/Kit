@@ -42,6 +42,7 @@ final class SitePolicy: NSObject {
         controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeTheaterMode.messageName)
         controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeLoopButton.messageName)
         controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeMP3Transfer.messageName)
+        controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: YouTubeCaptions.messageName)
         for script in SiteBehaviourScripts.all {
             controller.addUserScript(script)
         }
@@ -146,7 +147,7 @@ extension SitePolicy: WKScriptMessageHandlerWithReply {
         if message.name == YouTubeLoopButton.messageName {
             return handleYouTubeLoopRange(message)
         }
-        if message.name == YouTubeMP3Transfer.messageName {
+        if message.name == YouTubeMP3Transfer.messageName || message.name == YouTubeCaptions.messageName {
             let origin = message.frameInfo.securityOrigin
             guard message.frameInfo.isMainFrame, origin.protocol == "https",
                   YouTubeMP3Transfer.hosts.contains(origin.host),
@@ -154,6 +155,10 @@ extension SitePolicy: WKScriptMessageHandlerWithReply {
                   let videoID = message.body as? String,
                   let source = YouTubeMP3Transfer.watchURL(from: webView.url, videoID: videoID)
             else { return (nil, "The current YouTube video could not be identified.") }
+            if message.name == YouTubeCaptions.messageName {
+                (webView.window?.windowController as? BrowserWindowController)?.addVideoToNote(source)
+                return (nil, nil)
+            }
             guard settings.allowsDownloads(for: webView.url) else {
                 return (nil, "Downloads are disabled for this website in Kit Settings.")
             }

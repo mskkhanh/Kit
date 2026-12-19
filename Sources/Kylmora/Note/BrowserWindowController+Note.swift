@@ -35,7 +35,33 @@ extension BrowserWindowController {
                 showNoteToast("No article found", symbol: "doc")
                 return
             }
-            await saveNoteArticle(article, url: url, isPDF: false, saver: saver)
+            await saveNoteArticle(article, url: url, mayBeTooLong: false, saver: saver)
+        }
+    }
+
+    /// Saves a YouTube video's captions the way an article is saved.
+    func addVideoToNote(_ video: URL) {
+        guard let window, window.attachedSheet == nil, !isChoosingNoteFolder else { return }
+        guard !videosBeingNoted.contains(video) else {
+            showNoteToast("Still working on this video…", symbol: ToolbarLayout.addToNoteSymbol)
+            return
+        }
+        isChoosingNoteFolder = true
+        Task { [weak self] in
+            guard let self else { return }
+            let folder = await chooseNoteFolder(in: window)
+            isChoosingNoteFolder = false
+            guard let folder else { return }
+            videosBeingNoted.insert(video)
+            defer { videosBeingNoted.remove(video) }
+            showNoteToast("Getting the captions…", symbol: ToolbarLayout.addToNoteSymbol)
+            do {
+                let article = try await YouTubeCaptions.article(for: video)
+                await saveNoteArticle(article, url: video, mayBeTooLong: true,
+                                      saver: NoteArticleSaver(directory: folder.url, within: NoteFolder.workspace))
+            } catch {
+                showNoteToast(error.localizedDescription, symbol: "exclamationmark.triangle")
+            }
         }
     }
 
@@ -63,7 +89,7 @@ extension BrowserWindowController {
                         showNoteToast("This PDF is scanned (no text, needs OCR)", symbol: "doc")
                         return
                     }
-                    await saveNoteArticle(article, url: url, isPDF: true, saver: saver)
+                    await saveNoteArticle(article, url: url, mayBeTooLong: true, saver: saver)
                     return
                 } catch PDFMarkdown.ReadError.locked {
                     if attempt == 2 {
@@ -90,7 +116,7 @@ extension BrowserWindowController {
         return field.stringValue
     }
 
-    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool, saver: NoteArticleSaver) async {
+    private func saveNoteArticle(_ article: NoteArticle, url: URL, mayBeTooLong: Bool, saver: NoteArticleSaver) async {
         do {
             // The original goes to disk before translation starts.
             try saver.save(article: article, url: url)
@@ -98,7 +124,7 @@ extension BrowserWindowController {
             showNoteToast("Couldn't save", symbol: "exclamationmark.triangle")
             return
         }
-        if isPDF, NotePDFSource.exceedsTranslationLimit(article.markdown) {
+        if mayBeTooLong, NotePDFSource.exceedsTranslationLimit(article.markdown) {
             showNoteToast("Saved to Note (too long to translate)", symbol: ToolbarLayout.addToNoteSymbol)
             return
         }

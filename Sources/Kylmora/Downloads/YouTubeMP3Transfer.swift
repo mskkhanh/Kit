@@ -7,7 +7,18 @@ final class YouTubeMP3Transfer {
     static let messageName = "kylmoraYouTubeMP3"
     static let hosts = ["youtube.com", "www.youtube.com", "m.youtube.com"]
 
-    private static let helperDirectories = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+    private nonisolated static let helperDirectories = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+
+    /// Where a command-line helper is installed, if it is.
+    nonisolated static func helper(_ name: String) -> String? {
+        helperDirectories.lazy.map { "\($0)/\(name)" }.first(where: FileManager.default.isExecutableFile(atPath:))
+    }
+
+    /// What yt-dlp runs YouTube's scripts with, as its --js-runtimes wants it.
+    nonisolated static var javaScriptRuntime: String? {
+        helper("deno").map { "deno:\($0)" } ?? helper("node").map { "node:\($0)" }
+    }
+
     private let process = Process()
     private let workspace: URL
     private let diagnostics: FileHandle
@@ -61,11 +72,8 @@ final class YouTubeMP3Transfer {
 
     init(source: URL) throws {
         let manager = FileManager.default
-        func helper(_ name: String) -> String? {
-            Self.helperDirectories.lazy.map { "\($0)/\(name)" }.first(where: manager.isExecutableFile(atPath:))
-        }
-        guard let downloader = helper("yt-dlp"), let ffmpeg = helper("ffmpeg"),
-              let runtime = helper("deno").map({ "deno:\($0)" }) ?? helper("node").map({ "node:\($0)" })
+        guard let downloader = Self.helper("yt-dlp"), let ffmpeg = Self.helper("ffmpeg"),
+              let runtime = Self.javaScriptRuntime
         else { throw Failure("MP3 download requires yt-dlp, FFmpeg and Deno or Node.js.") }
 
         workspace = manager.temporaryDirectory.appending(path: "Kit-MP3-\(UUID())", directoryHint: .isDirectory)
