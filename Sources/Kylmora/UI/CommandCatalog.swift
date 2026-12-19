@@ -206,7 +206,7 @@ enum CommandCatalog {
             title: "Zoom In",
             subtitle: "Enlarge page contents",
             symbolName: "plus.magnifyingglass",
-            shortcut: "⌘+",
+            shortcut: "⌘=",
             keywords: ["zoom", "in", "enlarge", "bigger", "scale"]
         ),
         CommandCandidate(
@@ -533,18 +533,6 @@ enum CommandCatalog {
             symbolName: "doc.on.clipboard.fill",
             shortcut: "⌃⇧⌘4",
             keywords: ["screenshot", "full page", "copy", "clipboard", "snapshot", "scroll"]
-        ),
-
-        // Mouse Gestures
-
-        // Updates
-        CommandCandidate(
-            id: "check-for-updates",
-            title: "Check for Updates…",
-            subtitle: "Check for new versions of Kit",
-            symbolName: "arrow.triangle.2.circlepath.circle",
-            shortcut: nil,
-            keywords: ["update", "version", "upgrade", "sparkle", "new", "check"]
         ),
 
         // Security / Lock

@@ -99,22 +99,9 @@ struct ChromeThemeTests {
 
     @Test("A panel's controls are drawn on a surface of their own")
     func panelControlsGetAnOpaqueSurface() {
-        // The group editor lives in an `NSPopover`, whose backdrop is a
-        // translucent material -- a mid grey in dark mode. The panel's own
-        // greys landed on top of it: measured on screen, an unselected pill
-        // label against its track came out at 1.02:1, which is not a dim
-        // label, it is no label. Vibrancy finished the job by blending what
-        // was left into the backdrop. So the panel brings its own opaque
-        // plate, as the New Space sheet -- which never had the problem -- has
-        // always had.
-        let editor = GroupAppearanceEditor(
-            appearance: .standard, tint: .systemTeal, name: "Work"
-        ) { _ in }
-        editor.loadViewIfNeeded()
-        let backdrop = editor.view as? PanelBackdrop
-        #expect(backdrop != nil, "the editor's root view is its own plate")
-        #expect(backdrop?.allowsVibrancy == false, "and it is not vibrant material")
-        #expect(backdrop?.isOpaque == true)
+        let backdrop = PanelBackdrop()
+        #expect(!backdrop.allowsVibrancy)
+        #expect(backdrop.isOpaque)
     }
 
     // MARK: - Loudness

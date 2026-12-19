@@ -632,6 +632,7 @@ struct SettingsControlSkinTests {
         #expect(labels.contains(AppInfo.name))
         #expect(labels.contains { $0.hasPrefix("Version ") && $0.hasSuffix("(\(AppInfo.build))") })
         #expect(labels.contains("Kit on GitHub"))
+        #expect(labels.contains("Kit Releases"))
         #expect(labels.contains("Apache 2.0 · Credits"))
         #expect(!labels.contains { $0.count > 120 })
         #expect(all(SettingsCardView.self, in: form).count == 1)

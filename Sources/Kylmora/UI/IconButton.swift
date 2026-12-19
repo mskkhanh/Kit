@@ -1,6 +1,6 @@
 import AppKit
 
-/// A square, borderless SF Symbol button with a rounded hover highlight.
+/// A borderless SF Symbol button with optional hover feedback.
 ///
 /// AppKit's borderless `NSButton` gives no hover feedback at all, and its
 /// bordered styles draw a bezel that is wrong for chrome that is meant to
@@ -31,6 +31,7 @@ class IconButton: NSButton {
     /// What the button is, without its count. Kept so the tooltip and the
     /// accessibility label can be rebuilt as "Archive (3)" and back again.
     private var label: String
+    private let showsHoverFeedback: Bool
     private var onClick: (() -> Void)?
     private var trackingArea: NSTrackingArea?
     private var highlight: RowHighlight?
@@ -54,15 +55,18 @@ class IconButton: NSButton {
         max(9, (side * 0.48).rounded())
     }
 
-    /// `side` is both width and height; the symbol is centred inside it.
+    /// `side` sets the width and the default height. Compact bars can use a shallower hit area.
     init(
         symbolName: String,
         label: String,
         side: CGFloat = Style.Metrics.iconButtonSide,
+        height: CGFloat? = nil,
         symbolScale: CGFloat = 1,
+        showsHoverFeedback: Bool = true,
         onClick: (() -> Void)? = nil
     ) {
         self.label = label
+        self.showsHoverFeedback = showsHoverFeedback
         self.onClick = onClick
         super.init(frame: .zero)
 
@@ -71,7 +75,7 @@ class IconButton: NSButton {
         self.imagePosition = .noImage
         self.isBordered = false
         self.bezelStyle = .accessoryBarAction
-        self.toolTip = label
+        self.toolTip = showsHoverFeedback ? label : nil
         self.target = self
         self.action = #selector(fire)
         setAccessibilityLabel(label)
@@ -106,7 +110,7 @@ class IconButton: NSButton {
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: side),
-            heightAnchor.constraint(equalToConstant: side),
+            heightAnchor.constraint(equalToConstant: height ?? side),
             glyph.centerXAnchor.constraint(equalTo: centerXAnchor),
             glyph.centerYAnchor.constraint(equalTo: centerYAnchor),
             // Held inside the button rather than hung off its corner. The
@@ -129,7 +133,7 @@ class IconButton: NSButton {
     func setSymbol(_ symbolName: String, label: String) {
         glyph.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: label)
         self.label = label
-        toolTip = label
+        if showsHoverFeedback { toolTip = label }
         setAccessibilityLabel(label)
     }
 
@@ -147,7 +151,7 @@ class IconButton: NSButton {
         set {
             guard newValue != badge.count else { return }
             badge.count = newValue
-            toolTip = newValue > 0 ? "\(label) (\(newValue))" : label
+            if showsHoverFeedback { toolTip = newValue > 0 ? "\(label) (\(newValue))" : label }
             setAccessibilityValue(newValue > 0 ? "\(newValue)" : nil)
         }
     }
@@ -187,7 +191,7 @@ class IconButton: NSButton {
         let state: RowHighlight.State
         if isActive {
             state = .selected
-        } else if isHovered && isEnabled && isPointerInside {
+        } else if showsHoverFeedback && isHovered && isEnabled && isPointerInside {
             state = .hover
         } else {
             state = .rest
@@ -197,6 +201,7 @@ class IconButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        guard showsHoverFeedback else { return }
         trackingArea = installHoverTracking(replacing: trackingArea)
         // Re-registered on every move or resize, which is also when a stale
         // hover from a missed exit is most likely; resync it from the pointer.

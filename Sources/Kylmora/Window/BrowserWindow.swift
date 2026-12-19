@@ -44,6 +44,12 @@ final class BrowserWindow: NSWindow {
                 tab.mouseDown(with: event)
                 return
             }
+            if event.clickCount == 2, !styleMask.contains(.fullScreen),
+               let toolbar = (contentView as? ContentContainerView)?.topBar,
+               let hit = contentHit(at: event.locationInWindow), toolbar.isBackgroundHit(hit) {
+                performZoom(nil)
+                return
+            }
         case .leftMouseDragged, .leftMouseUp:
             if let button = pressedTabButton {
                 if event.type == .leftMouseUp {
@@ -96,22 +102,20 @@ final class BrowserWindow: NSWindow {
     }
 
     private func toolbarTab(at location: NSPoint) -> TabStripCell? {
-        guard attachedSheet == nil, let tabStrip, !tabStrip.isHiddenOrHasHiddenAncestor,
+        guard let tabStrip, !tabStrip.isHiddenOrHasHiddenAncestor,
               let tab = tabStrip.visibleCell(at: location),
-              let contentView, let container = contentView.superview,
-              !BrowserLockManager.shared.isLocked
-        else { return nil }
-
-        // The transparent title bar can otherwise claim the press before it
-        // reaches the controls under it. Hit-test the complete content tree so
-        // a cover over the tab strip still gets the event.
-        let point = container.convert(location, from: nil)
-        // NSScrollView can be the hit for its clipped document. The cell's
-        // own visible rectangle still gives the target inside the strip.
-        guard let hit = contentView.hitTest(point),
+              let hit = contentHit(at: location),
               hit === tabStrip || hit.isDescendant(of: tabStrip)
         else { return nil }
         return tab
+    }
+
+    private func contentHit(at location: NSPoint) -> NSView? {
+        guard attachedSheet == nil, !BrowserLockManager.shared.isLocked,
+              let contentView, let container = contentView.superview else { return nil }
+        // An overlay can cover the toolbar. Hit-test the entire content tree
+        // before treating the press as a toolbar action.
+        return contentView.hitTest(container.convert(location, from: nil))
     }
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {

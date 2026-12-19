@@ -9,7 +9,7 @@ import AppKit
 final class StartPageView: NSView {
     var onOpen: ((URL) -> Void)?
     var onRemoveBookmark: ((StartPageModel.Link) -> Void)?
-    var onRequestMore: (() -> Void)?
+    var onRefresh: (() -> Void)?
     /// A bookmark icon was dropped at a new place: the link, and the index it
     /// now sits at in the bookmark list.
     var onMoveBookmark: ((StartPageModel.Link, Int) -> Void)?
@@ -17,11 +17,21 @@ final class StartPageView: NSView {
     private static let pageSize = 50
     private(set) var bookmarkLimit = 24
     private(set) var historyLimit = 50
+    private(set) var isHistoryExpanded = false
     private(set) var model = StartPageModel()
     private let scroll = NSScrollView()
     private let column = NSStackView()
     private var bookmarkScroll: NSScrollView?
     private var bookmarkScrollTarget: CGFloat?
+    private lazy var historyButton: NSButton = {
+        let button = NSButton(title: "HISTORY", target: self, action: #selector(toggleHistory))
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 11, weight: .semibold)
+        button.contentTintColor = .secondaryLabelColor
+        button.imagePosition = .imageTrailing
+        button.setAccessibilityLabel("History")
+        return button
+    }()
     private var historyMoreButton: NSButton?
     private var isLoadingHistory = false
 
@@ -89,7 +99,11 @@ final class StartPageView: NSView {
     func configure(with model: StartPageModel) {
         guard model != self.model || column.arrangedSubviews.isEmpty else { return }
         self.model = model
+        rebuildSections()
+    }
 
+    private func rebuildSections() {
+        let restoreHistoryFocus = window?.firstResponder === historyButton
         let bookmarkOrigin = bookmarkScrollTarget ?? bookmarkScroll?.contentView.bounds.minX ?? 0
         historyMoreButton = nil
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -104,11 +118,8 @@ final class StartPageView: NSView {
         bookmarkScroll = addBookmarkSection(model.bookmarks, more: moreBookmarks)
 
         if !model.isPrivate {
-            let history = model.history.isEmpty ? note("No recent visits.", symbol: "clock") : rows(model.history, symbol: "clock")
-            let more = model.hasMoreHistory ? showMoreButton(#selector(showMoreHistory), label: "Show more history") : nil
-            more?.isEnabled = !isLoadingHistory
-            historyMoreButton = more
-            column.addArrangedSubview(section("History", history, more: more))
+            column.addArrangedSubview(makeHistorySection())
+            if restoreHistoryFocus { window?.makeFirstResponder(historyButton) }
         }
         if !model.readingList.isEmpty {
             column.addArrangedSubview(section("Reading list", rows(Array(model.readingList.prefix(5)), symbol: "book")))
@@ -127,18 +138,25 @@ final class StartPageView: NSView {
     }
 
     @objc private func showMoreBookmarks() {
-        guard model.hasMoreBookmarks, let onRequestMore else { return }
+        guard model.hasMoreBookmarks, let onRefresh else { return }
         bookmarkScrollTarget = CGFloat(model.bookmarks.count) * StartPageIconButton.pitch
         bookmarkLimit += Self.pageSize
-        onRequestMore()
+        onRefresh()
+    }
+
+    @objc private func toggleHistory() {
+        guard !model.isPrivate, let onRefresh else { return }
+        isHistoryExpanded.toggle()
+        rebuildSections()
+        onRefresh()
     }
 
     @objc private func showMoreHistory() {
-        guard model.hasMoreHistory, !isLoadingHistory, let onRequestMore else { return }
+        guard isHistoryExpanded, model.hasMoreHistory, !isLoadingHistory, let onRefresh else { return }
         isLoadingHistory = true
         historyMoreButton?.isEnabled = false
         historyLimit += Self.pageSize
-        onRequestMore()
+        onRefresh()
     }
 
     @objc private func deleteBookmark(_ item: NSMenuItem) {
@@ -147,6 +165,28 @@ final class StartPageView: NSView {
     }
 
     // MARK: - Pieces
+
+    private func makeHistorySection() -> NSView {
+        let chevron = isHistoryExpanded ? "chevron.down" : "chevron.right"
+        historyButton.image = NSImage(systemSymbolName: chevron, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        historyButton.setAccessibilityExpanded(isHistoryExpanded)
+
+        let stack = NSStackView(views: [historyButton])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        if isHistoryExpanded, let history = model.history {
+            stack.addArrangedSubview(history.isEmpty ? note("No recent visits.", symbol: "clock") : rows(history, symbol: "clock"))
+            if model.hasMoreHistory {
+                let more = showMoreButton(#selector(showMoreHistory), label: "Show more history")
+                more.isEnabled = !isLoadingHistory
+                historyMoreButton = more
+                stack.addArrangedSubview(more)
+            }
+        }
+        return stack
+    }
 
     private func section(_ title: String, _ content: NSView, more: NSButton? = nil) -> NSView {
         let label = NSTextField(labelWithString: title.uppercased())

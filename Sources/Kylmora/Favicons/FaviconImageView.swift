@@ -12,6 +12,7 @@ import WebKit
 final class FaviconImageView: NSImageView {
     /// Matches the sidebar's 13-point label without crowding it.
     static let side: CGFloat = 16
+    static let topBarSide: CGFloat = 10
 
     /// The globe is shown while an icon is loading and left in place when the
     /// site has none. It is deliberately a generic symbol and not a guess at

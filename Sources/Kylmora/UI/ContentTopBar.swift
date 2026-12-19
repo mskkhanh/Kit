@@ -22,17 +22,25 @@ struct TopBarAction {
 @MainActor
 final class ContentTopBar: NSView {
     let backButton = IconButton(symbolName: "chevron.left", label: "Back",
+                                height: Style.Metrics.compactTopBarHeight,
                                 symbolScale: Style.Metrics.compactTopBarScale)
     let forwardButton = IconButton(symbolName: "chevron.right", label: "Forward",
+                                   height: Style.Metrics.compactTopBarHeight,
                                    symbolScale: Style.Metrics.compactTopBarScale)
     let addressField = AddressField()
     let downloadsButton = DownloadsToolbarButton()
 
     let inlineTabArea = NSView()
     private let actionStack = NSStackView()
+    private let blockCountdown = NSTextField(labelWithString: "")
+    private var blockDeadline: Date?
+    private var blockCountdownTimer: Timer?
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.backgroundColor = Style.Colors.topBarFill.cgColor
 
         let navigation = NSStackView(views: [backButton, forwardButton])
         navigation.orientation = .horizontal
@@ -43,12 +51,24 @@ final class ContentTopBar: NSView {
         actionStack.spacing = Style.Metrics.iconButtonSpacing
         actionStack.setHuggingPriority(.required, for: .horizontal)
 
+        blockCountdown.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        blockCountdown.textColor = .secondaryLabelColor
+        blockCountdown.toolTip = "Time until this website is blocked"
+        blockCountdown.setAccessibilityLabel("Website block countdown")
+        blockCountdown.isHidden = true
+
+        let pageControls = NSStackView(views: [blockCountdown, actionStack])
+        pageControls.orientation = .horizontal
+        pageControls.alignment = .centerY
+        pageControls.spacing = Style.Metrics.iconButtonSpacing
+        pageControls.setHuggingPriority(.required, for: .horizontal)
+
         navigation.translatesAutoresizingMaskIntoConstraints = false
-        actionStack.translatesAutoresizingMaskIntoConstraints = false
+        pageControls.translatesAutoresizingMaskIntoConstraints = false
         inlineTabArea.translatesAutoresizingMaskIntoConstraints = false
         addSubview(navigation)
         addSubview(inlineTabArea)
-        addSubview(actionStack)
+        addSubview(pageControls)
         addSubview(downloadsButton)
 
         NSLayoutConstraint.activate([
@@ -58,13 +78,13 @@ final class ContentTopBar: NSView {
             navigation.centerYAnchor.constraint(equalTo: centerYAnchor),
             inlineTabArea.leadingAnchor.constraint(equalTo: navigation.trailingAnchor, constant: 10),
             inlineTabArea.widthAnchor.constraint(greaterThanOrEqualToConstant: 158),
-            inlineTabArea.centerYAnchor.constraint(equalTo: centerYAnchor),
-            inlineTabArea.heightAnchor.constraint(equalToConstant: TabStripView.height),
-            inlineTabArea.trailingAnchor.constraint(equalTo: actionStack.leadingAnchor, constant: -8),
+            inlineTabArea.topAnchor.constraint(equalTo: topAnchor),
+            inlineTabArea.bottomAnchor.constraint(equalTo: bottomAnchor),
+            inlineTabArea.trailingAnchor.constraint(equalTo: pageControls.leadingAnchor, constant: -8),
 
-            actionStack.trailingAnchor.constraint(equalTo: downloadsButton.leadingAnchor,
-                                                   constant: -Style.Metrics.iconButtonSpacing),
-            actionStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            pageControls.trailingAnchor.constraint(equalTo: downloadsButton.leadingAnchor,
+                                                    constant: -Style.Metrics.iconButtonSpacing),
+            pageControls.centerYAnchor.constraint(equalTo: centerYAnchor),
             downloadsButton.trailingAnchor.constraint(equalTo: trailingAnchor,
                                                        constant: -Style.Metrics.topBarTrailingInset),
             downloadsButton.centerYAnchor.constraint(equalTo: centerYAnchor)
@@ -73,6 +93,16 @@ final class ContentTopBar: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("ContentTopBar is created in code only")
+    }
+
+    func isBackgroundHit(_ hit: NSView) -> Bool {
+        var view: NSView? = hit
+        while let current = view {
+            if current === self { return true }
+            if current is NSControl || current is TabStripCell || current === addressField { return false }
+            view = current.superview
+        }
+        return false
     }
 
     /// Rebuilds the configurable actions beside the fixed Downloads button.
@@ -84,7 +114,9 @@ final class ContentTopBar: NSView {
         for action in actions {
             actionStack.addArrangedSubview(
                 IconButton(symbolName: action.symbolName, label: action.label,
-                           symbolScale: Style.Metrics.compactTopBarScale, onClick: action.handler)
+                           height: Style.Metrics.compactTopBarHeight,
+                           symbolScale: Style.Metrics.compactTopBarScale,
+                           showsHoverFeedback: false, onClick: action.handler)
             )
         }
         actionStack.isHidden = actions.isEmpty
@@ -107,5 +139,27 @@ final class ContentTopBar: NSView {
     func update(canGoBack: Bool, canGoForward: Bool) {
         backButton.isEnabled = canGoBack
         forwardButton.isEnabled = canGoForward
+    }
+
+    func showBlockCountdown(until deadline: Date?) {
+        guard blockDeadline != deadline else { return }
+        blockDeadline = deadline
+        blockCountdownTimer?.invalidate()
+        blockCountdownTimer = nil
+        blockCountdown.isHidden = deadline == nil
+        guard let deadline else { return }
+        updateBlockCountdown(deadline)
+
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            MainActor.assumeIsolated { self.updateBlockCountdown(deadline) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        blockCountdownTimer = timer
+    }
+
+    private func updateBlockCountdown(_ deadline: Date) {
+        let seconds = Int(max(0, deadline.timeIntervalSinceNow).rounded(.up))
+        blockCountdown.stringValue = String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }

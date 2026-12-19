@@ -35,49 +35,6 @@ struct StyleTests {
     }
 }
 
-@Suite("Breadcrumb")
-@MainActor
-struct BreadcrumbTests {
-    @Test("A site and a title are joined; the address stays reachable")
-    func showsSiteAndTitle() {
-        let view = BreadcrumbView()
-        view.show(site: "Example", title: "Welcome", address: "https://example.com/")
-        #expect(view.toolTip == "https://example.com/")
-        #expect(view.accessibilityValue() as? String == "https://example.com/")
-        #expect(view.isEnabled)
-    }
-
-    @Test("A missing site name takes the separator with it")
-    func omitsSeparatorWithoutSite() {
-        let view = BreadcrumbView()
-        view.show(site: nil, title: "Welcome", address: "https://example.com/")
-        let text = (view.subviews.compactMap { $0 as? NSTextField }.first?.stringValue) ?? ""
-        #expect(text == "Welcome")
-        #expect(!text.contains("/"))
-    }
-
-    @Test("With no address there is nothing to disclose, so the control is inert")
-    func inertWithoutAddress() {
-        let view = BreadcrumbView()
-        var activated = false
-        view.onActivate = { activated = true }
-        view.show(site: nil, title: "New Tab", address: nil)
-        #expect(!view.isEnabled)
-        #expect(view.accessibilityPerformPress() == false)
-        #expect(!activated)
-    }
-
-    @Test("Activating the breadcrumb is what reveals the real address")
-    func activatesWhenAddressed() {
-        let view = BreadcrumbView()
-        var activated = false
-        view.onActivate = { activated = true }
-        view.show(site: "Example", title: "Welcome", address: "https://example.com/")
-        #expect(view.accessibilityPerformPress())
-        #expect(activated)
-    }
-}
-
 @Suite("Content top bar")
 @MainActor
 struct ContentTopBarTests {

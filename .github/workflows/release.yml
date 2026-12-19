@@ -260,24 +260,18 @@ jobs:
             | `Kylmora.dmg` | Any Mac — Apple Silicon or Intel |
             | `Kylmora-AppleSilicon.dmg` | Apple Silicon only, a smaller download |
 
-            Open it and drag **Kylmora** to Applications. If you are not sure
-            which one you want, take `Kylmora.dmg` — it runs everywhere.
+            Open the disk image and drag the app to Applications.
 
             Signed with a Developer ID and notarized by Apple, so it opens
             normally — no security warning to click through.
 
-            Requires macOS 14 or later. Page translation needs macOS 15 and
-            extensions need macOS 15.4; the rest works on macOS 14.
+            Requires macOS 14 or later. Page translation requires macOS 15 or later.
 
-            ### For IT administrators
+            ### Installer packages
 
             | Package | For |
             |---|---|
             | `Kylmora.pkg` | Any Mac — Apple Silicon or Intel |
             | `Kylmora-AppleSilicon.pkg` | Apple Silicon only, a smaller payload |
 
-            Either installs the app to `/Applications` silently, for
-            deployment through an MDM such as Jamf, Intune or Kandji. To lock
-            settings across a fleet, see
-            [docs/enterprise-policies.md](https://github.com/kylmora/kylmora/blob/main/docs/enterprise-policies.md)
-            and the sample profile in `Resources/Enterprise/`.
+            Both installer packages install Kit in `/Applications`.

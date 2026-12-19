@@ -11,6 +11,8 @@ final class ContextMenuManager: NSObject {
     static let shared = ContextMenuManager()
 
     static let messageHandlerName = "kylmoraContextMenu"
+    private static let openLinkTitle = "Open Link in New Tab"
+    private static let nativeOpenLinkTitle = "Open Link in New Window"
 
     /// Callback to perform a web search with a given query and engine.
     var onSearch: ((String, SearchEngine) -> Void)?
@@ -20,8 +22,15 @@ final class ContextMenuManager: NSObject {
 
     /// Callback to save the page from which the menu was opened.
     var onAddToNote: ((WKWebView) -> Void)?
+    var onOpenInNewTab: ((URL, WKWebView) -> Void)?
 
-    private var selections: [ObjectIdentifier: (text: String, timestamp: Date)] = [:]
+    private struct Selection {
+        let text: String
+        let link: URL?
+        let timestamp: Date
+    }
+
+    private var selections: [ObjectIdentifier: Selection] = [:]
     private let settings: Settings
 
     init(settings: Settings = .shared) {
@@ -44,10 +53,17 @@ final class ContextMenuManager: NSObject {
             try {
               const selection = window.getSelection();
               const text = selection ? selection.toString().trim() : "";
-              const link = event.type === "contextmenu" || event.type === "mousedown"
-                ? event.composedPath().find(node => node.matches?.("a[href], area[href]"))?.href ?? ""
-                : undefined;
-              handler.postMessage({ selection: text.slice(0, 500), link: link ?? null });
+              const target = { selection: text.slice(0, 500) };
+              if (text.length > target.selection.length) {
+                target.selectedAddress = /\\s/.test(text) ? "" : text;
+              }
+              if (event.type === "contextmenu" || event.type === "mousedown") {
+                const path = event.composedPath();
+                target.link = path.find(node => node.matches?.("a[href], area[href]"))?.href ?? "";
+                const image = path.find(node => node.matches?.("img[src], img[srcset]"));
+                target.image = image?.currentSrc || image?.src || "";
+              }
+              handler.postMessage(target);
             } catch (e) {}
           }
 
@@ -70,22 +86,44 @@ final class ContextMenuManager: NSObject {
     }
 
     /// Records text selection for a specific web view.
-    func recordSelection(_ text: String, for webView: WKWebView) {
+    func recordSelection(_ text: String, address: String? = nil, for webView: WKWebView) {
         if text.isEmpty {
             selections.removeValue(forKey: ObjectIdentifier(webView))
         } else {
-            selections[ObjectIdentifier(webView)] = (text, Date())
+            selections[ObjectIdentifier(webView)] = Selection(
+                text: text, link: Self.selectedWebAddress(address ?? text), timestamp: .now
+            )
         }
     }
 
     /// The current selected text in the given web view.
     func currentSelection(in webView: WKWebView) -> String? {
+        recentSelection(in: webView)?.text
+    }
+
+    private func recentSelection(in webView: WKWebView) -> Selection? {
         guard let entry = selections[ObjectIdentifier(webView)] else { return nil }
         // Selections are considered fresh if recorded within 10 seconds
-        if Date().timeIntervalSince(entry.timestamp) < 10 {
-            return entry.text
-        }
-        return nil
+        return Date().timeIntervalSince(entry.timestamp) < 10 ? entry : nil
+    }
+
+    private static func selectedWebAddress(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(where: \.isWhitespace), let url = URLResolver.webAddress(text),
+              url.user() == nil else { return nil }
+        return url
+    }
+
+    private func selectedLink(in menu: NSMenu, webView: WKWebView) -> URL? {
+        let quoted = extractSelectionFromMenuItems(menu)
+        guard quoted != nil || menu.items.contains(where: {
+            $0.isEnabled && ($0.title == "Copy" || $0.identifier?.rawValue == "WKMenuItemIdentifierCopy")
+        }) else { return nil }
+
+        if let selection = recentSelection(in: webView) { return selection.link }
+        // WebKit abbreviates long selections in Look Up and similar menu items.
+        guard let quoted, !quoted.hasSuffix("…"), !quoted.hasSuffix("...") else { return nil }
+        return Self.selectedWebAddress(quoted)
     }
 
     /// Extracts quoted search or lookup text from native WebKit menu items (fallback heuristic).
@@ -110,7 +148,8 @@ final class ContextMenuManager: NSObject {
         menu: NSMenu,
         for webView: WKWebView,
         event: NSEvent,
-        pendingLink: URL?
+        pendingLink: URL?,
+        pendingImage: URL? = nil
     ) {
         let noteAction = #selector(addToNoteAction(_:))
         if let index = menu.items.firstIndex(where: { $0.action == noteAction }) {
@@ -121,6 +160,11 @@ final class ContextMenuManager: NSObject {
             }
         }
 
+        let openLink = menu.items.first {
+            $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow"
+                || $0.title == Self.nativeOpenLinkTitle || $0.title == Self.openLinkTitle
+        }
+        let linkToOpen = pendingLink ?? (openLink == nil ? selectedLink(in: menu, webView: webView) : nil)
         // 1. Remove unwanted system or default items based on user settings
         filterMenuItems(menu)
 
@@ -156,12 +200,77 @@ final class ContextMenuManager: NSObject {
             item.target = self
             item.image = NSImage(systemSymbolName: ToolbarLayout.addToNoteSymbol, accessibilityDescription: nil)
             item.representedObject = webView
+            let shortcuts = ShortcutManager.shared
+            if shortcuts.secondKey(for: "add-to-note") == nil,
+               let shortcut = shortcuts.effectiveShortcut(for: "add-to-note") {
+                item.keyEquivalent = shortcut.key
+                item.keyEquivalentModifierMask = shortcut.modifiers
+            }
             menu.insertItem(item, at: index)
             if index + 1 < menu.numberOfItems, menu.item(at: index + 1)?.isSeparatorItem != true {
                 let divider = NSMenuItem.separator()
                 divider.representedObject = item
                 menu.insertItem(divider, at: index + 1)
             }
+        }
+        let imageCount = promoteImageActions(menu, image: pendingImage, webView: webView)
+        let linkIndex = imageCount > 0 ? imageCount : (hasFirstLoop ? 1 : 0)
+        promoteLinkAction(menu, item: openLink, link: linkToOpen, webView: webView, at: linkIndex)
+        cleanSeparators(menu)
+    }
+
+    private func promoteImageActions(_ menu: NSMenu, image: URL?, webView: WKWebView) -> Int {
+        let commands = [
+            ("WKMenuItemIdentifierDownloadImage", "Download Image", "Save Image to Downloads", #selector(saveImageAction(_:))),
+            ("WKMenuItemIdentifierOpenImageInNewWindow", "Open Image in New Window", "Open Image in New Tab", #selector(openInNewTabAction(_:)))
+        ]
+        var count = 0
+        for (identifier, nativeTitle, title, action) in commands {
+            guard let item = menu.items.first(where: {
+                !$0.isHidden && ($0.identifier?.rawValue == identifier || $0.title == nativeTitle || $0.title == title)
+            }) else { continue }
+            if let image, item.isEnabled {
+                item.target = self
+                item.action = action
+                item.representedObject = (image, webView)
+            }
+            // Without a DOM URL, WebKit can still open the image it hit-tested.
+            if image != nil || action == #selector(openInNewTabAction(_:)) { item.title = title }
+            menu.removeItem(item)
+            menu.insertItem(item, at: count)
+            count += 1
+        }
+        if count > 0, menu.item(at: count)?.isSeparatorItem == false {
+            menu.insertItem(.separator(), at: count)
+        }
+        return count
+    }
+
+    private func promoteLinkAction(_ menu: NSMenu, item: NSMenuItem?, link: URL?, webView: WKWebView, at index: Int) {
+        if let item, item.menu !== menu || item.isHidden { return }
+        guard item != nil || link != nil else { return }
+        let titles = [Self.openLinkTitle.lowercased(), Self.nativeOpenLinkTitle.lowercased()]
+        if hiddenMenuKeywords.contains(where: { keyword in titles.contains { $0.contains(keyword) } }) {
+            if let item { menu.removeItem(item) }
+            return
+        }
+
+        let actionItem: NSMenuItem
+        if let link, item?.isEnabled != false {
+            actionItem = NSMenuItem(title: Self.openLinkTitle, action: #selector(openInNewTabAction(_:)), keyEquivalent: "")
+            actionItem.target = self
+            actionItem.representedObject = (link, webView)
+        } else if let item {
+            actionItem = item
+            actionItem.title = Self.openLinkTitle
+        } else {
+            return
+        }
+        if let item { menu.removeItem(item) }
+        menu.insertItem(actionItem, at: index)
+        if let following = menu.item(at: index + 1), !following.isSeparatorItem,
+           following.action != #selector(addToNoteAction(_:)) {
+            menu.insertItem(.separator(), at: index + 1)
         }
     }
 
@@ -176,6 +285,11 @@ final class ContextMenuManager: NSObject {
         return true
     }
 
+    private var hiddenMenuKeywords: [String] {
+        settings.contextMenuHiddenTitles.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
     private func filterMenuItems(_ menu: NSMenu) {
         let hideShare = !settings.contextMenuShareMenu
         let hideServices = !settings.contextMenuServicesMenu
@@ -183,7 +297,7 @@ final class ContextMenuManager: NSObject {
         let hideInspect = !settings.contextMenuInspectElement
         let hideReload = !settings.contextMenuReloadPage
         let hidePrint = !settings.contextMenuPrint
-        let hiddenTitles = settings.contextMenuHiddenTitles.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+        let hiddenTitles = hiddenMenuKeywords
 
         var toRemove: [NSMenuItem] = []
 
@@ -412,6 +526,16 @@ final class ContextMenuManager: NSObject {
         onAddToNote?(webView)
     }
 
+    @objc private func openInNewTabAction(_ sender: NSMenuItem) {
+        guard let (url, webView) = sender.representedObject as? (URL, WKWebView) else { return }
+        onOpenInNewTab?(url, webView)
+    }
+
+    @objc private func saveImageAction(_ sender: NSMenuItem) {
+        guard let (image, webView) = sender.representedObject as? (URL, WKWebView) else { return }
+        DownloadManager.shared.downloadImage(image, from: webView)
+    }
+
     @objc private func blockElementAction(_ sender: NSMenuItem) {
         ElementPickerCoordinator.shared.startPicking(in: sender.representedObject as? WKWebView)
     }
@@ -441,12 +565,22 @@ extension ContextMenuManager: WKScriptMessageHandler {
             guard let body = message.body as? [String: Any],
                   let text = body["selection"] as? String,
                   let webView = message.webView else { return }
-            self.recordSelection(text, for: webView)
+            self.recordSelection(text, address: body["selectedAddress"] as? String, for: webView)
             if let link = body["link"] as? String, let browser = webView as? BrowserWebView {
                 let url = URL(string: link)
                 let scheme = url?.scheme?.lowercased()
-                browser.contextMenuLink = scheme == "https" || scheme == "http" ? url.map { ($0, .now) } : nil
+                let image = (body["image"] as? String).flatMap(Self.imageURL)
+                browser.contextMenuTarget = (scheme == "https" || scheme == "http" ? url : nil, image, .now)
             }
+        }
+    }
+
+    private static func imageURL(_ text: String) -> URL? {
+        guard let url = URL(string: text) else { return nil }
+        switch url.scheme?.lowercased() {
+        case "http", "https", "blob": return url
+        case "data" where text.lowercased().hasPrefix("data:image/"): return url
+        default: return nil
         }
     }
 }

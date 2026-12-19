@@ -115,7 +115,10 @@ struct StartPageTests {
         #expect(!model.isEmpty)
         let headings = UITestSupport.textFields(in: view).map(\.stringValue)
         #expect(headings.contains("BOOKMARKS"))
-        #expect(headings.contains("HISTORY"))
+        let historyButton = UITestSupport.descendants(of: view).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "History" }
+        #expect(historyButton != nil)
+        #expect(!view.isHistoryExpanded)
         #expect(!headings.contains("SHORTCUTS"))
         #expect(!headings.contains("RECENTLY CLOSED"))
         #expect(!headings.contains("WORK"), "no space name heading any more")
@@ -176,7 +179,7 @@ struct StartPageTests {
         #expect(moves.map(\.1) == [0, 2])
     }
 
-    @Test("Show more adds fifty bookmarks and history entries")
+    @Test("History loads when expanded, and show more adds up to fifty entries")
     func paginate() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("kit-start-page-\(UUID()).sqlite")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -203,8 +206,10 @@ struct StartPageTests {
             UITestSupport.descendants(of: page).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
         }
 
-        try await waitUntil { page.model.bookmarks.count == 24 && page.model.history.count == 50 }
-        let firstHistory = page.model.history
+        try await waitUntil { page.model.bookmarks.count == 24 }
+        #expect(page.model.history == nil)
+        #expect(!page.isHistoryExpanded)
+        #expect(button("Show more history") == nil)
         let initialBookmarks = page.model.bookmarks
         try #require(button("Show more bookmarks")).performClick(nil)
         #expect(page.model.bookmarks.count == 74)
@@ -249,10 +254,20 @@ struct StartPageTests {
         #expect(!page.model.bookmarks.contains { $0.id == bookmark.link.id })
         #expect(!(try await database.bookmarkLibrary()).bookmarks.contains { $0.url == bookmark.link.url })
 
+        #expect(page.model.history == nil)
+        let collapsedRowCount = page.rowCount
+        try #require(button("History")).performClick(nil)
+        try await waitUntil { page.model.history?.count == 50 }
+        let firstHistory = try #require(page.model.history)
+        #expect(page.rowCount == collapsedRowCount + 50)
         try #require(button("Show more history")).performClick(nil)
-        try await waitUntil { page.model.history.count == 63 }
-        #expect(Array(page.model.history.prefix(50)) == firstHistory)
+        try await waitUntil { page.model.history?.count == 63 }
+        let history = try #require(page.model.history)
+        #expect(Array(history.prefix(50)) == firstHistory)
         #expect(button("Show more history") == nil)
+        try #require(button("History")).performClick(nil)
+        #expect(!page.isHistoryExpanded)
+        #expect(page.rowCount == collapsedRowCount)
 
         #expect(!UITestSupport.textFields(in: page).contains { $0.stringValue == "SHORTCUTS" })
     }

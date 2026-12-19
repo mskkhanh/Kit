@@ -3,7 +3,7 @@ import AppKit
 /// One row of the command bar's result list: symbol, primary label, secondary
 /// label.
 ///
-/// The blue selection shows what Return opens. The address prompt gives
+/// The selection shows what Return opens. The address prompt gives
 /// pointer hover a quieter highlight while keeping that selection in place.
 @MainActor
 final class CommandRowView: NSView {
@@ -132,9 +132,7 @@ final class CommandRowView: NSView {
         }
     }
 
-    /// A selected row is filled with the system's selection colour, so its text
-    /// has to move to the colour that is legible on it. Both are semantic, so
-    /// this is also what makes the row correct in light and dark.
+    /// Raise text and icon contrast against the selected row's gray fill.
     private func applySelectionColours() {
         titleLabel.textColor = isSelected ? .alternateSelectedControlTextColor : Style.Colors.primaryText
         subtitleLabel.textColor = isSelected ? .alternateSelectedControlTextColor : Style.Colors.secondaryText
@@ -145,7 +143,7 @@ final class CommandRowView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isSelected || (isHovered && onHover == nil) else { return }
-        let fill = isSelected ? NSColor.selectedContentBackgroundColor : NSColor.white.withAlphaComponent(0.08)
+        let fill = NSColor.white.withAlphaComponent(isSelected ? 0.17 : 0.08)
         fill.setFill()
         NSBezierPath(
             roundedRect: bounds,
@@ -183,12 +181,20 @@ final class CommandRowView: NSView {
     /// on a fixed clock.
     private lazy var press = SpringPress(view: self)
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === removeButton || hit.isDescendant(of: removeButton) ? hit : self
+    }
+
     override func mouseDown(with event: NSEvent) {
         if acceptsSpringPress { press.down() }
-        super.mouseDown(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else {
+            press.cancel()
+            return
+        }
         press.up()
         onClick?()
     }

@@ -386,7 +386,7 @@ final class Tab: Identifiable {
     var contentOverlay: NSView? {
         if isWebsiteBlocked {
             if let websiteBlockedView { return websiteBlockedView }
-            let view = WebsiteBlockedView()
+            let view = WebsiteBlockedView(websiteBlocks: websiteBlocks)
             websiteBlockedView = view
             return view
         }
@@ -406,6 +406,8 @@ final class Tab: Identifiable {
     /// makes it safe to display before commit.
     /// A freshly opened, restored or suspended tab has no page to display yet.
     private(set) var hasCommittedWebPage = false
+    /// A new dark document may reuse the web view that is already visible.
+    private(set) var darkPageCommitCount = 0
     private var committedMIMEType: String?
     private var pendingUserURL: URL?
 
@@ -895,6 +897,11 @@ final class Tab: Identifiable {
     fileprivate func navigationCommitted(mimeType: String?) {
         isYouTubeTheaterMode = false
         hasCommittedWebPage = !showsStartPage
+        if let url = loadedWebView?.url, let host = url.host(),
+           BoostCoordinator.shared.websiteDarkMode(for: url) == true,
+           !BoostCoordinator.usesNativeTheme(for: host) {
+            darkPageCommitCount += 1
+        }
         committedMIMEType = mimeType
         if isRestoringDocument {
             isRestoringDocument = false
@@ -1216,6 +1223,13 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
 
     @MainActor
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadManager.shared.adopt(download)
+    }
+
+    /// WebKit delivers downloads from its native context menu separately from navigation downloads.
+    @MainActor
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func contextMenuDidCreateDownload(_ webView: WKWebView, download: WKDownload) {
         DownloadManager.shared.adopt(download)
     }
 

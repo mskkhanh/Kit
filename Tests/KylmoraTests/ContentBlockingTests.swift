@@ -658,20 +658,17 @@ struct PrivacyMachineryTests {
         #expect(settings.trackerRemoval == .privateOnly)
         #expect(settings.historyRetention == .manually)
         #expect(settings.cookieDeletion == .manually)
-        #expect(settings.crashReportPolicy == .ask)
         #expect(settings.autoUpdatesFilterLists)
         settings.trackerRemoval = .always
         settings.historyRetention = .month
         settings.cookieDeletion = .afterWeek
         settings.historyDisabled = true
-        settings.crashReportPolicy = .never
         settings.autoUpdatesFilterLists = false
         let again = Settings(defaults: defaults)
         #expect(again.trackerRemoval == .always)
         #expect(again.historyRetention == .month)
         #expect(again.cookieDeletion == .afterWeek)
         #expect(again.historyDisabled)
-        #expect(again.crashReportPolicy == .never)
         #expect(again.autoUpdatesFilterLists == false)
     }
 }

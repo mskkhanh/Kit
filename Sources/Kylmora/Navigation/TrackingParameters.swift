@@ -118,18 +118,3 @@ enum TrackerRemoval: String, CaseIterable, Sendable {
         }
     }
 }
-
-/// What happens to a crash report Kylmora wrote.
-enum CrashReportPolicy: String, CaseIterable, Sendable {
-    case ask
-    case always
-    case never
-
-    var title: String {
-        switch self {
-        case .ask: return "Keep after asking for approval"
-        case .always: return "Always keep, without asking"
-        case .never: return "Never"
-        }
-    }
-}

@@ -168,6 +168,27 @@ struct CommandRankerTests {
         #expect(ranked.map(\.subtitle) == ["example.com", "example.com/a/deep/page"])
     }
 
+    @Test("A configured address leads its aliases and replaces the homepage result", arguments: ["f", "fa"])
+    func preferredAddressReplacesHomepage(query: String) {
+        let profile = history("Profile", "www.facebook.com/khanhtdcom/")
+        let root = history("Facebook", "www.facebook.com/", visits: 100)
+        let otherPage = history("Reel", "www.facebook.com/reel/123")
+        let matches = CommandRanker.rank(
+            query: query,
+            tabs: [tab("Facebook", "facebook.com")],
+            history: [root, otherPage, profile],
+            sources: CommandSources(topHits: false),
+            blockedWebsiteHosts: ["facebook.com"],
+            preferredAddress: profile.url
+        )
+        #expect(matches.first?.action == .openURL(profile.url))
+        #expect(matches.first?.completionAddress == "facebook.com/khanhtdcom/")
+        #expect(matches.first?.symbolName == "lock.fill")
+        #expect(matches.map(\.action) == [.openURL(profile.url), .openURL(otherPage.url)])
+        let noHistory = CommandRanker.rank(query: query, tabs: [], history: [], preferredAddress: profile.url)
+        #expect(noHistory.first?.action == .openURL(profile.url))
+    }
+
     @Test("Ranking does not depend on the order candidates were gathered in")
     func orderingIsTotal() {
         let entries = [
@@ -539,6 +560,36 @@ struct CommandBarViewTests {
         #expect(usedNewTab)
     }
 
+    @Test("Closing every tab opens the start page with the address field focused")
+    func closingLastTabOpensStartPage() async throws {
+        let (_, store) = TestSession.make()
+        let defaults = try #require(UserDefaults(suiteName: "kylmora.last-tab-test.\(UUID())"))
+        let session = BrowserSession(database: nil, sessionStore: store, settings: Settings(defaults: defaults))
+        session.newTab(url: URL(string: "about:blank"))
+        let controller = BrowserWindowController(session: session)
+        let window = try #require(controller.window)
+        let root = try #require(window.contentView)
+        let bar = try #require(UITestSupport.descendants(of: root).compactMap { $0 as? CommandBar }.first)
+        defer { bar.close(); window.orderOut(nil) }
+
+        session.closeAllTabs(in: session.activeSpace)
+        for _ in 0..<100 where session.activeTab == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let tab = try #require(session.activeTab)
+        #expect(session.activeSpace.tabs.count == 1)
+        #expect(tab.showsStartPage)
+        let address = try #require(UITestSupport.descendants(of: root).compactMap { $0 as? AddressField }.first)
+        let field = try #require(UITestSupport.textFields(in: address).first { $0.delegate === bar })
+        #expect(field.currentEditor() != nil)
+        #expect(window.firstResponder === field.currentEditor())
+
+        // Closing the lone start page keeps it rather than cycling tabs.
+        controller.closeTab(nil)
+        #expect(session.activeTab === tab)
+        #expect(field.currentEditor() != nil)
+    }
+
     @Test("New Tab opens the start page and types website suggestions in the toolbar")
     func browserNewTabOnlySuggestsWebsites() async throws {
         let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent("kit-omnibox-\(UUID()).sqlite")
@@ -575,11 +626,10 @@ struct CommandBarViewTests {
         #expect(window.firstResponder === editor)
         #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
         let deadline = ContinuousClock.now + .seconds(5)
-        while (page.model.history.isEmpty || page.model.bookmarks.isEmpty)
-            && ContinuousClock.now < deadline {
+        while page.model.bookmarks.isEmpty && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(page.model.history.map(\.url).contains(site))
+        #expect(page.model.history == nil)
         #expect(page.model.bookmarks.map(\.title).contains("Saved page"))
         func type(_ text: String) {
             field.stringValue = text
@@ -657,6 +707,40 @@ struct CommandBarViewTests {
 
         bar.open()
         bar.mouseDown(with: leftClick())
+        #expect(!bar.isOpen)
+    }
+
+    @Test("Clicking a result title opens that result while the first row is selected")
+    func clickingResultRunsItsAction() throws {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 1_200, height: 800))
+        let bar = CommandBar()
+        bar.install(in: host)
+        var performed: CommandAction?
+        bar.onRun = { performed = $0 }
+        bar.open(text: "example", websiteOnly: true)
+        bar.setResults(results(2))
+        host.layoutSubtreeIfNeeded()
+        #expect(bar.selectedIndex == 0)
+        let expected = bar.visibleResults[1].action
+        let row = try #require(UITestSupport.descendants(of: bar).compactMap { $0 as? CommandRowView }.last)
+        let title = try #require(UITestSupport.textFields(in: row).first { $0.stringValue == "Page 1" })
+        let location = title.convert(NSPoint(x: title.bounds.midX, y: title.bounds.midY), to: nil)
+        let target = try #require(bar.hitTest(location))
+        #expect(target === row)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+            ))
+            if type == .leftMouseDown {
+                target.mouseDown(with: event)
+                #expect(bar.isOpen)
+                #expect(performed == nil)
+            } else {
+                target.mouseUp(with: event)
+            }
+        }
+        #expect(performed == expected)
         #expect(!bar.isOpen)
     }
 

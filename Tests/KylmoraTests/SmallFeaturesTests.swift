@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Kylmora
 
-@Suite("Tab housekeeping, auto reload, notes, Quick Look and What's New")
+@Suite("Tab housekeeping, auto reload, notes and Quick Look")
 @MainActor
 struct SmallFeaturesTests {
     private func url(_ s: String) -> URL { URL(string: s)! }
@@ -99,21 +99,6 @@ struct SmallFeaturesTests {
         #expect(second.isValid)
         #expect(session.closeTab(tab))
         #expect(!second.isValid)
-    }
-
-    @Test("What's New shows once after an update, never on a first launch")
-    func whatsNew() {
-        #expect(!WhatsNew.shouldShow(previous: nil, current: "1.2.0"))
-        #expect(!WhatsNew.shouldShow(previous: "1.2.0", current: "1.2.0"))
-        #expect(!WhatsNew.shouldShow(previous: "1.2", current: "1.2.0"), "the same version written two ways")
-        #expect(WhatsNew.shouldShow(previous: "1.1.0", current: "1.2.0"))
-        #expect(!WhatsNew.shouldShow(previous: "1.1.0", current: "0"), "a dev build has no version to announce")
-        #expect(WhatsNew.releaseNotesURL(for: "1.2.0").absoluteString == "https://github.com/mskkhanh/Kit/releases/tag/v1.2.0")
-
-        let settings = Settings(defaults: UserDefaults(suiteName: "kylmora.tests.\(UUID().uuidString)")!)
-        #expect(settings.lastLaunchedVersion == nil)
-        WhatsNew.presentIfNeeded(on: nil, settings: settings)
-        #expect(settings.lastLaunchedVersion == AppInfo.version, "the first launch records the version without a sheet")
     }
 
     @Test("The File menu carries Close Duplicate Tabs and Sort Tabs By, and the palette knows them")

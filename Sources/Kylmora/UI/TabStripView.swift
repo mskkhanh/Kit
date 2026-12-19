@@ -1,13 +1,69 @@
 import AppKit
 
+@MainActor
+final class TabStripRow: NSStackView {
+    var showsDividers = false {
+        didSet { needsDisplay = true }
+    }
+
+    struct Divider {
+        let rect: NSRect
+        /// It marks where the address field starts or ends.
+        let boundsAddress: Bool
+    }
+
+    /// One line in each gap between tabs and on both sides of the address
+    /// field, so its ends show without hovering, whatever its width. A tab on
+    /// its own needs no line before it: nothing sits there to set it apart from.
+    var dividers: [Divider] {
+        guard showsDividers else { return [] }
+        let views = arrangedSubviews
+        return (0...views.count).compactMap { index in
+            let left = index > 0 ? views[index - 1] : nil
+            let right = index < views.count ? views[index] : nil
+            let boundsAddress = [left, right].contains { $0.map(Self.hostsAddress) ?? false }
+            if left == nil, views.count == 1 { return nil }
+            guard boundsAddress || (left != nil && right != nil) else { return nil }
+            guard let x = left.map({ $0.frame.maxX + spacing / 2 })
+                ?? right.map({ $0.frame.minX - spacing / 2 }) else { return nil }
+            let width = Style.Metrics.hairline
+            let height: CGFloat = boundsAddress ? 16 : 12
+            return Divider(rect: NSRect(x: x - width / 2, y: bounds.midY - height / 2,
+                                        width: width, height: height),
+                           boundsAddress: boundsAddress)
+        }
+    }
+
+    /// The selected tab, or the stand-in slot when no tab is selected.
+    private static func hostsAddress(_ view: NSView) -> Bool {
+        (view as? TabStripCell)?.showsInlineAddress ?? true
+    }
+
+    override func layout() {
+        super.layout()
+        if showsDividers { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let separatorColor = NSColor.separatorColor
+        let tabColor = separatorColor.withAlphaComponent(min(1, separatorColor.alphaComponent * 1.2))
+        for divider in dividers where divider.rect.intersects(dirtyRect) {
+            (divider.boundsAddress ? NSColor.labelColor.withAlphaComponent(0.4) : tabColor).setFill()
+            divider.rect.fill()
+        }
+    }
+}
+
 /// The active Space's tabs and the selected tab's address field.
 @MainActor
 final class TabStripView: NSView {
     static let height: CGFloat = 34 * Style.Metrics.compactTopBarScale
+    private static let inlineHeight: CGFloat = 34 * Style.Metrics.compactTopBarHeightScale
     private static let cellWidth: CGFloat = 180
-    private static let inlineCellWidth: CGFloat = 124
-    private static let minimumAddressWidth: CGFloat = 100
-    private static let maximumAddressWidth: CGFloat = 410
+    /// Every tab in the toolbar has this width, selected or not.
+    private static let inlineCellWidth: CGFloat = 205
+    private static let minimumInlineCellWidth: CGFloat = 100
     private static let cellSpacing: CGFloat = 4
     private static let inset: CGFloat = 8
 
@@ -22,7 +78,7 @@ final class TabStripView: NSView {
     private let dropIndicator = NSView()
 
     private let scroll = NSScrollView()
-    private let row = NSStackView()
+    private let row = TabStripRow()
     private let hairline = NSBox()
     private var pointerTracking: NSTrackingArea?
     private weak var hoveredCell: TabStripCell?
@@ -34,11 +90,11 @@ final class TabStripView: NSView {
     private weak var addressCell: TabStripCell?
     private let emptyAddressSlot = NSView()
     private var addressConstraints: [NSLayoutConstraint] = []
-    private lazy var emptyAddressWidth = emptyAddressSlot.widthAnchor.constraint(equalToConstant: Self.maximumAddressWidth)
+    private lazy var emptyAddressWidth = emptyAddressSlot.widthAnchor.constraint(equalToConstant: Self.inlineCellWidth)
 
     private var isInline: Bool { inlineAddressField != nil }
     private var cellWidth: CGFloat { isInline ? Self.inlineCellWidth : Self.cellWidth }
-    private var cellHeight: CGFloat { isInline ? Self.height : Self.height - 8 }
+    private var cellHeight: CGFloat { isInline ? Self.inlineHeight : Self.height - 8 }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -47,6 +103,7 @@ final class TabStripView: NSView {
 
         scroll.hasHorizontalScroller = false
         scroll.hasVerticalScroller = false
+        scroll.automaticallyAdjustsContentInsets = false
         scroll.horizontalScrollElasticity = .allowed
         scroll.verticalScrollElasticity = .none
         scroll.drawsBackground = false
@@ -115,10 +172,11 @@ final class TabStripView: NSView {
     }
 
     func visibleCell(at location: NSPoint) -> TabStripCell? {
-        guard visibleRect.contains(convert(location, from: nil)) else { return nil }
+        guard bounds.intersection(visibleRect).contains(convert(location, from: nil)) else { return nil }
         return cells.first { cell in
+            // A view that allows drawing outside its bounds can report its ancestor's visible area.
             !cell.isHiddenOrHasHiddenAncestor
-                && cell.visibleRect.contains(cell.convert(location, from: nil))
+                && cell.bounds.intersection(cell.visibleRect).contains(cell.convert(location, from: nil))
         }
     }
 
@@ -127,6 +185,7 @@ final class TabStripView: NSView {
         unmountAddress()
         inlineAddressField = field
         hairline.isHidden = isInline
+        row.showsDividers = isInline
         for height in cellHeights { height.constant = cellHeight }
         mountAddress()
         updateWidths()
@@ -158,14 +217,16 @@ final class TabStripView: NSView {
         addressConstraints = [
             field.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 2),
             field.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -2),
-            field.centerYAnchor.constraint(equalTo: host.centerYAnchor)
+            field.topAnchor.constraint(equalTo: host.topAnchor),
+            field.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            host.heightAnchor.constraint(equalTo: row.heightAnchor)
         ]
         if selected == nil {
             addressConstraints.append(emptyAddressWidth)
-            addressConstraints.append(emptyAddressSlot.heightAnchor.constraint(equalToConstant: cellHeight))
         }
         NSLayoutConstraint.activate(addressConstraints)
         updateWidths()
+        row.needsDisplay = true
         if let selected { scrollToActiveSoon(selected) }
     }
 
@@ -180,16 +241,18 @@ final class TabStripView: NSView {
     }
 
     private func updateWidths() {
-        // Keep a neighboring tab partly visible on a narrow window, while
-        // reserving enough space for the address and its controls.
-        let neighbor = cells.count > 1 ? Self.cellSpacing + 64 : 0
-        let room = scroll.contentView.bounds.width - 2 * Self.inset - neighbor
-        let addressWidth = min(Self.maximumAddressWidth, max(Self.minimumAddressWidth, room))
-        for (cell, constraint) in zip(cells, cellWidths) {
-            let width = cell === addressCell ? addressWidth : cellWidth
-            if constraint.constant != width { constraint.constant = width }
+        var width = cellWidth
+        if isInline {
+            // Keep a neighboring tab partly visible on a narrow window, while
+            // reserving enough space for the address and its controls.
+            let neighbor = cells.count > 1 ? Self.cellSpacing + 64 : 0
+            let room = scroll.contentView.bounds.width - 2 * Self.inset - neighbor
+            width = min(width, max(Self.minimumInlineCellWidth, room))
         }
-        if emptyAddressWidth.constant != addressWidth { emptyAddressWidth.constant = addressWidth }
+        // One width for every tab, so selecting another never moves the rest.
+        for constraint in cellWidths + [emptyAddressWidth] where constraint.constant != width {
+            constraint.constant = width
+        }
     }
 
     private func scrollToActiveSoon(_ cell: TabStripCell) {
@@ -259,6 +322,8 @@ final class TabStripView: NSView {
             cellWidths.append(width)
             width.isActive = true
             let height = cell.heightAnchor.constraint(equalToConstant: cellHeight)
+            // The cell that hosts the address fills the toolbar while selected.
+            height.priority = .defaultHigh
             cellHeights.append(height)
             height.isActive = true
             if arrived.contains(tab.id) {
@@ -338,12 +403,14 @@ final class TabStripCell: NSView {
     private var pressPoint: NSPoint?
     private var isDragging = false
 
-    private let favicon = FaviconImageView(side: FaviconImageView.side * Style.Metrics.compactTopBarScale)
+    private let favicon = FaviconImageView(side: FaviconImageView.topBarSide)
     private let title = NSTextField(labelWithString: "")
     private let audio = NSImageView()
     private let emoji = NSTextField(labelWithString: "")
     private let close = IconButton(symbolName: "xmark.circle.fill", label: "Close Tab", side: 24,
-                                   symbolScale: Style.Metrics.compactTopBarScale)
+                                   height: AddressField.controlHeight,
+                                   symbolScale: Style.Metrics.compactTopBarScale,
+                                   showsHoverFeedback: false)
     private var hovering = false
 
     init(tab: Tab, isPrivate: Bool) {
@@ -351,8 +418,6 @@ final class TabStripCell: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 7 * Style.Metrics.compactTopBarScale
-        layer?.cornerCurve = .continuous
 
         favicon.translatesAutoresizingMaskIntoConstraints = false
         favicon.show(for: tab.displayURL, in: tab.currentWebView, isPrivate: isPrivate)
@@ -386,12 +451,11 @@ final class TabStripCell: NSView {
             audio.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             audio.centerYAnchor.constraint(equalTo: centerYAnchor),
             // Close sits on the right of every tab, where it is easiest to
-            // reach; in the selected tab's address pill the page menu takes
+            // reach; in the selected tab's address field the page menu takes
             // the left side.
             close.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -17),
             close.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
-        toolTip = tab.displayURL.absoluteString
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         refresh()
@@ -403,6 +467,7 @@ final class TabStripCell: NSView {
 
     func refresh() {
         title.stringValue = tab.displayTitle
+        title.toolTip = tab.displayURL.absoluteString
         emoji.stringValue = tab.emoji ?? ""
         title.isHidden = showsInlineAddress
         setAccessibilityLabel(tab.displayTitle)
@@ -416,18 +481,12 @@ final class TabStripCell: NSView {
     }
 
     private func updateLook() {
-        let selected = showsInlineAddress
-            ? NSColor(white: 0.5, alpha: 0.10)
-            : NSColor.controlAccentColor.withAlphaComponent(0.16)
-        let hover = NSColor.labelColor.withAlphaComponent(0.06)
-        layer?.backgroundColor = isActive ? selected.cgColor : (hovering ? hover.cgColor : NSColor.clear.cgColor)
         title.textColor = isActive ? .labelColor : .secondaryLabelColor
         title.font = .systemFont(ofSize: 12, weight: isActive ? .medium : .regular)
         close.isHidden = !hovering
         audio.isHidden = showsInlineAddress || hovering || !tab.isPlayingAudio
         favicon.isHidden = showsInlineAddress || tab.emoji != nil
         emoji.isHidden = showsInlineAddress || tab.emoji == nil
-        addressField?.setHovered(hovering)
     }
 
     private var addressField: AddressField? {
@@ -436,7 +495,6 @@ final class TabStripCell: NSView {
 
     func mountAddressField(_ field: AddressField) {
         addSubview(field, positioned: .below, relativeTo: close)
-        field.setHovered(hovering)
     }
 
     func toolbarButton(at location: NSPoint) -> IconButton? {

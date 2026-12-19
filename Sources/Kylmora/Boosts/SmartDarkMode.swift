@@ -1,6 +1,7 @@
 /// Recolors solid surfaces and neutral gradients without filtering the rendered page.
 enum SmartDarkMode {
     static let styleElementID = "kylmora-boost-dark-mode"
+    static let pendingAttribute = "data-kylmora-dark-pending"
 
     static let css = """
     @layer kylmora-dark-mode {
@@ -14,16 +15,21 @@ enum SmartDarkMode {
         html:not([data-kylmora-reader]) [data-kylmora-dark-surface^="tint"] {
             background-color: var(--kylmora-dark-tint, #111) !important;
         }
+        html:not([data-kylmora-reader])[data-kylmora-dark-surface$="gradient"],
         html:not([data-kylmora-reader]) [data-kylmora-dark-surface$="gradient"] {
             background-image: none !important;
         }
-        /* Fades that end in white (sidebar and excerpt edges) and light boxes drawn by ::before or ::after. */
-        html:not([data-kylmora-reader]) [data-kylmora-dark-before="fade"]::before,
-        html:not([data-kylmora-reader]) [data-kylmora-dark-after="fade"]::after {
+        /* Fades and background boxes drawn by ::before or ::after. */
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-before="fade"]::before,
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-after="fade"]::after,
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-before="gradient"]::before,
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-after="gradient"]::after {
             background-image: none !important;
         }
-        html:not([data-kylmora-reader]) [data-kylmora-dark-before="solid"]::before,
-        html:not([data-kylmora-reader]) [data-kylmora-dark-after="solid"]::after {
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-before="solid"]::before,
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-after="solid"]::after,
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-before="gradient"]::before,
+        :not([data-kylmora-reader], [data-kylmora-reader] *)[data-kylmora-dark-after="gradient"]::after {
             background-color: #000 !important;
         }
         /* Until the first pass has read the page, keep the body from flashing white. */
@@ -59,6 +65,7 @@ enum SmartDarkMode {
         sampler.textContent = `\#(samplingCSS)`;
         style.after(sampler);
         const ready = 'data-kylmora-dark-ready';
+        const pendingAttribute = '\#(pendingAttribute)';
         const tintProperty = '--kylmora-dark-tint';
         const surface = 'data-kylmora-dark-surface';
         const before = 'data-kylmora-dark-before';
@@ -70,6 +77,7 @@ enum SmartDarkMode {
         const pending = new Set();
         let branches = [];
         const stack = [];
+        let frame = null;
         let timer = null;
         let settled = false;
         let shownAt = -Infinity;
@@ -105,12 +113,28 @@ enum SmartDarkMode {
             if (value.startsWith('okl')) return oklab(value);
             const rgb = value.match(/^rgba?\(\s*([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[, /]+([\d.]+))?\s*\)$/);
             if (rgb) return [+rgb[1], +rgb[2], +rgb[3], rgb[4] === undefined ? 1 : +rgb[4]];
-            const srgb = value.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/);
-            return srgb ? [255 * srgb[1], 255 * srgb[2], 255 * srgb[3], srgb[4] === undefined ? 1 : +srgb[4]] : null;
+            const rgbSpace = value.match(/^color\((?:srgb|display-p3)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/);
+            return rgbSpace ? [255 * rgbSpace[1], 255 * rgbSpace[2], 255 * rgbSpace[3], rgbSpace[4] === undefined ? 1 : +rgbSpace[4]] : null;
         }
 
         function lightness([r, g, b]) {
             return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+
+        function isNeutral([r, g, b], tolerance = 20) {
+            return Math.max(r, g, b) - Math.min(r, g, b) <= tolerance;
+        }
+
+        function isDarkGray(channels) {
+            const levelOnBlack = lightness(channels) * channels[3];
+            return isNeutral(channels) && levelOnBlack >= 1 && levelOnBlack < 155;
+        }
+
+        // Hover and press highlights are see-through boxes laid over the content.
+        // Painting one solid black would hide what is under the pointer.
+        function isHighlight(box, channels) {
+            return channels[3] < 0.9 && (box.position === 'absolute' || box.position === 'fixed')
+                && !(parseInt(box.zIndex) < 0);
         }
 
         function darkTint([r, g, b]) {
@@ -118,15 +142,16 @@ enum SmartDarkMode {
             return 'rgb(' + [r, g, b].map(channel => Math.round(24 + 0.6 * (channel - low))).join(', ') + ')';
         }
 
-        // The opaque color stops of a plain linear gradient, or null.
-        function gradientColors(image, translucent = false) {
-            const prefix = image.startsWith('-webkit-') ? '-webkit-linear-gradient(' : 'linear-gradient(';
-            if (!image.startsWith(prefix) || !image.endsWith(')')) return null;
+        // Read the color stops of one gradient without touching layered backgrounds.
+        function gradientColors(image) {
+            image = image.replace(/^(?:none,\s*)+|(?:,\s*none)+$/g, '');
+            const prefix = image.match(/^(?:-webkit-)?(?:linear|radial)-gradient\(/)?.[0];
+            if (!prefix || !image.endsWith(')')) return null;
 
-            // Read explicit opaque color stops from the computed value. Other
+            // Read explicit color stops from the computed value. Other
             // functions indicate a layered background or an unrecognized color.
             const colors = [];
-            const stops = image.slice(prefix.length, -1).replace(/rgba?\([^()]+\)|color\(srgb [^()]+\)|okl(?:ab|ch)\([^()]+\)/g, value => {
+            const stops = image.slice(prefix.length, -1).replace(/rgba?\([^()]+\)|color\((?:srgb|display-p3) [^()]+\)|okl(?:ab|ch)\([^()]+\)/g, value => {
                 colors.push(color(value));
                 return '@';
             });
@@ -135,36 +160,41 @@ enum SmartDarkMode {
             const firstStop = parts[0].includes('@') ? 0 : 1;
             const plain = colors.length >= 2 && colors.length === parts.length - firstStop
                 && parts.slice(firstStop).every(stop => stop.trim().startsWith('@'))
-                && colors.every(channels => channels && (translucent || channels[3] === 1));
+                && colors.every(channels => channels);
             return plain ? colors : null;
         }
 
         function gradient(image) {
             const colors = gradientColors(image);
             if (!colors) return null;
-            if (colors.every(isNeutralLight)) {
+            if (isNeutralGradient(colors)) {
                 return { level: 0, kind: 'gradient' };
             }
-            if (!colors.every(channels => lightness(channels) > 190)) return null;
+            if (!colors.every(channels => channels[3] === 1 && lightness(channels) > 190)) return null;
             // A pale tinted wash becomes a flat dark tint of its average color.
             const average = [0, 1, 2].map(index => colors.reduce((sum, channels) => sum + channels[index], 0) / colors.length);
             return { level: 30, kind: 'tint-gradient', tint: darkTint(average) };
         }
 
         function background(element, original, inherited) {
+            if (original.backgroundClip === 'text') return { level: inherited, kind: null };
             if (original.backgroundImage !== 'none') {
-                const flat = original.backgroundClip !== 'text'
-                    && element.style.getPropertyPriority('background-image') !== 'important'
+                const flat = element.style.getPropertyPriority('background-image') !== 'important'
+                    && element.style.getPropertyPriority('background-color') !== 'important'
                     && gradient(original.backgroundImage);
                 return flat || { level: null, kind: null };
             }
             const channels = color(original.backgroundColor);
             if (!channels || channels[3] === 0) return { level: inherited, kind: null };
-            const [r, g, b, alpha] = channels;
+            if (!element.firstElementChild && !element.textContent.trim() && isHighlight(original, channels)) {
+                return { level: inherited, kind: null };
+            }
+            const alpha = channels[3];
             const level = lightness(channels);
-            const neutral = Math.max(r, g, b) - Math.min(r, g, b) <= 32;
+            const neutral = isNeutral(channels, 32);
             const replaceable = element.style.getPropertyPriority('background-color') !== 'important';
-            const black = (element === root || (alpha >= 0.9 && neutral && level > 0)) && replaceable;
+            const black = replaceable && (element === root || (alpha >= 0.9 && neutral && level > 0)
+                || isDarkGray(channels));
             if (!black && replaceable && neutral && alpha >= 0.5 && level > 150) {
                 // Frosted white bars and menus keep their translucency over black.
                 return { level: (1 - alpha) * (inherited ?? 0), kind: 'tint', tint: 'rgba(0, 0, 0, ' + alpha + ')' };
@@ -180,20 +210,39 @@ enum SmartDarkMode {
         }
 
         function isNeutralLight([r, g, b]) {
-            return Math.min(r, g, b) >= 155 && Math.max(r, g, b) - Math.min(r, g, b) <= 20;
+            return Math.min(r, g, b) >= 155 && isNeutral([r, g, b]);
+        }
+
+        function isNeutralGradient(colors) {
+            return colors.every(channels => channels[3] === 1 && isNeutral(channels))
+                || (colors.some(isDarkGray) && colors.every(channels => channels[3] === 0
+                    || (isNeutral(channels) && lightness(channels) * channels[3] < 155)));
+        }
+
+        // Some pages lay a grayscale SVG noise filter over the entire viewport.
+        function isGrainOverlay(element, box) {
+            if (element !== root || box.position !== 'fixed' || box.inset !== '0px'
+                || box.pointerEvents !== 'none' || box.content !== '""') return false;
+            const svg = box.backgroundImage.match(/^url\("data:image\/svg\+xml[;,]((?:[^"\\]|\\.)*)"\)$/i)?.[1];
+            return !!svg && svg.includes('feTurbulence')
+                && /feColorMatrix [^>]*type=['"]saturate['"][^>]*values=['"]0['"]/.test(svg);
         }
 
         // How to darken a ::before or ::after box, or null.
         function pseudo(element, which) {
             const box = getComputedStyle(element, which);
-            if (box.content === 'none' || box.display === 'none') return null;
+            if (box.content === 'none' || box.display === 'none' || box.backgroundClip === 'text') return null;
             if (box.backgroundImage !== 'none') {
-                const colors = gradientColors(box.backgroundImage, true);
-                return colors && colors.some(channels => channels[3] < 1)
-                    && colors.every(channels => channels[3] === 0 || isNeutralLight(channels)) ? 'fade' : null;
+                if (isGrainOverlay(element, box)) return 'fade';
+                const colors = gradientColors(box.backgroundImage);
+                if (!colors) return null;
+                const neutral = isNeutralGradient(colors);
+                if (colors.some(channels => channels[3] < 1)
+                    && (neutral || colors.every(channels => channels[3] === 0 || isNeutralLight(channels)))) return 'fade';
+                return neutral ? 'gradient' : null;
             }
             const channels = color(box.backgroundColor);
-            return channels && channels[3] >= 0.9 && isNeutralLight(channels)
+            return channels && !isHighlight(box, channels) && (isDarkGray(channels) || (channels[3] >= 0.9 && isNeutralLight(channels)))
                 && parseFloat(box.width) >= 8 && parseFloat(box.height) >= 8 ? 'solid' : null;
         }
 
@@ -208,11 +257,11 @@ enum SmartDarkMode {
         }
 
         function flush() {
-            timer = null;
             if (!style.isConnected || root.hasAttribute(reader)) {
                 pending.clear();
                 branches.length = 0;
                 stack.length = 0;
+                style.removeAttribute(pendingAttribute);
                 return;
             }
             if (!branches.length && !stack.length) {
@@ -297,9 +346,12 @@ enum SmartDarkMode {
             }
             if (pending.size || branches.length || stack.length) {
                 scheduleFlush();
-            } else if (!settled && document.readyState !== 'loading') {
-                settled = true;
-                root.setAttribute(ready, '');
+            } else {
+                style.removeAttribute(pendingAttribute);
+                if (!settled && document.readyState !== 'loading') {
+                    settled = true;
+                    root.setAttribute(ready, '');
+                }
             }
         }
 
@@ -308,18 +360,28 @@ enum SmartDarkMode {
             return !settled || shownAt > performance.now() - 1000;
         }
 
-        function flushNow() {
+        function cancelFlush() {
+            if (frame !== null) cancelAnimationFrame(frame);
             if (timer !== null) clearTimeout(timer);
+            frame = timer = null;
+        }
+
+        function flushNow() {
+            cancelFlush();
             flush();
         }
 
         function scheduleFlush() {
-            if (timer === null) timer = setTimeout(flush, urgent() ? 0 : 24);
+            if (frame !== null || timer !== null) return;
+            if (document.visibilityState === 'visible') frame = requestAnimationFrame(flushNow);
+            // Detached tabs may never receive a frame callback.
+            timer = setTimeout(flushNow, urgent() ? 0 : 24);
         }
 
         function enqueue(element) {
             if (!element || element.closest(excluded) || root.hasAttribute(reader)) return;
             pending.add(element);
+            if (!style.hasAttribute(pendingAttribute)) style.setAttribute(pendingAttribute, '');
             scheduleFlush();
         }
 
@@ -328,13 +390,18 @@ enum SmartDarkMode {
             if (!style.isConnected) return;
             for (const record of records) {
                 const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
-                if (!target || target === style) continue;
-                if (target.closest('head,style')) {
+                if (!target || target === style || target === sampler) continue;
+                if (target.closest('head,style,link')) {
                     refresh();
                 } else if (record.type === 'childList') {
                     if (record.removedNodes.length && (stack.length || branches.length)) enqueue(target);
+                    for (const node of record.removedNodes) {
+                        if (node.localName === 'style' || node.localName === 'link') refresh();
+                    }
                     for (const node of record.addedNodes) {
-                        if (node.nodeType === Node.ELEMENT_NODE) enqueue(node);
+                        if (node === style || node === sampler) continue;
+                        if (node.localName === 'style') refresh();
+                        else if (node.nodeType === Node.ELEMENT_NODE) enqueue(node);
                         else if (node.nodeType === Node.TEXT_NODE) enqueue(target);
                     }
                 } else {
@@ -346,13 +413,16 @@ enum SmartDarkMode {
         });
         observer.observe(root, {
             subtree: true, childList: true, characterData: true,
-            attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme', reader]
+            attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'media', 'rel', 'disabled', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme', reader]
         });
 
         const options = { signal: listeners.signal };
         matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refresh, options);
         document.addEventListener('load', event => {
-            if (event.target instanceof HTMLLinkElement && event.target.sheet) refresh();
+            if (!(event.target instanceof HTMLLinkElement) || !event.target.sheet) return;
+            refresh();
+            // A stylesheet can change the next paint, including after the HTML load.
+            flushNow();
         }, { ...options, capture: true });
         window.addEventListener('pageshow', refresh, options);
         document.addEventListener('readystatechange', () => {
@@ -372,7 +442,7 @@ enum SmartDarkMode {
             stop() {
                 observer.disconnect();
                 listeners.abort();
-                if (timer !== null) clearTimeout(timer);
+                cancelFlush();
                 pending.clear();
                 branches.length = 0;
                 stack.length = 0;
@@ -386,6 +456,8 @@ enum SmartDarkMode {
                 });
                 root.removeAttribute(surface);
                 root.removeAttribute(text);
+                root.removeAttribute(before);
+                root.removeAttribute(after);
                 root.removeAttribute(ready);
             }
         };

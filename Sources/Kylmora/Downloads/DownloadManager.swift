@@ -45,6 +45,7 @@ final class DownloadManager {
 
     private let store: DownloadStore
     private var delegate: DownloadDelegate?
+    private let directDownloads = NSHashTable<WKDownload>.weakObjects()
     private var youtubeTransfers: [UUID: YouTubeMP3Transfer] = [:]
     /// Held between openings, so the list keeps its scroll position and the
     /// manager has one thing to talk to rather than a window and a view.
@@ -118,11 +119,19 @@ final class DownloadManager {
     /// Takes ownership of a download WebKit has just created. Assigning the
     /// delegate is what starts the transfer talking to us; until then WebKit
     /// holds its callbacks.
-    func adopt(_ download: WKDownload) {
+    func adopt(_ download: WKDownload, directlyToDownloads: Bool = false) {
+        if directlyToDownloads { directDownloads.add(download) }
         download.delegate = delegate
     }
 
     // MARK: - User actions
+
+    func downloadImage(_ url: URL, from webView: WKWebView) {
+        Task {
+            let download = await webView.startDownload(using: URLRequest(url: url))
+            adopt(download, directlyToDownloads: true)
+        }
+    }
 
     func downloadYouTubeMP3(from source: URL, title: String?, host: WKWebView) {
         guard !showActiveYouTubeDownload(for: source) else { return }
@@ -184,6 +193,7 @@ final class DownloadManager {
                 }
             }
             youtubeTransfers[download.id] = transfer
+            download.track(transfer.progress)
         } catch {
             download.fail(error.localizedDescription, resumeData: nil)
         }
@@ -419,12 +429,15 @@ final class DownloadManager {
         // wrote, so the existing row's destination wins over a fresh name. A
         // row that is starting over instead needs a new one, because the old
         let space = spaceResolver?(webKitDownload.webView)
-        let defaultDirectory = space?.effectiveDownloadsDirectory ?? DownloadDestination.downloadsDirectory()
+        let downloadsDirectory = DownloadDestination.downloadsDirectory()
+        let direct = directDownloads.contains(webKitDownload)
+        let defaultDirectory = direct ? downloadsDirectory : space?.effectiveDownloadsDirectory ?? downloadsDirectory
 
         // path may now hold the bytes of the attempt that failed.
         if let existing = row(for: webKitDownload) {
             if existing.isResuming { return existing.destination }
-            guard let directory = defaultDirectory,
+            let retryDirectory = existing.directlyToDownloads ? downloadsDirectory : defaultDirectory
+            guard let directory = retryDirectory,
                   let resolution = DownloadDestination.resolve(suggested: suggestedFilename, in: directory)
             else { return nil }
             existing.relocate(to: resolution.url)
@@ -439,7 +452,7 @@ final class DownloadManager {
         }
 
         let destination: URL
-        if Settings.shared.downloadLocation == .ask {
+        if !direct && Settings.shared.downloadLocation == .ask {
             // "Ask for each download": the save panel's answer is the
             // destination, name and all; a cancelled panel is a cancelled
             // download, which WebKit reports when nil comes back.
@@ -461,7 +474,8 @@ final class DownloadManager {
             sourceURL: source,
             destination: destination,
             download: webKitDownload,
-            host: webKitDownload.webView
+            host: webKitDownload.webView,
+            directlyToDownloads: direct
         )
         insert(download)
         return destination

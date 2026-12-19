@@ -6,9 +6,8 @@ import Foundation
 ///
 /// Only the browser's own process can be measured from inside it: WebKit's
 /// content, network and GPU processes are XPC services parented to `launchd`,
-/// with no public API tying one back to the client that started it. Measuring
-/// those is the job of `Tools/measure.sh`, which diffs the set of WebKit
-/// processes before and after Kylmora runs.
+/// with no public API tying one back to the client that started it.
+/// `Tools/measure.sh` identifies and measures them using Kit's bundle identifier.
 enum Metrics {
     /// Physical footprint in bytes: the number Activity Monitor shows as
     /// "Memory", and the one the kernel uses for memory limits. Resident size
@@ -54,10 +53,10 @@ enum Metrics {
     /// `log show`, and a file needs no permissions to read back.
     static var logFile: URL { AppPaths.supportDirectory.appending(path: "measurements.log") }
 
-    static func log(_ message: String) {
+    static func log(_ message: @autoclosure () -> String) {
         guard isLoggingEnabled else { return }
         let stamp = ISO8601DateFormatter().string(from: .now)
-        guard let line = "\(stamp) \(message)\n".data(using: .utf8) else { return }
+        guard let line = "\(stamp) \(message())\n".data(using: .utf8) else { return }
 
         // Measurement is a diagnostic. Every failure here is swallowed on
         // purpose: losing a line must never affect the browser.
@@ -74,6 +73,7 @@ enum Metrics {
     /// Logs launch timing and footprint, so the numbers can be collected
     /// without shipping a measurement UI.
     static func reportLaunchIfRequested(stage: String) {
+        guard isLoggingEnabled else { return }
         let elapsed = timeSinceProcessStart().map { String(format: "%.3f", $0) } ?? "?"
         let footprint = physicalFootprint().map { String(format: "%.1f", Double($0) / 1_048_576) } ?? "?"
         log("\(stage) elapsed=\(elapsed)s footprint=\(footprint)MB")

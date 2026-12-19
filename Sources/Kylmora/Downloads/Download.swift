@@ -52,6 +52,7 @@ final class Download: Identifiable {
     private(set) var resumeData: Data?
 
     private(set) var webKitDownload: WKDownload?
+    private(set) var directlyToDownloads = false
 
     /// The web view the transfer started from. `resumeDownload(fromResumeData:)`
     /// is a method on `WKWebView`, not on `WKDownload`, so resuming is only
@@ -80,7 +81,8 @@ final class Download: Identifiable {
         state == .finished && FileManager.default.fileExists(atPath: destination.path(percentEncoded: false))
     }
 
-    init(id: UUID = UUID(), sourceURL: URL, destination: URL, download: WKDownload, host: WKWebView?) {
+    init(id: UUID = UUID(), sourceURL: URL, destination: URL, download: WKDownload, host: WKWebView?,
+         directlyToDownloads: Bool = false) {
         self.id = id
         self.sourceURL = sourceURL
         self.destination = destination
@@ -89,6 +91,7 @@ final class Download: Identifiable {
         self.progress = download.progress
         self.webKitDownload = download
         self.host = host
+        self.directlyToDownloads = directlyToDownloads
     }
 
     /// Rebuilds a row from the persisted list. Nothing is in flight, so there
@@ -104,6 +107,11 @@ final class Download: Identifiable {
     }
 
     // MARK: - Transitions
+
+    /// For a transfer WebKit does not run, so it has no `WKDownload` to ask.
+    func track(_ progress: Progress) {
+        self.progress = progress
+    }
 
     func finish(byteCount: Int64?) {
         state = .finished

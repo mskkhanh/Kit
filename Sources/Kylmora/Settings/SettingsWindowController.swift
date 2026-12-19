@@ -92,7 +92,7 @@ final class SettingsWindowController: NSWindowController {
             case .websites: return ["dark mode", "permissions", "camera", "microphone", "location", "notifications", "sound"]
             case .importData: return ["safari", "chrome", "firefox", "bookmarks", "migrate"]
             case .advanced: return ["developer", "inspector", "json", "experimental"]
-            case .about: return ["version", "source", "github", "licence", "license", "credits"]
+            case .about: return ["version", "update", "source", "github", "licence", "license", "credits"]
             }
         }
 

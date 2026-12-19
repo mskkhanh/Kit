@@ -31,11 +31,11 @@ struct StartPageModel: Equatable {
     var isPrivate = false
     var bookmarks: [Link] = []
     var hasMoreBookmarks = false
-    var history: [Link] = []
+    var history: [Link]?
     var hasMoreHistory = false
     var readingList: [Link] = []
 
     var isEmpty: Bool {
-        bookmarks.isEmpty && history.isEmpty && readingList.isEmpty
+        bookmarks.isEmpty && (history?.isEmpty ?? true) && readingList.isEmpty
     }
 }

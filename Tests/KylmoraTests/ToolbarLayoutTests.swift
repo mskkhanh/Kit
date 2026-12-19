@@ -75,13 +75,22 @@ struct ToolbarLayoutTests {
     }
 
     @Test("The top bar shows only what the layout allows")
-    func topBar() {
+    func topBar() throws {
         let bar = ContentTopBar()
         let actions = names.map { TopBarAction(symbolName: "circle", label: $0) {} }
         bar.setActions(ToolbarLayout(order: ["Share"], hidden: ["Shield"]).arrange(actions, label: \.label))
         #expect(bar.actionButton(labelled: "Share") != nil)
         #expect(bar.actionButton(labelled: "Shield") == nil)
         #expect(bar.actionButton(labelled: "Reader Mode") != nil)
+
+        bar.setActions(actions)
+        for label in names {
+            let button = try #require(bar.actionButton(labelled: label) as? IconButton)
+            button.updateTrackingAreas()
+            #expect(button.toolTip == nil)
+            #expect(!button.trackingAreas.contains { $0.owner === button && $0.options.contains(.mouseEnteredAndExited) })
+        }
+        #expect(bar.downloadsButton.toolTip == nil)
     }
 
     @Test("Dragging a button several places takes it there, keeping the rest in order")

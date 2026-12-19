@@ -303,7 +303,40 @@ struct BoostTests {
         ] as [AnyHashable])
     }
 
-    @Test("The page body is dark before the first color pass finishes")
+    @Test("Translucent hover highlights stay see-through over the content")
+    func hoverHighlights() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: BoostCoordinator.bootstrapSource(boosts: [], darkModeDefault: "on"),
+            injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+        let url = try #require(URL(string: "https://highlight.test/"))
+        view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><style>
+                body { background: #18191a; color: #e4e6eb; }
+                a { position: relative; display: block; width: 200px; height: 40px; }
+                #overlay { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.1); }
+                #layer::after { content: ''; position: absolute; inset: 0; background: rgba(255, 255, 255, 0.1); }
+                #card { background: rgba(255, 255, 255, 0.1); }
+            </style>
+            <a>Photo<div id="overlay"></div></a><a id="layer">Name</a><div id="card">Card</div>
+            """)
+        let ready = "location.hostname === 'highlight.test' && document.documentElement.hasAttribute('data-kylmora-dark-ready')"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready) as? Bool) == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(try await view.evaluateJavaScript(ready) as? Bool == true)
+        let values = try await view.callAsyncJavaScript("""
+            const fill = (selector, which) => getComputedStyle(document.querySelector(selector), which).backgroundColor;
+            return [fill('#overlay'), fill('#layer', '::after'), fill('#card')];
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String]
+        #expect(values == ["rgba(255, 255, 255, 0.1)", "rgba(255, 255, 255, 0.1)", "rgb(0, 0, 0)"])
+    }
+
+    @Test("The body and a translucent gray panel are black while HTML is still parsing")
     func noLightFlashWhileLoading() async throws {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -315,7 +348,10 @@ struct BoostTests {
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
         let url = try #require(URL(string: "https://loading.test/"))
         view.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
-            <!doctype html><style>body { background: white; } .wrap { background: #fff; }</style>
+            <!doctype html><style>
+                body { background: white; }
+                .wrap { background: rgb(240 243 251 / 5.5%); }
+            </style>
             <body><div class="wrap"><p>Text</p></div>
             <script>window.early = [getComputedStyle(document.body).backgroundColor,
                 getComputedStyle(document.querySelector('.wrap')).backgroundColor, document.readyState];</script>

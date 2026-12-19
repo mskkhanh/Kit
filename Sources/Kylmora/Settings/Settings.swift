@@ -33,19 +33,14 @@ final class Settings {
         static let suggestHistory = "suggestHistory"
         static let suggestBookmarks = "suggestBookmarks"
         static let suggestOpenTabs = "suggestOpenTabs"
+        static let addressShortcuts = "addressShortcuts"
         static let trackerRemoval = "trackerRemoval"
         static let historyRetention = "historyRetentionDays"
         static let cookieDeletion = "cookieDeletion"
         static let lastCookieDeletion = "lastCookieDeletion"
         static let historyDisabled = "historyDisabled"
-        static let crashReports = "crashReportPolicy"
         static let customUserAgent = "customUserAgent"
         static let autoUpdatesFilterLists = "autoUpdatesFilterLists"
-        static let automaticallyCheckForUpdates = "automaticallyCheckForUpdates"
-        static let automaticallyDownloadUpdates = "automaticallyDownloadUpdates"
-        static let skippedUpdateVersion = "skippedUpdateVersion"
-        static let lastUpdateCheckDate = "lastUpdateCheckDate"
-        static let lastLaunchedVersion = "lastLaunchedVersion"
         static let upgradesToHTTPS = "upgradesKnownHostsToHTTPS"
         static let showsFullAddress = "showsFullAddress"
         static let showsUnicodeDomains = "showsUnicodeDomains"
@@ -157,11 +152,8 @@ final class Settings {
             Key.clearWebsiteDataOnQuit: false,
             Key.websiteDataQuitAllowlist: [String](),
             Key.historyDisabled: false,
-            Key.crashReports: CrashReportPolicy.ask.rawValue,
             Key.customUserAgent: "",
             Key.autoUpdatesFilterLists: true,
-            Key.automaticallyCheckForUpdates: true,
-            Key.automaticallyDownloadUpdates: false,
             Key.upgradesToHTTPS: true,
             Key.showsFullAddress: true,
             Key.showsUnicodeDomains: false,
@@ -294,11 +286,6 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.historyDisabled) }
     }
 
-    var crashReportPolicy: CrashReportPolicy {
-        get { CrashReportPolicy(rawValue: defaults.string(forKey: Key.crashReports) ?? "") ?? .ask }
-        set { defaults.set(newValue.rawValue, forKey: Key.crashReports) }
-    }
-
     /// The string a site set to "Custom" in Website Settings is shown. Nil
     /// while empty, which leaves WebKit's own.
     var customUserAgent: String? {
@@ -312,32 +299,6 @@ final class Settings {
     var autoUpdatesFilterLists: Bool {
         get { defaults.bool(forKey: Key.autoUpdatesFilterLists) }
         set { defaults.set(newValue, forKey: Key.autoUpdatesFilterLists) }
-    }
-
-    var automaticallyCheckForUpdates: Bool {
-        get { defaults.bool(forKey: Key.automaticallyCheckForUpdates) }
-        set { defaults.set(newValue, forKey: Key.automaticallyCheckForUpdates) }
-    }
-
-    var automaticallyDownloadUpdates: Bool {
-        get { defaults.bool(forKey: Key.automaticallyDownloadUpdates) }
-        set { defaults.set(newValue, forKey: Key.automaticallyDownloadUpdates) }
-    }
-
-    /// The version that ran last time, so an update can say what is new.
-    var lastLaunchedVersion: String? {
-        get { defaults.string(forKey: Key.lastLaunchedVersion) }
-        set { defaults.set(newValue, forKey: Key.lastLaunchedVersion) }
-    }
-
-    var skippedUpdateVersion: String? {
-        get { defaults.string(forKey: Key.skippedUpdateVersion) }
-        set { defaults.set(newValue, forKey: Key.skippedUpdateVersion) }
-    }
-
-    var lastUpdateCheckDate: Date? {
-        get { defaults.object(forKey: Key.lastUpdateCheckDate) as? Date }
-        set { defaults.set(newValue, forKey: Key.lastUpdateCheckDate) }
     }
 
     // MARK: - General
@@ -385,12 +346,18 @@ final class Settings {
 
     var showsFullAddress: Bool {
         get { defaults.bool(forKey: Key.showsFullAddress) }
-        set { defaults.set(newValue, forKey: Key.showsFullAddress) }
+        set {
+            defaults.set(newValue, forKey: Key.showsFullAddress)
+            NotificationCenter.default.post(name: .addressDisplayDidChange, object: nil)
+        }
     }
 
     var showsUnicodeDomains: Bool {
         get { defaults.bool(forKey: Key.showsUnicodeDomains) }
-        set { defaults.set(newValue, forKey: Key.showsUnicodeDomains) }
+        set {
+            defaults.set(newValue, forKey: Key.showsUnicodeDomains)
+            NotificationCenter.default.post(name: .addressDisplayDidChange, object: nil)
+        }
     }
 
     var opensBookmarksInNewTabs: Bool {
@@ -674,6 +641,12 @@ final class Settings {
             defaults.set(newValue.bookmarks, forKey: Key.suggestBookmarks)
             defaults.set(newValue.openTabs, forKey: Key.suggestOpenTabs)
         }
+    }
+
+    func addressShortcut(for query: String) -> URL? {
+        let key = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let address = defaults.dictionary(forKey: Key.addressShortcuts)?[key] as? String else { return nil }
+        return URLResolver.webAddress(address)
     }
 
     var restoresSession: Bool {
@@ -1014,7 +987,9 @@ public struct CustomFilterList: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension Notification.Name {
+    static let addressDisplayDidChange = Notification.Name("addressDisplayDidChange")
     static let developMenuSettingDidChange = Notification.Name("developMenuSettingDidChange")
+    static let zenModeDidChange = Notification.Name("com.kylmora.Kylmora.zenModeDidChange")
     static let browserLockSettingsDidChange = Notification.Name("browserLockSettingsDidChange")
     static let browserLockStateDidChange = Notification.Name("browserLockStateDidChange")
     static let dohSettingDidChange = Notification.Name("dohSettingDidChange")

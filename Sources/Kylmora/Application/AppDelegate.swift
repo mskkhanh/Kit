@@ -106,10 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SiteSettings.shared.addChangeObserver { ContentBlocker.shared.siteSettingsChanged() }
         NetworkConfigManager.shared.start()
         RAMCacheManager.shared.applyCacheConfiguration()
-        // The Privacy pane's schedules, honoured at launch: a crash
-        // report from last time, cookies that were due to go, history past
-        // its retention.
-        CrashReporter.install()
         // Picture-in-picture reports come from the page and need the tab
         // that owns the web view.
         SitePolicy.shared.tabResolver = { [weak session] webView in
@@ -158,11 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApplication.shared.activate(ignoringOtherApps: true)
         Metrics.reportLaunchIfRequested(stage: "window-shown")
 
-        // Everything the first frame does not need waits for it: timers,
-        // housekeeping and the update check start once
-        // the window has had a moment to draw.
+        // Start timers and housekeeping after the window has had a moment to draw.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.finishLaunching(session: session, controller: controller, suspender: suspender)
+            self?.finishLaunching(session: session, suspender: suspender)
         }
     }
 
@@ -220,11 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The debounced save would be lost on quit, so write synchronously here.
     func applicationWillTerminate(_ notification: Notification) {
-        CrashReporter.markCleanExit()
         session?.saveNow()
-        // A native messaging host is a program Kylmora started; quitting the
-        // browser has to stop it too, or a password manager's helper outlives
-        // the browser that asked for it.
         if Settings.shared.clearDiskCacheOnQuit || RAMCacheManager.shared.isRAMOnly {
             RAMCacheManager.shared.clearDiskCacheDirectory()
         }
@@ -260,76 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         showSettings(sender, on: .about)
     }
 
-    // MARK: - Help > getting in touch
-    //
-    // Kylmora has no telemetry and no crash service. Everything we learn about
-    // a bug, someone chose to tell us, so the route has to be short and it has
-    // to be in the menu people already open when they are stuck.
-
-    /// Help > Report a Problem: the sheet, which sends straight to kylmora.com
-    /// with the version, the system and the kind of Mac shown before it goes.
-    /// No mail client required; the sheet offers mail as a second button for
-    /// anyone who wants the message in their own Sent folder.
-    @objc func reportAProblem(_ sender: Any?) {
-        showFeedback(kind: .bug)
-    }
-
-    /// Help > Suggest a Feature: the same sheet, asking what they want instead
-    /// of what went wrong.
-    @objc func suggestAFeature(_ sender: Any?) {
-        showFeedback(kind: .feature)
-    }
-
-    /// Help > Contact Support: an open question, for everything that is
-    /// neither a bug nor an idea.
-    @objc func contactSupport(_ sender: Any?) {
-        showFeedback(kind: .question)
-    }
-
-    /// Held for as long as it is on screen; a window controller with no owner
-    /// is released out from under its own window.
-    private var feedbackWindow: FeedbackWindowController?
-
-    func showFeedback(kind: FeedbackSubmission.Kind) {
-        // One at a time. A second Report a Problem should bring the half-typed
-        // first one forward, not open an empty sheet over the top of it.
-        if let existing = feedbackWindow {
-            existing.showWindow(nil)
-            existing.window?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let controller = FeedbackWindowController(kind: kind)
-        feedbackWindow = controller
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: controller.window, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.feedbackWindow = nil }
-        }
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
     @objc func openIssues(_ sender: Any?) {
-        NSWorkspace.shared.open(SupportContact.issues)
+        NSWorkspace.shared.open(AppInfo.website.appending(path: "issues"))
     }
-
-    /// A vulnerability goes to GitHub's private advisory form, which is the
-    /// route SECURITY.md asks for; the address is on that page too.
-    @objc func reportSecurityIssue(_ sender: Any?) {
-        NSWorkspace.shared.open(SupportContact.securityAdvisory)
-    }
-
-    @objc func openWebsite(_ sender: Any?) {
-        NSWorkspace.shared.open(AppInfo.website)
-    }
-
-    /// Invokes the Sparkle-style updater flow.
-    @objc func checkForUpdates(_ sender: Any?) {
-        UpdateController.shared.checkForUpdates(userInitiated: true, in: mainWindowController?.window)
-    }
-
 
     /// The Settings window needs the browser session, so it
     /// cannot be built before `applicationDidFinishLaunching`.
@@ -420,31 +343,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// The second half of launch, after the first window is on screen.
-    private func finishLaunching(
-        session: BrowserSession,
-        controller: BrowserWindowController,
-        suspender: TabSuspender
-    ) {
+    private func finishLaunching(session: BrowserSession, suspender: TabSuspender) {
         Metrics.reportLaunchIfRequested(stage: "deferred-begins")
 
         suspender.start()
         // Two-stroke shortcuts cannot be represented by AppKit menus.
         ShortcutDispatcher.shared.install()
-        // Live folders poll on their own timers from here on. Started after
-        // the window exists, so the first results land in a sidebar that can
-        // show them.
-        // The Privacy pane's schedules, honoured at launch: a crash report
-        // from last time, cookies that were due to go, history past its
-        // retention, finished downloads past theirs.
-        CrashReporter.reviewPendingReport(policy: Settings.shared.crashReportPolicy)
         session.deleteCookiesIfDue()
         session.pruneHistory()
         DownloadManager.shared.pruneCompleted(atLaunch: true)
         Metrics.reportLaunchIfRequested(stage: "housekeeping-done")
-        UpdateController.shared.startBackgroundChecking()
-        Metrics.reportLaunchIfRequested(stage: "monitors-started")
-        // After an update, once: what version this is and where its notes are.
-        WhatsNew.presentIfNeeded(on: controller.window)
         Metrics.reportLaunchIfRequested(stage: "launch-complete")
     }
 

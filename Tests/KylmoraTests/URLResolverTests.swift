@@ -198,6 +198,9 @@ struct AddressDisplayTests {
         #expect(AddressFormatter.display(url, full: false, unicodeDomains: false) == "xn--nave-6pa.com")
         #expect(AddressFormatter.display(url, full: true, unicodeDomains: true) == "na\u{00ef}ve.com/path?q=1")
         #expect(AddressFormatter.display(url, full: false, unicodeDomains: true) == "na\u{00ef}ve.com")
+        #expect(AddressFormatter.display(url, full: true, unicodeDomains: false, includeHTTPS: true) == url.absoluteString)
+        #expect(AddressFormatter.display(url, full: true, unicodeDomains: true, includeHTTPS: true)
+                == "https://na\u{00ef}ve.com/path?q=1")
     }
 
     @Test("The Browsing settings persist, and the spelling ones live where WebKit reads them")

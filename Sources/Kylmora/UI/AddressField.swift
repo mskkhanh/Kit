@@ -4,32 +4,33 @@ import WebKit
 /// The selected tab shows a centered favicon and site address until editing begins.
 @MainActor
 final class AddressField: NSView {
+    static let controlHeight = Style.Metrics.iconButtonSide * Style.Metrics.compactTopBarHeightScale
+    static let textFont = NSFont.systemFont(ofSize: 11)
+    static let sideInset: CGFloat = 32
+
     var onBeginEditing: (() -> Bool)?
     var onFinishEditing: (() -> Void)?
     var onOpenPageMenu: ((NSView) -> Void)?
 
     let pageMenuButton = IconButton(symbolName: "chevron.down", label: "Page Menu", side: 24,
-                                    symbolScale: Style.Metrics.compactTopBarScale)
-    private let favicon = FaviconImageView(side: FaviconImageView.side * Style.Metrics.compactTopBarScale)
+                                    height: AddressField.controlHeight,
+                                    symbolScale: Style.Metrics.compactTopBarScale,
+                                    showsHoverFeedback: false)
+    private let favicon = FaviconImageView(side: FaviconImageView.topBarSide)
     private let addressLabel = NSTextField(labelWithString: "")
     private lazy var summary = NSStackView(views: [favicon, addressLabel])
     private var currentDisplay = ""
     private var currentURL: URL?
-    private var highlight: RowHighlight?
-    private var isHovered = false
     private var isEditing = false
 
     private static let placeholder = "Search or enter address"
-    private static let cornerRadius: CGFloat = 8 * Style.Metrics.compactTopBarScale
-    private static let sideInset: CGFloat = 32
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        if let layer { highlight = RowHighlight(in: layer, depth: .flat) }
 
-        addressLabel.font = Style.Fonts.body
+        addressLabel.font = Self.textFont
         addressLabel.lineBreakMode = .byTruncatingMiddle
         addressLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summary.orientation = .horizontal
@@ -44,7 +45,6 @@ final class AddressField: NSView {
         }
         for control in [summary, pageMenuButton] { addSubview(control) }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Style.Metrics.iconButtonSide * Style.Metrics.compactTopBarScale),
             summary.centerXAnchor.constraint(equalTo: centerXAnchor),
             summary.centerYAnchor.constraint(equalTo: centerYAnchor),
             summary.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Self.sideInset),
@@ -56,46 +56,6 @@ final class AddressField: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("AddressField is created in code only") }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(
-            roundedRect: bounds.insetBy(dx: Style.Metrics.hairline / 2, dy: Style.Metrics.hairline / 2),
-            xRadius: Self.cornerRadius,
-            yRadius: Self.cornerRadius
-        )
-        Style.Colors.fieldFill.setFill()
-        shape.fill()
-        shape.lineWidth = Style.Metrics.hairline
-        Style.Colors.fieldStroke.setStroke()
-        shape.stroke()
-    }
-
-    override func layout() {
-        super.layout()
-        highlight?.layout(
-            bounds, in: bounds.height, flipped: isFlipped,
-            radius: Self.cornerRadius, scale: highlightScale
-        )
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        highlight?.refresh(appearance: effectiveAppearance)
-        needsDisplay = true
-    }
-
-    func setHovered(_ hovered: Bool) {
-        guard isHovered != hovered else { return }
-        isHovered = hovered
-        updateHighlight()
-    }
-
-    private func updateHighlight() {
-        highlight?.apply(
-            isEditing ? .selected : (isHovered ? .hover : .rest),
-            appearance: effectiveAppearance
-        )
-    }
 
     func show(display: String?, url: URL?, webView: WKWebView? = nil, isPrivate: Bool = false) {
         currentDisplay = display ?? ""
@@ -146,7 +106,5 @@ final class AddressField: NSView {
     func setEditing(_ editing: Bool) {
         isEditing = editing
         summary.isHidden = editing
-        updateHighlight()
     }
-
 }

@@ -14,7 +14,7 @@ enum SiteBehaviourScripts {
     /// inside its own try.
     static let documentStart: String = [
         autoplay, notifications, geolocation, screenSharing, pictureInPicture, pictureInPictureWatcher,
-        mediaWatcher, FacebookReelsPlayback.source, nativeVideoPlayer, antiFingerprinting, hostileBehaviourBlocker, clipboardRead
+        mediaWatcher, FacebookReelsPlayback.source, ZaloImageViewer.source, nativeVideoPlayer, antiFingerprinting, hostileBehaviourBlocker, clipboardRead
     ].map { "try {\n\($0)\n} catch (e) {}" }.joined(separator: "\n")
 
     /// The scripts as WebKit objects, ready to add to a content controller.

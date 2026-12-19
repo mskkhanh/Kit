@@ -8,12 +8,13 @@ struct NoteArticle: Sendable {
 
 struct NoteArticleSaver: Sendable {
     private let directory: URL
+    private let workspace: URL?
     // Keep filename selection and the atomic write together across Kit saves.
     private static let writeLock = NSLock()
 
-    init(directory: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appending(path: "Documents/khanh/Source", directoryHint: .isDirectory)) {
+    init(directory: URL = NoteFolder.defaultDirectory, within workspace: URL? = nil) {
         self.directory = directory
+        self.workspace = workspace
     }
 
     @discardableResult
@@ -32,7 +33,16 @@ struct NoteArticleSaver: Sendable {
     private func write(title: String, url: URL, contents: (NoteFileMarkdown?) -> String) throws -> URL {
         try Self.writeLock.withLock {
             let files = FileManager.default
-            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let workspace {
+                let root = workspace.resolvingSymlinksInPath().standardizedFileURL.path
+                let target = directory.resolvingSymlinksInPath().standardizedFileURL.path
+                guard target.hasPrefix(root + "/"),
+                      try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+            } else {
+                try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
             let existing = try matchingFile(for: url)
             let destination = existing?.url ?? availableFile(title: title, url: url)
             try Data(contents(existing?.note).utf8).write(to: destination, options: .atomic)
