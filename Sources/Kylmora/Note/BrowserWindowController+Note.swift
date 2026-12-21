@@ -35,7 +35,8 @@ extension BrowserWindowController {
                 showNoteToast("No article found", symbol: "doc")
                 return
             }
-            await saveNoteArticle(article, url: url, isPDF: false, saver: saver)
+            await saveNoteArticle(article, url: url, isPDF: false, saver: saver,
+                                  imageCookies: webView.configuration.websiteDataStore.httpCookieStore)
         }
     }
 
@@ -116,13 +117,35 @@ extension BrowserWindowController {
         return field.stringValue
     }
 
-    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool, saver: NoteArticleSaver) async {
+    private func saveNoteArticle(_ article: NoteArticle, url: URL, isPDF: Bool, saver: NoteArticleSaver,
+                                 imageCookies: WKHTTPCookieStore? = nil) async {
+        let file: URL
         do {
             // The original goes to disk before translation starts.
-            try saver.save(article: article, url: url)
+            file = try saver.save(article: article, url: url)
         } catch {
             showNoteToast("Couldn't save", symbol: "exclamationmark.triangle")
             return
+        }
+        // Images download in the background so the article is saved at once.
+        // A translated copy waits for them, so its image lines point at the
+        // same local files.
+        var imageTask: Task<[String: String], Never>?
+        if let imageCookies {
+            let urls = Set(NoteImageMarkdown.remoteLines(in: article.markdown).values)
+            if !urls.isEmpty {
+                imageTask = Task { @MainActor in
+                    let cookies = await imageCookies.allCookies()
+                    let files = await NoteArticleImages(workspace: NoteFolder.workspace)
+                        .download(urls, page: url, cookies: cookies)
+                    let replacements = NoteImageMarkdown.replacements(in: article.markdown, files: files, beside: file)
+                    guard !replacements.isEmpty,
+                          (try? saver.update(file, source: url, article: {
+                              NoteImageMarkdown.replacingLines(in: $0, with: replacements)
+                          })) == true else { return [:] }
+                    return replacements
+                }
+            }
         }
         if isPDF, NotePDFSource.exceedsTranslationLimit(article.markdown) {
             showNoteToast("Saved to Note (too long to translate)", symbol: ToolbarLayout.addToNoteSymbol)
@@ -144,8 +167,19 @@ extension BrowserWindowController {
         case .notNeeded:
             showNoteToast("Saved to Note", symbol: ToolbarLayout.addToNoteSymbol)
         case .translated(let by, let note):
+            let imageReplacements = await imageTask?.value ?? [:]
             do {
-                let file = try saver.save(article: bilingual, url: url)
+                let original = NoteFileMarkdown.article(title: article.title, url: url, body: article.markdown)
+                let expected = NoteImageMarkdown.replacingLines(in: original, with: imageReplacements)
+                let translated = NoteFileMarkdown.article(title: bilingual.title, url: url, body: bilingual.markdown)
+                let updated = try saver.update(file, source: url) { current in
+                    guard current == expected else { return nil }
+                    return NoteImageMarkdown.replacingLines(in: translated, with: imageReplacements)
+                }
+                guard updated else {
+                    showNoteToast("Saved to Note (edited during translation)", symbol: ToolbarLayout.addToNoteSymbol)
+                    return
+                }
                 try? NoteFileOpener().open(file)
                 let detail = note.map { " (\($0))" } ?? ""
                 showNoteToast("Saved with Vietnamese by \(by)\(detail)", symbol: ToolbarLayout.addToNoteSymbol)

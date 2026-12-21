@@ -61,6 +61,32 @@ struct ArticleMarkdownScriptTests {
         #expect(try await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String == before)
     }
 
+    @Test("WebKit keeps article images in place, picks a large srcset candidate and skips icons")
+    func keepsImages() async throws {
+        let webView = try await load("""
+        <article>
+        <p>\(articleText)</p>
+        <img src="/icons/share.png" width="24" height="24" alt="share">
+        <figure><img src="/small.jpg" srcset="/photo-400.jpg 400w, /photo-1600.jpg 1600w, /photo-4000.jpg 4000w" alt="A [river] view"><figcaption>The river at dawn</figcaption></figure>
+        <p><img class="avatar" src="/people/me.jpg" alt="me"></p>
+        <img data-src="/lazy.png" src="data:image/gif;base64,R0lGOD" alt="Lazy">
+        <p>\(articleText)</p>
+        </article>
+        """)
+        let article = try #require(await ArticleMarkdownScript.extract(in: webView))
+        #expect(article.markdown == """
+        \(articleText)
+
+        ![A river view](<https://example.com/photo-1600.jpg>)
+
+        *The river at dawn*
+
+        ![Lazy](<https://example.com/lazy.png>)
+
+        \(articleText)
+        """)
+    }
+
     @Test("WebKit takes the first Facebook post's message only", arguments: [
         ("https://www.facebook.com/person/posts/123", "data-ad-preview"),
         ("https://m.facebook.com/permalink.php?story_fbid=123", "data-ad-comet-preview"),

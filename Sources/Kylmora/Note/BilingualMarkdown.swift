@@ -92,7 +92,8 @@ struct BilingualMarkdown: Equatable {
             case .lines(let lines):
                 output.append(lines.map { $0.prefix + $0.text }.joined(separator: "\n"))
                 guard lines.contains(where: { $0.segment.flatMap(translated) != nil }) else { continue }
-                output.append(lines.map { line in
+                output.append(lines.compactMap { line in
+                    guard !NoteImageMarkdown.isImage(line.text) else { return nil }
                     let text = line.segment.flatMap(translated) ?? line.text
                     // A translation that runs over several lines keeps the
                     // quote marker on each, or the quote ends after its first.
@@ -130,6 +131,9 @@ struct BilingualMarkdown: Equatable {
                 current.append(line)
             } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
                 flush()
+            } else if NoteImageMarkdown.isImage(line) {
+                flush()
+                blocks.append(line)
             } else {
                 current.append(line)
             }
@@ -138,14 +142,14 @@ struct BilingualMarkdown: Equatable {
         return blocks
     }
 
-    private static func fenceMarker(_ line: String) -> String? {
+    static func fenceMarker(_ line: String) -> String? {
         guard let match = line.trimmingCharacters(in: .whitespaces).firstMatch(of: /^(`{3,}|~{3,})/) else { return nil }
         return String(match.1)
     }
 
     private static func isFence(_ line: String) -> Bool { fenceMarker(line) != nil }
 
-    private static func split(_ line: String) -> (prefix: String, text: String) {
+    static func split(_ line: String) -> (prefix: String, text: String) {
         guard let match = line.firstMatch(of: /^(\s*(?:>\s?)*(?:[-*+]\s+|\d+[.)]\s+)?)(.*)$/) else { return ("", line) }
         return (String(match.1), String(match.2))
     }
@@ -154,6 +158,7 @@ struct BilingualMarkdown: Equatable {
     static func isTranslatable(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if trimmed.wholeMatch(of: /<?https?:\/\/\S+>?/) != nil { return false }
+        if NoteImageMarkdown.isImage(trimmed) { return false }
         if trimmed.wholeMatch(of: /!?\[[^\]]*\]\([^)]*\)/) != nil { return false }
         let letters = plainText(trimmed).unicodeScalars.filter(CharacterSet.letters.contains)
         return letters.count >= 2

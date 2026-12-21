@@ -36,7 +36,7 @@ struct NoteArticleSaver: Sendable {
             if let workspace {
                 let root = workspace.resolvingSymlinksInPath().standardizedFileURL.path
                 let target = directory.resolvingSymlinksInPath().standardizedFileURL.path
-                guard target.hasPrefix(root + "/"),
+                guard (target == root || target.hasPrefix(root + "/")),
                       try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
                     throw CocoaError(.fileNoSuchFile)
                 }
@@ -52,6 +52,24 @@ struct NoteArticleSaver: Sendable {
 
     func existingFile(for url: URL) -> URL? {
         try? matchingFile(for: url)?.url
+    }
+
+    /// Updates a saved article in place, preserving its current quotes. The
+    /// caller decides whether the current article is still safe to update.
+    @discardableResult
+    func update(_ file: URL, source: URL, article: (String) -> String?) throws -> Bool {
+        try Self.writeLock.withLock {
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { return false }
+            let contents = try String(contentsOf: file, encoding: .utf8)
+            guard let note = NoteFileMarkdown(contents), contents == note.quotes + note.article,
+                  note.source.prefix(while: { $0 != "#" }) == source.absoluteString.prefix(while: { $0 != "#" }),
+                  let updated = article(note.article) else { return false }
+            if updated != note.article {
+                try Data((note.quotes + updated).utf8).write(to: file, options: .atomic)
+            }
+            return true
+        }
     }
 
     private func matchingFile(for url: URL) throws -> (url: URL, note: NoteFileMarkdown)? {

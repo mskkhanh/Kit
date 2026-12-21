@@ -26,6 +26,11 @@ struct NoteFolder: Equatable, Sendable {
             guard values.isDirectory == true else { continue }
             let components = url.resolvingSymlinksInPath().pathComponents
             guard components.starts(with: rootComponents), components.count > rootComponents.count else { continue }
+            // Article images live in the workspace's image folder, not notes.
+            if components.count == rootComponents.count + 1, components.last == NoteImageMarkdown.directoryName {
+                entries.skipDescendants()
+                continue
+            }
             let path = components.dropFirst(rootComponents.count).joined(separator: "/")
             folders.append(NoteFolder(url: url, path: path))
         }

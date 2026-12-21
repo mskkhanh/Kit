@@ -40,12 +40,14 @@ enum ArticleMarkdownScript {
       for (let node = readerSource; node && node.parentNode && node !== document.documentElement; node = node.parentNode) {
         readerPath.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
       }
+      const liveImages = Array.from(document.images);
       const doc = document.cloneNode(true);
+      const originalImage = new Map(Array.from(doc.images, (image, index) => [image, liveImages[index]]));
       let readerNode = readerSource ? doc.documentElement : null;
       for (const index of readerPath) readerNode = readerNode?.childNodes[index] || null;
       const discard = [
         'script', 'style', 'noscript', 'nav', 'footer', 'aside', 'form', 'button',
-        'input', 'select', 'textarea', 'svg', 'iframe', 'img', 'picture',
+        'input', 'select', 'textarea', 'svg', 'iframe',
         '[hidden]', '[aria-hidden="true"]', '[role="navigation"]',
         '[role="complementary"]', '[role="contentinfo"]', '[role="group"]', '[role="button"]', '.sidebar', '#sidebar',
         '.ad', '.ads', '.advertisement', '.social-share', '.share-buttons', '.sharing',
@@ -163,6 +165,78 @@ enum ArticleMarkdownScript {
       const blockList = tag => tag === 'ul' || tag === 'ol';
       const escapeText = text => text.replace(/[\\\x60*_[\]<>]/g, '\\$&');
       const children = node => Array.from(node.childNodes);
+      const seenImages = new Set();
+
+      function imageURL(value) {
+        if (!value?.trim()) return null;
+        try {
+          const url = new URL(value, document.baseURI);
+          if (url.protocol === 'data:') {
+            return /^data:image\//i.test(url.href) && url.href.length >= 256 ? url : null;
+          }
+          if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
+          const path = url.pathname.toLowerCase();
+          if (/\.svg$/.test(path) && url.hash) return null;
+          if (/(?:^|[\/_.-])(?:icons?|favicons?|avatars?|logos?|emoji|emojis|tracking|tracker|pixels?|spacer|sprite|placeholder)(?:[\/_.-]|$)/.test(path)) return null;
+          url.hash = '';
+          return url;
+        } catch {
+          return null;
+        }
+      }
+
+      function bestSrcset(value) {
+        // Read the URL up to whitespace so commas in URLs (including data URIs)
+        // don't split a candidate. Descriptor-free entries may end in a comma.
+        const candidates = [];
+        let rest = (value || '').replace(/^[\s,]+/, '');
+        while (rest) {
+          const match = /^(\S+)/.exec(rest);
+          rest = rest.slice(match[0].length);
+          const trailingComma = match[1].endsWith(',');
+          const url = imageURL(match[1].replace(/,+$/, ''));
+          const descriptor = trailingComma ? '' : rest.split(',', 1)[0].trim();
+          if (!trailingComma) rest = rest.slice(rest.indexOf(',') === -1 ? rest.length : rest.indexOf(',') + 1);
+          rest = rest.replace(/^[\s,]+/, '');
+          if (url) {
+            const size = descriptor.match(/^(\d+)w$/)?.[1];
+            const density = descriptor.match(/^(\d*\.?\d+)x$/)?.[1];
+            if (!descriptor || size || density) candidates.push({ url, size: Number(size || density || 1) });
+          }
+        }
+        candidates.sort((a, b) => b.size - a.size);
+        return (candidates.find(candidate => candidate.size <= 2000) || candidates[0])?.url;
+      }
+
+      function renderImage(image) {
+        const small = value => Number(value) > 0 && Number(value) < 100;
+        const live = originalImage.get(image);
+        const decoration = /(?:^|[\s_-])(?:icons?|favicons?|avatars?|logos?|emoji|emojis|tracking|pixels?|spacer|sprite)(?:$|[\s_-])/i;
+        const picture = image.parentElement?.localName === 'picture' ? image.parentElement : null;
+        if (decoration.test([image.className, image.id, picture?.className, picture?.id].join(' '))) return '';
+        if (/^(?:presentation|none)$/.test(image.getAttribute('role') || '')) return '';
+        if (['width', 'height'].some(name => small(parseFloat(image.getAttribute(name))) ||
+          (image.style[name].endsWith('px') && small(parseFloat(image.style[name]))))) return '';
+        const responsive = element => ['data-srcset', 'data-lazy-srcset', 'data-original-srcset', 'srcset']
+          .map(name => bestSrcset(element.getAttribute(name))).find(Boolean);
+        const pictureURL = Array.from(picture?.children || []).filter(element => element.localName === 'source'
+          && (!element.media || window.matchMedia(element.media).matches)).map(responsive).find(Boolean);
+        const responsiveURL = responsive(image);
+        const lazy = ['data-src', 'data-original', 'data-lazy-src', 'data-original-src', 'data-url', 'data-lazy']
+          .map(name => imageURL(image.getAttribute(name))).find(Boolean);
+        const current = imageURL(live?.currentSrc);
+        const preferred = pictureURL || responsiveURL || lazy;
+        const url = preferred || current || imageURL(image.getAttribute('src'));
+        if (!url || seenImages.has(url.href)) return '';
+        // Lazy images can still have a tiny placeholder loaded in the live DOM.
+        if ((!preferred || current?.href === url.href)
+            && (small(live?.naturalWidth) || small(live?.naturalHeight))) return '';
+        seenImages.add(url.href);
+        const alt = escapeText(compact(image.getAttribute('alt') || '').replace(/[\[\]]/g, ''))
+          .replace(/&/g, '&amp;');
+        const destination = url.href.replace(/[\s<>\\]/g, encodeURIComponent).replace(/&/g, '&amp;');
+        return '![' + alt + '](<' + destination + '>)';
+      }
 
       function backticks(text, minimum) {
         let length = minimum;
@@ -170,34 +244,51 @@ enum ArticleMarkdownScript {
         return String.fromCharCode(96).repeat(length);
       }
 
-      function renderInline(node) {
-        if (node.nodeType === Node.TEXT_NODE) return escapeText(node.nodeValue.replace(/\s+/g, ' '));
-        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      // Image objects break an inline run even inside a link or emphasis.
+      function renderInline(node, emit) {
+        if (node.nodeType === Node.TEXT_NODE) return emit(escapeText(node.nodeValue.replace(/\s+/g, ' ')));
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
         const tag = node.localName;
-        if (tag === 'br') return '\n';
+        if (tag === 'img') {
+          const image = renderImage(node);
+          if (image) emit({ image });
+          return;
+        }
+        if (tag === 'br') return emit('\n');
         if (tag === 'code') {
           const code = textOf(node);
-          if (!code) return '';
+          if (!code) return;
           const fence = backticks(code, 1);
           const pad = /^\x60|\x60$/.test(code) ? ' ' : '';
-          return fence + pad + code + pad + fence;
+          return emit(fence + pad + code + pad + fence);
         }
-        const content = children(node).map(renderInline).join('');
-        const text = content.trim();
-        if (!text) return content;
-        if (tag === 'strong' || tag === 'b') return content.replace(text, () => '**' + text + '**');
-        if (tag === 'em' || tag === 'i') return content.replace(text, () => '*' + text + '*');
+        let wrap = text => text;
+        if (tag === 'strong' || tag === 'b') wrap = text => '**' + text + '**';
+        if (tag === 'em' || tag === 'i') wrap = text => '*' + text + '*';
         if (tag === 'a' && node.hasAttribute('href')) {
           try {
             const link = new URL(node.getAttribute('href'), document.baseURI);
             if (!/^(?:javascript|data|vbscript):$/.test(link.protocol)) {
-              return content.replace(text, () => '[' + text + '](' + link.href.replace(/[()]/g, '\\$&') + ')');
+              wrap = text => '[' + text + '](' + link.href.replace(/[()]/g, '\\$&') + ')';
             }
           } catch {
             // Keep the text of links whose destination cannot be resolved.
           }
         }
-        return content;
+        let content = '';
+        function flush() {
+          const text = content.trim();
+          if (content) emit(text ? content.replace(text, () => wrap(text)) : content);
+          content = '';
+        }
+        for (const child of children(node)) renderInline(child, part => {
+          if (typeof part === 'string') content += part;
+          else {
+            flush();
+            emit(part);
+          }
+        });
+        flush();
       }
 
       function renderFlow(parent, inListItem = false) {
@@ -217,7 +308,13 @@ enum ArticleMarkdownScript {
             flush();
             append(renderBlock(node), inListItem && blockList(tag) ? '\n' : '\n\n');
           } else {
-            inline += renderInline(node);
+            renderInline(node, part => {
+              if (typeof part === 'string') inline += part;
+              else {
+                flush();
+                append(part.image);
+              }
+            });
           }
         }
         flush();
@@ -230,8 +327,10 @@ enum ArticleMarkdownScript {
         return items.map((item, index) => {
           const marker = ordered ? String(list.start + index) + '.' : '-';
           const [first, ...rest] = renderFlow(item, true).split('\n');
+          const indent = ' '.repeat(marker.length + 1);
+          if (first.startsWith('![')) return [marker, ...[first, ...rest].map(line => line ? indent + line : '')].join('\n');
           return [first ? marker + ' ' + first : marker,
-            ...rest.map(line => line ? '  ' + line : '')].join('\n');
+            ...rest.map(line => line ? indent + line : '')].join('\n');
         }).join('\n');
       }
 
@@ -246,7 +345,9 @@ enum ArticleMarkdownScript {
         }
         const body = renderFlow(node);
         if (!body) return '';
-        if (/^h[1-6]$/.test(tag)) return '#'.repeat(Number(tag[1])) + ' ' + body.replace(/\n+/g, ' ');
+        if (tag === 'figcaption') return '*' + body + '*';
+        if (/^h[1-6]$/.test(tag)) return body.split('\n\n').map(block => block.startsWith('![')
+          ? block : '#'.repeat(Number(tag[1])) + ' ' + block.replace(/\n+/g, ' ')).join('\n\n');
         if (tag === 'blockquote') {
           return body.split('\n').map(line => line ? '> ' + line : '>').join('\n');
         }
