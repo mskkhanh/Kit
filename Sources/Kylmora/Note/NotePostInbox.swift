@@ -27,6 +27,7 @@ final class NotePostInbox {
         let title: String
         let html: String
         let text: String
+        let pictures: [ArticleFiller.Picture]
         let hint: String?
     }
 
@@ -127,6 +128,6 @@ final class NotePostInbox {
               parts.path == "/publish/post", parts.query == nil, parts.fragment == nil,
               parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
         return Post(url: request.url, hint: request.hint, hosts: Tab.substackHosts,
-                    article: .init(title: request.title, html: request.html, text: request.text))
+                    article: .init(title: request.title, html: request.html, text: request.text, pictures: request.pictures))
     }
 }

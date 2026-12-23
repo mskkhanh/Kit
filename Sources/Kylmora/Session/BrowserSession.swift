@@ -404,7 +404,12 @@ final class BrowserSession {
 
     /// What could not be typed in goes on the clipboard, so that pasting by hand still works.
     private func articleFilled(_ article: ArticleFiller.Article, _ outcome: ArticleFiller.Outcome) {
-        guard outcome != .filled else { return }
+        if case .filled(let missing) = outcome {
+            guard missing > 0 else { return }
+            let message = "Còn \(missing) hình chưa đưa vào được. Chỗ của hình có ghi trong bài."
+            showToast?(Toast(symbolName: "photo", message: message, duration: 12, identity: "note-post"))
+            return
+        }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         let title = article.title.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
