@@ -231,7 +231,10 @@ final class WebContentViewController: NSViewController {
         }
         let settings = Settings.shared
         let url = tab?.showsStartPage == true ? nil : tab?.displayURL
-        topBar.showBlockCountdown(until: url.flatMap { WebsiteBlocks.shared.startCountdown(for: $0) })
+        // A post from Note does not use up the time allowed for the website.
+        topBar.showBlockCountdown(until: url.flatMap {
+            tab?.hasPostingPass(for: $0) == true ? nil : WebsiteBlocks.shared.startCountdown(for: $0)
+        })
         topBar.addressField.show(
             display: url.map {
                 AddressFormatter.display($0, full: settings.showsFullAddress,

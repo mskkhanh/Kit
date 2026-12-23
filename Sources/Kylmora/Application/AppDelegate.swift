@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The View menu's Tabs, Pinned Sites and Spaces lists.
     private var listMenus: [WindowListMenu] = []
     private var suspender: TabSuspender?
+    private var notePosts: NotePostInbox?
     /// Links handed over before the session exists. When another app opens a
     /// link while Kit is not running, AppKit delivers it before
     /// `applicationDidFinishLaunching`; it is opened once the window is up.
@@ -97,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pendingExternalURLs = []
             application(NSApp, open: urls)
         }
+        let notePosts = NotePostInbox { [weak controller] in controller?.openPost($0) }
+        self.notePosts = notePosts
+        notePosts.start()
 
         let suspender = TabSuspender(session: session)
         self.suspender = suspender

@@ -50,7 +50,21 @@ final class Tab: Identifiable {
     private var websiteBlockObservation: AnyCancellable?
     private var websiteBlockedView: WebsiteBlockedView?
 
-    var isWebsiteBlocked: Bool { websiteBlocks.contains(displayURL) }
+    var isWebsiteBlocked: Bool { blocksWebsite(displayURL) }
+
+    /// Lets this one tab past a block on X while a post from Note waits for the
+    /// user. Kept in memory only: the block list never changes, and a tab brought
+    /// back after a relaunch or a close is blocked again.
+    private struct PostingPass {
+        let ends: Date
+        let hosts: Set<String>
+        let timer: Timer
+    }
+
+    private var postingPass: PostingPass?
+    /// X signs in on its own host; the old one redirects to it.
+    static let postingHosts: Set<String> = ["x.com", "twitter.com"]
+    static let postingTime: TimeInterval = 15 * 60
 
     private(set) var isYouTubeTheaterMode = false
 
@@ -707,6 +721,8 @@ final class Tab: Identifiable {
     /// The session has removed this tab. It can be reopened from a snapshot.
     func discard() {
         websiteBlockObservation = nil
+        postingPass?.timer.invalidate()
+        postingPass = nil
         unload(preservingWebState: false)
     }
 
@@ -783,6 +799,8 @@ final class Tab: Identifiable {
         websiteBlockObservation = websiteBlocks.changes.sink { [weak self] previous in
             guard let self else { return }
             let target = self.displayURL
+            // The page is open either way; reloading it would lose the post being written.
+            guard !self.hasPostingPass(for: target) else { return }
             let wasBlocked = WebsiteBlocks.isBlocked(target, by: previous)
             if self.isWebsiteBlocked, !wasBlocked {
                 self.showWebsiteBlocked(at: target)
@@ -793,7 +811,30 @@ final class Tab: Identifiable {
         }
     }
 
-    fileprivate func blocksWebsite(_ url: URL) -> Bool { websiteBlocks.contains(url) }
+    fileprivate func blocksWebsite(_ url: URL) -> Bool {
+        websiteBlocks.contains(url) && !hasPostingPass(for: url)
+    }
+
+    func hasPostingPass(for url: URL) -> Bool {
+        guard let postingPass, postingPass.ends > .now else { return false }
+        return WebsiteBlocks.isBlocked(url, by: postingPass.hosts)
+    }
+
+    func grantPostingPass(for time: TimeInterval = Tab.postingTime, hosts: Set<String> = Tab.postingHosts) {
+        postingPass?.timer.invalidate()
+        let ends = Date.now.addingTimeInterval(time)
+        let timer = Timer(fire: ends, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endPostingPass() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        postingPass = PostingPass(ends: ends, hosts: hosts, timer: timer)
+    }
+
+    private func endPostingPass() {
+        postingPass?.timer.invalidate()
+        postingPass = nil
+        if isWebsiteBlocked { showWebsiteBlocked(at: displayURL) }
+    }
 
     fileprivate func showWebsiteBlocked(at target: URL) {
         if WebsiteBlocks.host(for: target) != WebsiteBlocks.host(for: displayURL) { pageTitle = nil }

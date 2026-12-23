@@ -1337,6 +1337,16 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
         session.newTab(url: url)
     }
 
+    /// A post Note filled in. Pressing Post is left to the user.
+    func openPost(_ post: NotePostInbox.Post) {
+        showBrowserWindow()
+        session.newTab(url: post.url, forPosting: true)
+        if let hint = post.hint {
+            // Long enough to read once the page has loaded.
+            session.showToast?(Toast(symbolName: "doc.on.clipboard", message: hint, duration: 12, identity: "note-post"))
+        }
+    }
+
     /// Brings the browser forward for a link that is about to become a tab or a
     /// glance inside it -- the one path where leaving the window where it is
     /// would hide the thing the user just asked for.

@@ -295,6 +295,53 @@ struct WebsiteBlocksTests {
         #expect(restored.currentWebView == nil)
     }
 
+    @Test("A posting tab passes the block alone, until its time is up or it is reopened")
+    func postingPass() async throws {
+        let suite = "kit.website-block-tests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let blocks = WebsiteBlocks(defaults: defaults)
+        let server = try WebsiteBlockTestServer()
+        defer { server.stop() }
+        let port = try await server.port()
+        let page = URL(string: "http://localhost:\(port)/post")!
+        let other = URL(string: "https://elsewhere.test/")!
+        blocks.block(page)
+        blocks.block(other)
+
+        let tab = Tab(url: page, identity: .makeEphemeral(), websiteBlocks: blocks)
+        #expect(tab.isWebsiteBlocked)
+        tab.grantPostingPass(for: 60, hosts: ["localhost"])
+        #expect(!tab.isWebsiteBlocked && tab.contentOverlay == nil)
+        #expect(!tab.hasPostingPass(for: other))
+        let webView = try #require(tab.webViewForPresentation())
+        try await wait("load the posting page", tab: tab, server: server) {
+            tab.hasCommittedWebPage && !webView.isLoading
+        }
+        #expect(server.requests == ["/post"])
+
+        // The list is untouched, so every other tab stays blocked.
+        #expect(WebsiteBlocks(defaults: defaults).hosts == ["localhost", "elsewhere.test"])
+        #expect(Tab(url: page, identity: .makeEphemeral(), websiteBlocks: blocks).isWebsiteBlocked)
+        #expect(Tab(restoring: tab.snapshot(), identity: tab.identity, websiteBlocks: blocks).isWebsiteBlocked)
+
+        // Changing the list does not reload the post being written.
+        blocks.toggle(other)
+        blocks.toggle(page)
+        blocks.toggle(page)
+        #expect(tab.currentWebView === webView)
+        #expect(server.requests == ["/post"])
+
+        tab.grantPostingPass(for: 0.2, hosts: ["localhost"])
+        try await wait("end the pass", tab: tab, server: server) { tab.currentWebView == nil }
+        #expect(tab.contentOverlay is WebsiteBlockedView)
+        #expect(WebsiteBlocks(defaults: defaults).hosts == ["localhost"])
+
+        tab.grantPostingPass(hosts: ["localhost"])
+        tab.discard()
+        #expect(tab.isWebsiteBlocked)
+    }
+
     @Test("The page menu starts a countdown and the elapsed timer locks the live pane")
     func menuAndNewTabPrompt() async throws {
         let server = try WebsiteBlockTestServer()
