@@ -377,13 +377,16 @@ final class BrowserSession {
         inSpace targetSpace: Space? = nil,
         select: Bool = true,
         websiteDataIdentity: Space.Identity? = nil,
-        forPosting: Bool = false
+        posting: NotePostInbox.Post? = nil
     ) -> Tab {
         let target = url ?? settings.newTabURL(isPrivate: (targetSpace ?? activeSpace).isPrivate)
         let space = targetSpace ?? activeSpace
         let tab = Tab(url: target, identity: websiteDataIdentity ?? space.identity)
         // Before the tab is shown, which is when it loads.
-        if forPosting { tab.grantPostingPass() }
+        if let posting {
+            tab.grantPostingPass(hosts: posting.hosts)
+            tab.offeredVideo = posting.video
+        }
         insert(tab, into: space, at: space.tabs.count, select: select)
 
         guard space.id != activeSpaceID else { return tab }

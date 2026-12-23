@@ -29,6 +29,37 @@ struct NotePostInboxTests {
         #expect(NotePostInbox.post(from: Data("{broken".utf8)) == nil)
     }
 
+    @Test("A reel opens Facebook's own page with the film, which only Facebook gets, and once")
+    func reelOffersItsFilm() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "kit-reel-\(UUID())", directoryHint: .isDirectory)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let film = folder.appending(path: "Ghi chú.mp4")
+        try Data("film".utf8).write(to: film)
+        try Data("text".utf8).write(to: folder.appending(path: "notes.txt"))
+        func reel(_ path: String, version: Int = 1) throws -> NotePostInbox.Post? {
+            NotePostInbox.reel(from: try JSONSerialization.data(withJSONObject: ["version": version, "video": path]))
+        }
+        #expect(try reel(folder.appending(path: "gone.mp4").path) == nil)
+        #expect(try reel(folder.appending(path: "notes.txt").path) == nil)
+        #expect(try reel("Ghi chú.mp4") == nil)
+        #expect(try reel(film.path, version: 2) == nil)
+
+        let post = try #require(try reel(film.path))
+        #expect(post.url.absoluteString == "https://www.facebook.com/reels/create")
+        let (session, _) = TestSession.make()
+        let tab = session.newTab(url: post.url, select: false, posting: post)
+        #expect(tab.hasPostingPass(for: post.url))
+        #expect(!tab.hasPostingPass(for: URL(string: "https://x.com/")!))
+        for other in ["https://facebook.com.other.test/", "https://other.test/", "http://www.facebook.com/"] {
+            #expect(tab.takeOfferedVideo(for: URL(string: other)) == nil, "\(other)")
+        }
+        #expect(tab.takeOfferedVideo(for: post.url)?.path == film.path)
+        #expect(tab.takeOfferedVideo(for: post.url) == nil)
+        #expect(session.newTab(url: post.url, select: false).takeOfferedVideo(for: post.url) == nil)
+    }
+
     @Test("A request opens once, an old or bad one is dropped, and other files are left alone")
     func opensEachRequestOnce() async throws {
         let files = FileManager.default

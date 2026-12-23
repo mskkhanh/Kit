@@ -1339,8 +1339,17 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
 
     /// A post Note filled in. Pressing Post is left to the user.
     func openPost(_ post: NotePostInbox.Post) {
-        showBrowserWindow()
-        session.newTab(url: post.url, forPosting: true)
+        if post.video == nil {
+            showBrowserWindow()
+            session.newTab(url: post.url, posting: post)
+        } else {
+            // A film is done some time after the user asked for it. It must not take the
+            // keyboard from another app, nor cover a post being written.
+            if window?.isVisible != true { showWindow(nil) }
+            let isWriting = session.activeTab.map { $0.hasPostingPass(for: $0.displayURL) } ?? false
+            session.newTab(url: post.url, select: !isWriting, posting: post)
+            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+        }
         if let hint = post.hint {
             // Long enough to read once the page has loaded.
             session.showToast?(Toast(symbolName: "doc.on.clipboard", message: hint, duration: 12, identity: "note-post"))

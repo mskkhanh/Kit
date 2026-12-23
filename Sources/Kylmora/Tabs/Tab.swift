@@ -52,7 +52,7 @@ final class Tab: Identifiable {
 
     var isWebsiteBlocked: Bool { blocksWebsite(displayURL) }
 
-    /// Lets this one tab past a block on X while a post from Note waits for the
+    /// Lets this one tab past a block on its site while a post from Note waits for the
     /// user. Kept in memory only: the block list never changes, and a tab brought
     /// back after a relaunch or a close is blocked again.
     private struct PostingPass {
@@ -63,8 +63,23 @@ final class Tab: Identifiable {
 
     private var postingPass: PostingPass?
     /// X signs in on its own host; the old one redirects to it.
-    static let postingHosts: Set<String> = ["x.com", "twitter.com"]
+    nonisolated static let postingHosts: Set<String> = ["x.com", "twitter.com"]
+    nonisolated static let reelHosts: Set<String> = ["facebook.com"]
     static let postingTime: TimeInterval = 15 * 60
+
+    /// The film Note made for the reel written in this tab. The page gets it the first time
+    /// the user asks there for a file. Later the usual panel opens in the film's folder, as
+    /// it may be a cover that is wanted.
+    var offeredVideo: URL?
+    private var hasGivenOfferedVideo = false
+
+    func takeOfferedVideo(for origin: URL?) -> URL? {
+        guard let offeredVideo, !hasGivenOfferedVideo, let origin, origin.scheme == "https",
+              WebsiteBlocks.isBlocked(origin, by: Self.reelHosts),
+              FileManager.default.isReadableFile(atPath: offeredVideo.path) else { return nil }
+        hasGivenOfferedVideo = true
+        return offeredVideo
+    }
 
     private(set) var isYouTubeTheaterMode = false
 
@@ -1344,7 +1359,13 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor ([URL]?) -> Void
     ) {
+        let origin = frame.securityOrigin
+        if let video = tab?.takeOfferedVideo(for: URL(string: "\(origin.`protocol`)://\(origin.host)/")) {
+            completionHandler([video])
+            return
+        }
         let panel = NSOpenPanel()
+        if let video = tab?.offeredVideo { panel.directoryURL = video.deletingLastPathComponent() }
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = true

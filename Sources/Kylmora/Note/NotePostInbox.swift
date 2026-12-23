@@ -1,16 +1,30 @@
 import Foundation
 
-/// Opens the X posts Note has filled in, one tab each, for the user to press Post.
+/// Opens the X posts Note has filled in and the Facebook reels it has filmed, one tab
+/// each, for the user to press Post.
 ///
-/// Note drops `<uuid>.post` files in a folder only this user can write to. That is
-/// what lets such a tab past a block on x.com: a web page has no way to ask for it.
-/// Kit opens the address and shows a hint, and never touches the page itself.
+/// Note drops `<uuid>.post` and `<uuid>.reel` files in a folder only this user can write
+/// to. That is what lets such a tab past a block on its site: a web page has no way to ask
+/// for it. Kit opens the address and shows a hint, and never touches the page itself: a
+/// reel's film is only what the page gets when the user presses its button for a video.
 @MainActor
 final class NotePostInbox {
     struct Post: Equatable {
         let url: URL
         let hint: String?
+        /// The hosts of the site posted to.
+        var hosts = Tab.postingHosts
+        /// For the page's file chooser.
+        var video: URL?
     }
+
+    private struct ReelRequest: Decodable {
+        let version: Int
+        let video: String
+        let hint: String?
+    }
+
+    nonisolated static let reelPage = URL(string: "https://www.facebook.com/reels/create")!
 
     private struct Request: Decodable {
         let version: Int
@@ -57,11 +71,11 @@ final class NotePostInbox {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
         )) ?? []
-        let requests = files.filter { $0.pathExtension == "post" }.map { file in
+        let requests = files.filter { ["post", "reel"].contains($0.pathExtension) }.map { file in
             (file, (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
         }
         for (file, written) in requests.sorted(by: { $0.1 < $1.1 }) {
-            let post = (try? Data(contentsOf: file)).flatMap(Self.post(from:))
+            let post = (try? Data(contentsOf: file)).flatMap(file.pathExtension == "reel" ? Self.reel(from:) : Self.post(from:))
             // Removed first: a request that stayed would open again on the next change.
             guard (try? FileManager.default.removeItem(at: file)) != nil,
                   now.timeIntervalSince(written) < Self.lifetime, let post else { continue }
@@ -76,5 +90,15 @@ final class NotePostInbox {
               parts.scheme == "https", parts.host == "x.com", parts.path == "/intent/post",
               parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
         return Post(url: request.url, hint: request.hint)
+    }
+
+    /// The page is Kit's own choice; the request only names the film.
+    nonisolated static func reel(from data: Data) -> Post? {
+        guard let request = try? JSONDecoder().decode(ReelRequest.self, from: data), request.version == 1,
+              request.video.hasPrefix("/") else { return nil }
+        let video = URL(filePath: request.video)
+        guard video.pathExtension == "mp4",
+              (try? video.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
+        return Post(url: reelPage, hint: request.hint, hosts: Tab.reelHosts, video: video)
     }
 }
