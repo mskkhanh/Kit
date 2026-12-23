@@ -65,6 +65,7 @@ final class Tab: Identifiable {
     /// X signs in on its own host; the old one redirects to it.
     nonisolated static let postingHosts: Set<String> = ["x.com", "twitter.com"]
     nonisolated static let reelHosts: Set<String> = ["facebook.com"]
+    nonisolated static let substackHosts: Set<String> = ["substack.com"]
     static let postingTime: TimeInterval = 15 * 60
 
     /// The film Note made for the reel written in this tab. The page gets it the first time
@@ -80,6 +81,9 @@ final class Tab: Identifiable {
         hasGivenOfferedVideo = true
         return offeredVideo
     }
+
+    /// Writes the article Note sent into the editor opened in this tab.
+    var articleFiller: ArticleFiller?
 
     private(set) var isYouTubeTheaterMode = false
 
@@ -738,6 +742,8 @@ final class Tab: Identifiable {
         websiteBlockObservation = nil
         postingPass?.timer.invalidate()
         postingPass = nil
+        articleFiller?.stop()
+        articleFiller = nil
         unload(preservingWebState: false)
     }
 
@@ -1062,6 +1068,7 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         BoostCoordinator.shared.apply(to: webView)
         tab?.reportVisit()
+        tab?.articleFiller?.pageLoaded(in: webView)
     }
 
     @MainActor

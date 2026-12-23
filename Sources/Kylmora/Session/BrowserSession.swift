@@ -386,6 +386,12 @@ final class BrowserSession {
         if let posting {
             tab.grantPostingPass(hosts: posting.hosts)
             tab.offeredVideo = posting.video
+            if let article = posting.article {
+                tab.articleFiller = ArticleFiller(article: article, page: posting.url) { [weak self, weak tab] in
+                    self?.articleFilled(article, $0)
+                    tab?.articleFiller = nil
+                }
+            }
         }
         insert(tab, into: space, at: space.tabs.count, select: select)
 
@@ -395,6 +401,20 @@ final class BrowserSession {
     }
 
 
+
+    /// What could not be typed in goes on the clipboard, so that pasting by hand still works.
+    private func articleFilled(_ article: ArticleFiller.Article, _ outcome: ArticleFiller.Outcome) {
+        guard outcome != .filled else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let title = article.title.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        pasteboard.setString("<h1>\(title)</h1>\n\(article.html)", forType: .html)
+        pasteboard.setString("\(article.title)\n\n\(article.text)", forType: .string)
+        let message = outcome == .occupied
+            ? "Trình soạn đã có chữ, Kit không ghi đè. Bấm ⌘V để dán bài."
+            : "Kit chưa điền được bài. Bấm ⌘V để dán."
+        showToast?(Toast(symbolName: "doc.on.clipboard", message: message, duration: 12, identity: "note-post"))
+    }
 
     /// Commits a rename from the sidebar's inline editor. An empty value clears
     /// the name and the tab falls back to its page title.
