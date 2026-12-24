@@ -385,7 +385,11 @@ final class BrowserSession {
         // Before the tab is shown, which is when it loads.
         if let posting {
             tab.grantPostingPass(hosts: posting.hosts)
-            tab.offeredVideo = posting.video
+            if posting.isForX, posting.note != nil {
+                tab.videoOffer = offerForX(posting)
+            } else if let video = posting.video {
+                tab.videoOffer = VideoOffer(hosts: posting.hosts, video: video)
+            }
             if let article = posting.article {
                 tab.articleFiller = ArticleFiller(article: article, page: posting.url) { [weak self, weak tab] in
                     self?.articleFilled(article, $0)
@@ -1411,6 +1415,41 @@ final class BrowserSession {
     }
 
     // MARK: - Suspension
+
+    /// X opens before its film is done or known to fit, so its button may have to wait.
+    private func offerForX(_ post: NotePostInbox.Post) -> VideoOffer {
+        let offer = VideoOffer(note: post.note, hosts: post.hosts, isExpected: post.awaitsVideo || post.video != nil,
+                               ends: .now.addingTimeInterval(Tab.postingTime))
+        offer.onWait = { [weak self] in
+            self?.tellAboutPost("Video chưa xong, Kit sẽ tự đưa vào khi xong. Bấm nút hình lần nữa để tự chọn tệp.")
+        }
+        offer.onGiveUp = { [weak self] in
+            self?.tellAboutPost("Chưa có video. Bấm nút hình trên X để tự chọn tệp.")
+        }
+        return offer
+    }
+
+    /// Brings the film of `post` to the X posts of the same note that are still open.
+    @discardableResult
+    func bringVideoToX(_ post: NotePostInbox.Post) -> Task<Void, Never>? {
+        guard let video = post.video, let note = post.note else { return nil }
+        let offers = allTabs.compactMap(\.videoOffer).filter { $0.note == note && $0.hosts == Tab.postingHosts }
+        guard !offers.isEmpty else { return nil }
+        return Task { [weak self] in
+            if let problem = await VideoOffer.problemOnX(video) {
+                offers.forEach { $0.expectNothing() }
+                self?.tellAboutPost(problem)
+                return
+            }
+            let given = offers.map { $0.arrive(video) }.contains(true)
+            let news = given ? "Đã đưa video vào bài X." : "Video đã sẵn. Bấm nút hình trên X, Kit tự đưa video vào."
+            self?.tellAboutPost(post.isForX ? news : news + "\nFacebook cũng đã mở ở tab khác.")
+        }
+    }
+
+    private func tellAboutPost(_ message: String) {
+        showToast?(Toast(symbolName: "film", message: message, duration: 12, identity: "note-post"))
+    }
 
     var allTabs: [Tab] { spaces.flatMap(\.tabs) }
 

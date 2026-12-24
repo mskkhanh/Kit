@@ -68,19 +68,8 @@ final class Tab: Identifiable {
     nonisolated static let substackHosts: Set<String> = ["substack.com"]
     static let postingTime: TimeInterval = 15 * 60
 
-    /// The film Note made for the reel written in this tab. The page gets it the first time
-    /// the user asks there for a file. Later the usual panel opens in the film's folder, as
-    /// it may be a cover that is wanted.
-    var offeredVideo: URL?
-    private var hasGivenOfferedVideo = false
-
-    func takeOfferedVideo(for origin: URL?) -> URL? {
-        guard let offeredVideo, !hasGivenOfferedVideo, let origin, origin.scheme == "https",
-              WebsiteBlocks.isBlocked(origin, by: Self.reelHosts),
-              FileManager.default.isReadableFile(atPath: offeredVideo.path) else { return nil }
-        hasGivenOfferedVideo = true
-        return offeredVideo
-    }
+    /// The film Note made for the post written in this tab.
+    var videoOffer: VideoOffer?
 
     /// Writes the article Note sent into the editor opened in this tab.
     var articleFiller: ArticleFiller?
@@ -714,6 +703,7 @@ final class Tab: Identifiable {
         stopAutoReload()
         if !preservingWebState { savedInteractionState = nil }
         guard let webView = loadedWebView else { return }
+        videoOffer?.cancel()
         failure = nil
         if preservingWebState { savedInteractionState = webView.interactionState }
         pendingUserURL = nil
@@ -1367,12 +1357,10 @@ private final class TabNavigationHandler: NSObject, WKUIDelegate, WKNavigationDe
         completionHandler: @escaping @MainActor ([URL]?) -> Void
     ) {
         let origin = frame.securityOrigin
-        if let video = tab?.takeOfferedVideo(for: URL(string: "\(origin.`protocol`)://\(origin.host)/")) {
-            completionHandler([video])
-            return
-        }
+        let offer = tab?.videoOffer
+        if offer?.answer(URL(string: "\(origin.`protocol`)://\(origin.host)/"), reply: completionHandler) == true { return }
         let panel = NSOpenPanel()
-        if let video = tab?.offeredVideo { panel.directoryURL = video.deletingLastPathComponent() }
+        if let video = offer?.video { panel.directoryURL = video.deletingLastPathComponent() }
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = true

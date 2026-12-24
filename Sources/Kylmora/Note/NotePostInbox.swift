@@ -6,8 +6,7 @@ import Foundation
 /// Note drops `<uuid>.post` and `<uuid>.reel` files in a folder only this user can write
 /// to. That is what lets such a tab past a block on its site: a web page has no way to ask
 /// for it. Kit opens the address and shows a hint, and never touches the pages of X and
-/// Facebook: a reel's film is only what the page gets when the user presses its button for a
-/// video.
+/// Facebook: a film is only what the page gets when the user presses its button for a video.
 @MainActor
 final class NotePostInbox {
     struct Post: Equatable {
@@ -19,6 +18,12 @@ final class NotePostInbox {
         var video: URL?
         /// For Substack's editor.
         var article: ArticleFiller.Article?
+        /// Which note this is, to bring its film to the X post opened before the film was done.
+        var note: String?
+        /// Note is making a film for this X post.
+        var awaitsVideo = false
+
+        var isForX: Bool { hosts == Tab.postingHosts }
     }
 
     private struct ArticleRequest: Decodable {
@@ -35,6 +40,7 @@ final class NotePostInbox {
         let version: Int
         let video: String
         let hint: String?
+        let note: String?
     }
 
     nonisolated static let reelPage = URL(string: "https://www.facebook.com/reels/create")!
@@ -43,6 +49,10 @@ final class NotePostInbox {
         let version: Int
         let url: URL
         let hint: String?
+        let note: String?
+        /// The film, when the note had one already.
+        let video: String?
+        let awaitsVideo: Bool?
     }
 
     /// The folder's existence tells Note that this Kit takes posts.
@@ -107,17 +117,22 @@ final class NotePostInbox {
               let parts = URLComponents(url: request.url, resolvingAgainstBaseURL: false),
               parts.scheme == "https", parts.host == "x.com", parts.path == "/intent/post",
               parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
-        return Post(url: request.url, hint: request.hint)
+        return Post(url: request.url, hint: request.hint, video: request.video.flatMap(film(at:)),
+                    note: request.note, awaitsVideo: request.awaitsVideo ?? false)
+    }
+
+    private nonisolated static func film(at path: String) -> URL? {
+        let video = URL(filePath: path)
+        guard path.hasPrefix("/"), video.pathExtension == "mp4",
+              (try? video.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
+        return video
     }
 
     /// The page is Kit's own choice; the request only names the film.
     nonisolated static func reel(from data: Data) -> Post? {
         guard let request = try? JSONDecoder().decode(ReelRequest.self, from: data), request.version == 1,
-              request.video.hasPrefix("/") else { return nil }
-        let video = URL(filePath: request.video)
-        guard video.pathExtension == "mp4",
-              (try? video.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
-        return Post(url: reelPage, hint: request.hint, hosts: Tab.reelHosts, video: video)
+              let video = film(at: request.video) else { return nil }
+        return Post(url: reelPage, hint: request.hint, hosts: Tab.reelHosts, video: video, note: request.note)
     }
 
     /// Only the "new post" page of a Substack gets through.

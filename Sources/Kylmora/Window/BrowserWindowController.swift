@@ -1339,7 +1339,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
 
     /// A post Note filled in. Pressing Post is left to the user.
     func openPost(_ post: NotePostInbox.Post) {
-        if post.video == nil {
+        if post.isForX || post.video == nil {
             showBrowserWindow()
             session.newTab(url: post.url, posting: post)
         } else {
@@ -1354,6 +1354,7 @@ final class BrowserWindowController: NSWindowController, NSMenuItemValidation {
             // Long enough to read once the page has loaded.
             session.showToast?(Toast(symbolName: "doc.on.clipboard", message: hint, duration: 12, identity: "note-post"))
         }
+        session.bringVideoToX(post)
     }
 
     /// Brings the browser forward for a link that is about to become a tab or a
