@@ -1443,7 +1443,9 @@ final class BrowserSession {
             }
             let given = offers.map { $0.arrive(video) }.contains(true)
             let news = given ? "Đã đưa video vào bài X." : "Video đã sẵn. Bấm nút hình trên X, Kit tự đưa video vào."
-            self?.tellAboutPost(post.isForX ? news : news + "\nFacebook cũng đã mở ở tab khác.")
+            // Of a note posted again, the film is there at once and must not replace the hint.
+            let more = post.isForX ? post.hint : "Facebook cũng đã mở ở tab khác."
+            self?.tellAboutPost([news, more].compactMap(\.self).joined(separator: "\n"))
         }
     }
 
