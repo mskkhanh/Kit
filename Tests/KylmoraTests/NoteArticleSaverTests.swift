@@ -56,6 +56,86 @@ struct NoteArticleSaverTests {
         #expect(await choice.value == folders[2])
     }
 
+    @Test("A new folder goes directly in the root, and a name it already has gives that folder back")
+    func createsFolderInRoot() throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(at: directory) }
+        try files.createDirectory(at: directory.appending(path: "Source/Deep"), withIntermediateDirectories: true)
+        try Data("A note".utf8).write(to: directory.appending(path: "Taken"))
+
+        #expect(try NoteFolder.create(named: "  Ý tưởng mới ", in: directory).path == "Ý tưởng mới")
+        #expect(NoteFolder.available(in: directory).map(\.path).contains("Ý tưởng mới"))
+        #expect(try NoteFolder.create(named: "Source", in: directory).path == "Source")
+        for name in ["", " ", ".hidden", "..", "Source/Inside", "a:b", "image", "Image", "Taken"] {
+            #expect(throws: NoteFolder.NameError.self) { try NoteFolder.create(named: name, in: directory) }
+        }
+        #expect(Set(NoteFolder.available(in: directory).map(\.path)) == ["Source", "Source/Deep", "Ý tưởng mới"])
+    }
+
+    @Test("The folder sheet's button makes a folder in the root and selects it for saving")
+    @MainActor
+    func createFolderFromSheet() async throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(at: directory) }
+        for folder in ["Source/Deep", "Another"] {
+            try files.createDirectory(at: directory.appending(path: folder), withIntermediateDirectories: true)
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        let picker = NoteFolderPicker(folders: NoteFolder.available(in: directory), root: directory)
+        let choice = Task { await picker.choose(in: window) }
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+            window.orderOut(nil)
+        }
+        for _ in 0..<50 where window.attachedSheet == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let sheet = try #require(window.attachedSheet)
+        let content = try #require(sheet.contentView)
+        content.layoutSubtreeIfNeeded()
+        func snapshot(_ name: String) throws {
+            guard let folder = ProcessInfo.processInfo.environment["KIT_SNAPSHOTS"] else { return }
+            content.layoutSubtreeIfNeeded()
+            let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: image)
+            try image.representation(using: .png, properties: [:])?
+                .write(to: URL(filePath: folder).appending(path: "\(name).png"))
+        }
+        func newFolderButton(in view: NSView) -> IconButton? {
+            if let button = view as? IconButton, button.accessibilityLabel() == "New folder",
+               !button.isHiddenOrHasHiddenAncestor { return button }
+            return view.subviews.lazy.compactMap { newFolderButton(in: $0) }.first
+        }
+        // performClick stops the main run loop, which ends a test process that has no running NSApplication.
+        func press(_ button: IconButton) { button.sendAction(button.action, to: button.target) }
+        let search = try #require(UITestSupport.textFields(in: content).first {
+            $0.accessibilityLabel() == "Search note folders"
+        })
+        let editor = NSTextView()
+        let changed = Notification(name: NSControl.textDidChangeNotification, object: search)
+        try snapshot("list")
+
+        // Escape in the name goes back to the list, not out of the sheet.
+        try press(#require(newFolderButton(in: content)))
+        #expect(search.accessibilityLabel() == "New folder name")
+        try snapshot("naming")
+        #expect(picker.control(search, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(search.accessibilityLabel() == "Search note folders")
+        #expect(window.attachedSheet != nil)
+
+        // A search without a match becomes the name.
+        search.stringValue = "Mới"
+        picker.controlTextDidChange(changed)
+        try snapshot("empty")
+        try press(#require(newFolderButton(in: content)))
+        #expect(search.stringValue == "Mới")
+        #expect(picker.control(search, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(files.fileExists(atPath: directory.appending(path: "Mới").path))
+        try snapshot("created")
+        #expect(window.attachedSheet != nil)
+        #expect(picker.control(search, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(await choice.value?.path == "Mới")
+    }
+
     @Test("Original and translated notes stay in the selected existing folder")
     func savesInSelectedFolder() throws {
         let files = FileManager.default
